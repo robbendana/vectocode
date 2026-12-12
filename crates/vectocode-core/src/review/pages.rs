@@ -26,7 +26,22 @@ const INVALID: &str =
     "This file could not be rendered. Export an unencrypted PDF or import page images.";
 const TIMEOUT: &str = "The local preview took too long. Try fewer pages or import page images.";
 const UNAVAILABLE: &str = "Isolated preview requires an installed Linux environment with Bubblewrap, Python 3 and Poppler. On Windows, use an existing WSL 2 distribution. You can also import page images.";
+// A comparison can request both versions at once. Let one more render wait
+// for the active one, without accumulating an unbounded queue of source bytes.
 static RENDER: Mutex<()> = Mutex::new(());
+static WAITING: Mutex<()> = Mutex::new(());
+
+fn reserve_renderer() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    if let Ok(active) = RENDER.try_lock() {
+        return Ok(active);
+    }
+    let _waiting = WAITING
+        .try_lock()
+        .map_err(|_| "Another preview is waiting. Retry when it is ready.")?;
+    RENDER.lock().map_err(|_| {
+        "The local renderer stopped unexpectedly. Restart VectoCode to retry.".to_owned()
+    })
+}
 
 #[cfg(target_os = "linux")]
 fn launcher() -> Result<Command, String> {
@@ -236,9 +251,7 @@ pub fn convert_range(
             );
         }
     }
-    let _guard = RENDER
-        .try_lock()
-        .map_err(|_| "A document is rendering. Retry when its preview is ready.")?;
+    let _guard = reserve_renderer()?;
     let mut child = sandbox(&ext)?
         .arg(first.to_string())
         .arg(limit.to_string())

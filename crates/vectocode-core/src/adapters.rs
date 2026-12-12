@@ -298,11 +298,11 @@ pub fn is_safe_local_endpoint_url(raw_url: &str) -> bool {
     if !matches!(parsed.scheme(), "http" | "https") {
         return false;
     }
-    match parsed.host(){
-      Some(url::Host::Domain(name))=>name.eq_ignore_ascii_case("localhost"),
-      Some(url::Host::Ipv4(ip))=>ip.is_loopback(),
-      Some(url::Host::Ipv6(ip))=>ip.is_loopback(),
-      None=>false,
+    match parsed.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
     }
 }
 
@@ -1155,9 +1155,13 @@ pub async fn detect_local_endpoints() -> Vec<LocalEndpointInfo> {
     }
 
     let Ok(client) = reqwest::Client::builder()
-        .no_proxy().redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_millis(600))
-        .build() else {return Vec::new();};
+        .build()
+    else {
+        return Vec::new();
+    };
 
     let mut out = Vec::new();
     for (name, base_url, path) in targets {
@@ -1463,7 +1467,7 @@ pub async fn run_prompt_stream(
     tx: mpsc::Sender<StreamEvent>,
     cancel_rx: watch::Receiver<bool>,
 ) {
-    run_prompt_stream_with_images(req,masker,tx,cancel_rx,None).await;
+    run_prompt_stream_with_images(req, masker, tx, cancel_rx, None).await;
 }
 
 pub(crate) async fn run_prompt_stream_with_images(
@@ -1471,15 +1475,19 @@ pub(crate) async fn run_prompt_stream_with_images(
     masker: SecretMasker,
     tx: mpsc::Sender<StreamEvent>,
     mut cancel_rx: watch::Receiver<bool>,
-    frames:Option<images::ApprovedFrames>,
+    frames: Option<images::ApprovedFrames>,
 ) {
-    if *cancel_rx.borrow(){return;}
-    if let Some(f)=&frames {
-        if let Err(error)=f.recheck(&req).await{
-            let _=tx.send(StreamEvent::Error(error)).await;
+    if *cancel_rx.borrow() {
+        return;
+    }
+    if let Some(f) = &frames {
+        if let Err(error) = f.recheck(&req).await {
+            let _ = tx.send(StreamEvent::Error(error)).await;
             return;
         }
-        if *cancel_rx.borrow(){return;}
+        if *cancel_rx.borrow() {
+            return;
+        }
         req.base.prompt.push_str("\n\n");
         req.base.prompt.push_str(&f.description());
     }
@@ -1578,8 +1586,14 @@ pub(crate) async fn run_prompt_stream_with_images(
             .trim_start_matches("ollama:")
             .trim_start_matches("local:")
             .to_string();
-        let url = format!("{}/v1/chat/completions", endpoint.trim_end_matches('/').trim_end_matches("/v1"));
-        let content=frames.as_ref().map(|f|f.local_content(&base.prompt)).unwrap_or_else(||json!(base.prompt));
+        let url = format!(
+            "{}/v1/chat/completions",
+            endpoint.trim_end_matches('/').trim_end_matches("/v1")
+        );
+        let content = frames
+            .as_ref()
+            .map(|f| f.local_content(&base.prompt))
+            .unwrap_or_else(|| json!(base.prompt));
         let Ok(client) = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -1593,12 +1607,15 @@ pub(crate) async fn run_prompt_stream_with_images(
                 .await;
             return;
         };
-        let send=client.post(&url).json(&json!({
+        let send = client
+            .post(&url)
+            .json(&json!({
                 "model": model_name,
                 "stream": true,
                 "messages": [{ "role": "user", "content": content }]
-            })).send();
-        let result=tokio::select! {
+            }))
+            .send();
+        let result = tokio::select! {
             biased;
             _=cancel_rx.changed()=>return,
             result=send=>result,
@@ -1715,14 +1732,22 @@ pub(crate) async fn run_prompt_stream_with_images(
 
     // Keep the private configuration alive until the child exits. It is
     // removed on normal completion, spawn failure, cancellation or task drop.
-    let _files = match connections::configure_with_images(&mut cmd, bin, &req, &crate::db::home_dir(),frames.as_ref()) {
+    let _files = match connections::configure_with_images(
+        &mut cmd,
+        bin,
+        &req,
+        &crate::db::home_dir(),
+        frames.as_ref(),
+    ) {
         Ok(files) => files,
         Err(error) => {
             let _ = tx.send(StreamEvent::Error(masker.mask(&error))).await;
             return;
         }
     };
-    if *cancel_rx.borrow(){return;}
+    if *cancel_rx.borrow() {
+        return;
+    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -1739,20 +1764,31 @@ pub(crate) async fn run_prompt_stream_with_images(
     if child_pid != 0 {
         let _ = tx.send(StreamEvent::ProcessStarted(child_pid)).await;
     }
-    if bin=="claude" && let Some(f)=&frames{
+    if bin == "claude"
+        && let Some(f) = &frames
+    {
         use tokio::io::AsyncWriteExt;
-        let input=f.claude_stdin(&base.prompt);
-        let written=if let Some(mut stdin)=child.stdin.take(){
-            tokio::select!{
+        let input = f.claude_stdin(&base.prompt);
+        let written = if let Some(mut stdin) = child.stdin.take() {
+            tokio::select! {
                 biased;
                 _=cancel_rx.changed()=>false,
                 result=tokio::time::timeout(Duration::from_secs(15),stdin.write_all(&input))=>matches!(result,Ok(Ok(()))),
             }
-        }else{false};
-        if !written{
-            if child_pid!=0 {kill_process_tree_by_pid_async(child_pid).await;}
-            let _=child.kill().await;
-            let _=tx.send(StreamEvent::Error("Claude could not receive the selected images. No text-only retry was made.".into())).await;
+        } else {
+            false
+        };
+        if !written {
+            if child_pid != 0 {
+                kill_process_tree_by_pid_async(child_pid).await;
+            }
+            let _ = child.kill().await;
+            let _ = tx
+                .send(StreamEvent::Error(
+                    "Claude could not receive the selected images. No text-only retry was made."
+                        .into(),
+                ))
+                .await;
             return;
         }
     }

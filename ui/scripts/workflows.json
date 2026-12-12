@@ -310,6 +310,9 @@
       "panels.ts on nav",
       "panels.ts on rp"
     ],
+    "callbacks": [
+      "main.ts new MutationObserver"
+    ],
     "fields": [
       "panels.ts input id=\"rp-launch-q\""
     ]
@@ -486,11 +489,8 @@
     "commands": [
       "/boost",
       "/effort",
-      "/flow",
       "/model",
-      "/orchestrator /orch",
-      "/plan",
-      "/quick"
+      "/plan"
     ]
   },
   "access": {
@@ -637,8 +637,7 @@
       "ramHeavyBuildCap"
     ],
     "commands": [
-      "/agents",
-      "/hive /swarm"
+      "/agents"
     ],
     "endpoints": [
       "POST /api/hive/runs -> lib.rs:post_hive_run"
@@ -1123,6 +1122,7 @@
       "panels.ts on worktree-reset"
     ],
     "callbacks": [
+      "panels.ts new ResizeObserver",
       "panels.ts nextWs.onclose",
       "panels.ts nextWs.onmessage",
       "panels.ts nextWs.onopen",
@@ -1181,7 +1181,8 @@
       "browser-pane.ts bws.onmessage",
       "browser-pane.ts bws.onopen",
       "browser-pane.ts img.onerror",
-      "browser-pane.ts img.onload"
+      "browser-pane.ts img.onload",
+      "browser-pane.ts new ResizeObserver"
     ],
     "fields": [
       "browser-pane.ts input id=\"brw-url\""
@@ -1660,6 +1661,9 @@
       "settings-view.ts document keydown",
       "settings-view.ts on nav",
       "settings-view.ts on t"
+    ],
+    "callbacks": [
+      "i18n.ts new MutationObserver"
     ],
     "fields": [
       "settings-view.ts input data-sv=\"${key}\"",
@@ -2155,6 +2159,7 @@
     "callbacks": [
       "audio-pcm.ts capNode.onaudioprocess",
       "audio-pcm.ts src.onended",
+      "voice-visual.ts new ResizeObserver",
       "voice.ts sock.onclose",
       "voice.ts sock.onerror",
       "voice.ts sock.onmessage",
@@ -2664,6 +2669,12 @@
       "fleet.ts on rp",
       "panels.ts on work-page"
     ],
+    "commands": [
+      "/flow /path /vectoflow",
+      "/hive /swarm /fleet /vectofleet",
+      "/orchestrator /orch /conduct /conductor /vectoconduct",
+      "/quick /spark /vectospark"
+    ],
     "choices": [
       "MODES Orchestrator -> VectoConduct (VectoFlow · Orchestrator)",
       "MODES Quick -> VectoSpark (Quick)",
@@ -3005,10 +3016,10 @@
       "review-board.ts board-dismiss-float",
       "review-board.ts board-end",
       "review-board.ts board-jump",
+      "review-board.ts board-jump",
       "review-board.ts board-mic",
       "review-board.ts board-page",
       "review-board.ts board-page",
-      "review-board.ts board-pin",
       "review-board.ts board-pin",
       "review-board.ts board-quote",
       "review-board.ts board-region",
@@ -3026,6 +3037,9 @@
       "review-board.ts hit pointermove",
       "review-board.ts hit pointerup",
       "review-board.ts window resize"
+    ],
+    "callbacks": [
+      "review-board.ts new ResizeObserver"
     ],
     "fields": [
       "review-board.ts input data-rb-pos=\"${i}\"",
@@ -3061,9 +3075,13 @@
       "review-board.ts ${action}",
       "review-board.ts board-all-comments",
       "review-board.ts board-back-comments",
+      "review-board.ts board-change",
       "review-board.ts board-comments",
+      "review-board.ts board-delete",
       "review-board.ts board-draft",
       "review-board.ts board-hide-comments",
+      "review-board.ts board-reply",
+      "review-board.ts board-resolve",
       "review-board.ts board-resolve",
       "review-board.ts board-save",
       "review-board.ts board-select",
@@ -3190,6 +3208,48 @@
     ],
     "endpoints": [
       "GET /api/threads/{id}/media-capability -> lib.rs:frame_input::inspect"
+    ]
+  },
+  "reply-inline": {
+    "title": "Reply to selected words in the chat",
+    "check": "Select a phrase in one message. Open the small reply and microphone controls. Type or dictate locally. Dismiss, reopen, scroll and test keyboard focus. Only the reviewed wording may go to this exact message and chat. Preserve an existing main draft and reject changed text or a changed destination.",
+    "actions": [
+      "reply-batch",
+      "reply-close",
+      "reply-mic",
+      "reply-open",
+      "reply-quote",
+      "reply-send"
+    ],
+    "controls": [
+      "reply-editor.ts reply-batch",
+      "reply-editor.ts reply-close",
+      "reply-editor.ts reply-mic",
+      "reply-editor.ts reply-open",
+      "reply-editor.ts reply-quote",
+      "reply-editor.ts reply-send"
+    ],
+    "events": [
+      "reply-editor.ts document input",
+      "reply-editor.ts document keydown",
+      "reply-editor.ts document pointercancel",
+      "reply-editor.ts document pointerdown",
+      "reply-editor.ts document pointerup",
+      "reply-editor.ts document scroll",
+      "reply-editor.ts document selectionchange",
+      "reply-editor.ts on nav",
+      "reply-editor.ts on project-reset",
+      "reply-editor.ts on thread",
+      "reply-editor.ts on worktree-reset",
+      "reply-editor.ts window pagehide",
+      "reply-editor.ts window resize",
+      "reply-editor.ts window.visualViewport resize"
+    ],
+    "callbacks": [
+      "reply-editor.ts new ResizeObserver"
+    ],
+    "fields": [
+      "reply-editor.ts textarea id=\"reply-note\""
     ]
   }
 }

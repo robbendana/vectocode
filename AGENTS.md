@@ -4,6 +4,8 @@ Open-source, local-first, harness-agnostic coding workbench (MIT). Runs locally 
 
 Start with [the master specification](docs/MASTER-SPEC.md) for the current product decisions, implementation order, and links to the detailed designs.
 
+For the desktop checkpoint, start with the [continuation guide](docs/WORKBENCH-HANDOFF.md) and [work queue](docs/DESKTOP-QUEUE.md). Before changing the UI, compare the closest [approved reference](docs/platinum/README.md) and follow the [Platinum standard](docs/PLATINUM-UI.md). Keep the saved reference images separate from new captures.
+
 ## Core Rules
 - Keep answers short and in plain, everyday English (zero code jargon when talking to Rob).
 - Rust first for the core engine, Git worktrees, settings, keychain vault, PTY terminal, and CLI adapters; keep the desktop/browser UI layer thin.

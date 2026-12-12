@@ -663,7 +663,7 @@ pub fn patch_review_comment(
         }
         cur.voice_transcript = None;
         if let Some(ref st) = patch.status {
-            if cur.status == "draft" && st != "draft" && st != "resolved" {
+            if cur.status == "draft" && st != "draft" {
                 return Err(ReviewError::Invalid("Use Send to deliver a draft.".into()));
             }
             cur.status = validate_comment_status(st.trim())?.to_string();
@@ -1256,7 +1256,9 @@ pub fn inspect_local_media(
     );
 
     let provider_routing_note = match kind {
-        "video" | "audio" => "Review timed clips locally. Only selected excerpts and supported images can be shared with a model.",
+        "video" | "audio" => {
+            "Review timed clips locally. Only selected excerpts and supported images can be shared with a model."
+        }
         _ => "This preview reads the original file from your working copy.",
     };
 
@@ -1283,7 +1285,6 @@ fn percent_encode_query(s: &str) -> String {
     }
     out
 }
-
 
 pub fn render_raw_artifact(kind: &str, content: &str, masker: &SecretMasker) -> (String, Vec<u8>) {
     match kind {

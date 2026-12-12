@@ -2,6 +2,7 @@ mod agent_commands;
 mod connector_access;
 mod fleet;
 mod frame_input;
+mod legacy_chat;
 mod reply;
 mod review_board;
 mod schedule_sessions;
@@ -27,8 +28,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tower_http::services::{ServeDir, ServeFile};
 use vectocode_core::adapters::{
-    AdapterRunRequest, StreamRunRequest, detect_local_endpoints, is_test_adapter_mode,
-    list_providers, model_context_window, run_doctor, run_prompt,
+    detect_local_endpoints, is_test_adapter_mode, list_providers, model_context_window, run_doctor,
 };
 use vectocode_core::browser::{
     BrowserActionReq, BrowserError, BrowserWsEvent, LiveBrowserManager, StartBrowserReq,
@@ -1650,16 +1650,10 @@ async fn get_thread_messages(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PostMessageReq {
-    content: String,
-    #[serde(default)]
-    mentions: Vec<String>,
-    #[serde(default)]
-    simulate_tokens: i64,
     #[serde(default)]
     stream: bool,
-    gear: Option<String>,
-    model: Option<String>,
-    provider: Option<String>,
+    #[serde(flatten)]
+    run: PostRunReq,
 }
 
 async fn post_thread_message(
@@ -1667,59 +1661,43 @@ async fn post_thread_message(
     UrlPath(id): UrlPath<String>,
     Json(req): Json<PostMessageReq>,
 ) -> ApiResult<Response> {
-    if req.stream {
-        let (status, body) = start_streaming_thread_run(
-            state,
-            id,
-            PostRunReq {
-                reply_to: None,
-                media_frames: None,
-                media_approval: None,
-                content: req.content,
-                mentions: req.mentions,
-                gear: req.gear,
-                model: req.model,
-                provider: req.provider,
-                simulate_tokens: req.simulate_tokens,
-                routing: None,
-                handoff: None,
-                independent_review: false,
-                reviewer: None,
-                require_plan_approval: false,
-            },
-        )
-        .await?;
-        return Ok((status, body).into_response());
+    let PostMessageReq { stream, run: req } = req;
+    let content = req.content.trim();
+    if stream || !(content.starts_with('/') || content.starts_with('!') || content == "?") {
+        return legacy_chat::submit(state, id, req, stream).await;
+    }
+    if req.media_frames.is_some()
+        || req.media_approval.is_some()
+        || req.reply_to.is_some()
+        || req.independent_review
+        || req.require_plan_approval
+        || req.handoff.is_some()
+        || req.routing.is_some()
+    {
+        return Err(ApiError::bad_request(
+            "command_options",
+            "Send this command separately from a run or attachment.",
+        ));
     }
     let Some(thread) = load_thread_json(&state.db, &id)? else {
         return Err(ApiError::not_found("thread_not_found", "Thread not found."));
     };
-    let content = req.content.trim();
-    if content.is_empty() {
-        return Err(ApiError::bad_request(
-            "empty_message",
-            "Message content cannot be empty.",
+    if thread["archived"] == true {
+        return Err(ApiError::conflict(
+            "archived_thread",
+            "Restore the conversation first.",
         ));
     }
-
     let pid = thread["projectId"].as_str().unwrap_or("default");
     let wt = thread["worktree"].as_str().unwrap_or("main");
-    let gear = req
-        .gear
-        .as_deref()
-        .filter(|g| matches!(*g, "Quick" | "VectoFlow" | "Orchestrator" | "VectoHive"))
-        .unwrap_or_else(|| thread["gear"].as_str().unwrap_or("Quick"));
     let model = req
         .model
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| thread["model"].as_str().unwrap_or("claude-sonnet-4-6"));
-    let effort = thread["effort"].as_str().unwrap_or("medium");
-    let shield = thread["shieldMode"].as_str().unwrap_or("Balanced");
-
     let root = state.project_root(Some(pid));
-    let cwd = execution_dir(&state.db.data_dir, Some(pid), root.as_deref(), Some(wt))
+    execution_dir(&state.db.data_dir, Some(pid), root.as_deref(), Some(wt))
         .map_err(|err| ApiError::conflict("workspace_unavailable", err.to_string()))?;
     let clean_pid = if pid == "default" { None } else { Some(pid) };
     let resolved = state.settings.resolve(clean_pid, root.as_deref());
@@ -1729,17 +1707,9 @@ async fn post_thread_message(
     let user_msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let now = now_ms();
     let user_meta = json!({ "mentions": req.mentions });
-    let is_command = content.starts_with('/') || content.starts_with('!') || content == "?";
     let provider = infer_provider_for_model(model, req.provider.as_deref());
     let token_budget = vectocode_core::adapters::model_budget_for(&provider, model).tokens;
-    let checkout = evidence::checkout_key(&cwd);
-    let key = if is_command {
-        None
-    } else {
-        context::scope(&provider, model, checkout.as_deref())
-    };
-    let prompt = context::fresh_prompt(&state.db, &id, key.as_deref(), None, content, &masker)
-        .map_err(|error| ApiError::internal(error.to_string()))?;
+    let key: Option<String> = None;
 
     state
         .db
@@ -1772,10 +1742,7 @@ async fn post_thread_message(
     });
 
     // Dispatch slash command or !shell directly if sent through chat
-    let (assistant_text, assistant_kind, assistant_meta, delta_tokens) = if content.starts_with('/')
-        || content.starts_with('!')
-        || content == "?"
-    {
+    let (assistant_text, assistant_kind, assistant_meta, delta_tokens) = {
         let cmd_ctx = CommandContext {
             db: &state.db,
             settings: &state.settings,
@@ -1801,54 +1768,8 @@ async fn post_thread_message(
                     (res.message.len() / 4).max(16) as i64,
                 )
             }
-            Err(err) => (err, "chat", json!({ "error": true }), 16),
+            Err(err) => (masker.mask(&err), "chat", json!({ "error": true }), 16),
         }
-    } else {
-        let mut env_vars: Vec<(String, String)> = state
-            .settings
-            .env_with_provenance(root.as_deref())
-            .into_iter()
-            .map(|(k, v, _)| (k, v))
-            .collect();
-        env_vars.extend(state.vault.runtime_env_map(Some(pid)));
-        let endpoint = vectocode_core::orchestrator::resolve_local_endpoint_url(
-            &resolved, &env_vars, &provider, model,
-        )
-        .await;
-        let base = AdapterRunRequest {
-            provider: provider.clone(),
-            model: model.to_string(),
-            effort: effort.to_string(),
-            gear: gear.to_string(),
-            shield_mode: shield.to_string(),
-            prompt,
-            cwd,
-            connections: vectocode_core::adapters::launch_access(
-                &state.db,
-                &state.settings,
-                Some(pid),
-                root.as_deref(),
-                &provider,
-                model,
-                shield,
-            ),
-            env_vars,
-        };
-        let request = StreamRunRequest {
-            base,
-            session_id: None,
-            state_dir: state.db.data_dir.join("adapter-state"),
-            local_endpoint_url: endpoint,
-        };
-        let resp = run_prompt(request, masker.clone())
-            .await
-            .map_err(|e| ApiError::service_unavailable("provider_failed", masker.mask(&e)))?;
-        (
-            masker.mask(&resp.text),
-            "chat",
-            json!({ "provider": resp.provider, "model": resp.model }),
-            resp.tokens_estimate,
-        )
     };
 
     let asst_msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -1877,11 +1798,9 @@ async fn post_thread_message(
                 ],
             )?;
             let count = tx.query_row(
-                "UPDATE threads SET tokens_used = tokens_used + ?1, last_prompt_at = ?2, updated_at = ?2,
-                 context_model = CASE WHEN ?4 THEN context_model ELSE ?5 END,
-                 context_provider = CASE WHEN ?4 THEN context_provider ELSE ?6 END
+                "UPDATE threads SET tokens_used = tokens_used + ?1, last_prompt_at = ?2, updated_at = ?2
                  WHERE id = ?3 RETURNING tokens_used",
-                rusqlite::params![added, asst_now, id, is_command, model, provider], |r| r.get(0)
+                rusqlite::params![added, asst_now, id], |r| r.get(0)
             )?;
             tx.commit()?;
             Ok(count)
@@ -2008,9 +1927,24 @@ async fn start_streaming_thread_run(
     let mut gear = req
         .gear
         .as_deref()
-        .filter(|g| matches!(*g, "Quick" | "VectoFlow" | "Orchestrator" | "VectoHive"))
         .unwrap_or_else(|| thread["gear"].as_str().unwrap_or("Quick"))
         .to_string();
+    match gear.as_str() {
+        "Quick" | "VectoFlow" | "Orchestrator" => {}
+        "VectoHive" if req.handoff.is_some() && req.gear.is_none() => {}
+        "VectoHive" => {
+            return Err(ApiError::bad_request(
+                "team_approval_required",
+                "Review and approve the Fleet assignments before starting a team. For one model, choose Spark or Conduct.",
+            ));
+        }
+        _ => {
+            return Err(ApiError::bad_request(
+                "unsupported_gear",
+                "Select a supported work mode.",
+            ));
+        }
+    }
     let mut model = req
         .model
         .as_deref()
@@ -2150,11 +2084,14 @@ async fn start_streaming_thread_run(
     if let Some(images) = &frames {
         user_meta["mediaFrames"] = images.metadata();
     }
-    if let Some(reply)=&req.reply_to {
-        if handoff.is_some() || gear=="VectoHive"{
-            return Err(ApiError::bad_request("reply_scope","Send a quoted reply in the original conversation."));
+    if let Some(reply) = &req.reply_to {
+        if handoff.is_some() || gear == "VectoHive" {
+            return Err(ApiError::bad_request(
+                "reply_scope",
+                "Send a quoted reply in the original conversation.",
+            ));
         }
-        user_meta["replyTo"]=reply.check(&state.db,&thread,content,&masker)?;
+        user_meta["replyTo"] = reply.check(&state.db, &thread, content, &masker)?;
     }
 
     let user_message = json!({
@@ -3513,19 +3450,19 @@ async fn get_artifact_raw(
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<Response, ApiError> {
-    let found: Option<(String, String)> = state
+    let found: Option<(String, String, bool)> = state
         .db
         .with(|c| {
             Ok(c.query_row(
-                "SELECT kind, content FROM artifacts WHERE id = ?1",
+                "SELECT kind, content, EXISTS(SELECT 1 FROM review_versions r WHERE r.artifact_id = a.id AND r.version = a.version) FROM artifacts a WHERE a.id = ?1",
                 [&id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .ok())
         })
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
-    let Some((kind, content)) = found else {
+    let Some((kind, content, review_copy)) = found else {
         return Err(ApiError::not_found(
             "artifact_not_found",
             "Artifact not found.",
@@ -3545,7 +3482,12 @@ async fn get_artifact_raw(
     );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        header::HeaderValue::from_static(RAW_ARTIFACT_CSP),
+        header::HeaderValue::from_static(if review_copy {
+            // A saved review must remain static even when opened in the older preview pane.
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox"
+        } else {
+            RAW_ARTIFACT_CSP
+        }),
     );
     Ok(resp)
 }
@@ -3927,8 +3869,13 @@ async fn post_voice_revision(
     State(state): State<Arc<AppState>>,
     Json(input): Json<vectocode_core::review::board::RevisionInput>,
 ) -> ApiResult {
-    let result=state.voice.revise_wireframe(&state.db,&state.settings,&state.vault,input).await?;
-    state.broadcast(json!({"type":"artifact.updated","artifactId":result["artifact"]["id"],"status":"pending"}));
+    let result = state
+        .voice
+        .revise_wireframe(&state.db, &state.settings, &state.vault, input)
+        .await?;
+    state.broadcast(
+        json!({"type":"artifact.updated","artifactId":result["artifact"]["id"],"status":"pending"}),
+    );
     Ok(Json(result))
 }
 

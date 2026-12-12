@@ -45,7 +45,7 @@
 #review-board h2 { font-size:1.16em; line-height:1.35; font-weight:585; letter-spacing:-.023em; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
 #review-board h3 { font-size:1.04em; line-height:1.4; font-weight:585; letter-spacing:-.018em }
 #review-board h3 span { color:var(--text-3); font-size:.9em; margin-left:7px; font-weight:450 }
-#review-board :is(p,small,.rb-caption,.rb-kind,.rb-verdict,.rb-hint,.rb-status,.rb-target) {
+#review-board :is(p,small,.rb-caption,.rb-kind,.rb-verdict,.rb-status,.rb-target) {
   font-size:var(--rb-small); color:var(--text-3); line-height:1.48; overflow-wrap:anywhere
 }
 #review-board :is(summary,label,option) { cursor:pointer }
@@ -107,10 +107,11 @@
 #review-board .rb-caption span { max-width:70%; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
 #review-board .rb-media { position:relative; width:100%; isolation:isolate }
 #review-board .rb-media :is(img,video,iframe) { display:block; border:0; width:100%; height:auto; border-radius:6px }
-#review-board .rb-media iframe { height:clamp(440px,65dvh,940px); background:#fff; pointer-events:none }
+#review-board .rb-web { aspect-ratio:16/9; background:#fff; border-radius:6px; overflow:hidden }
+#review-board .rb-media.rb-web iframe { position:absolute; inset:0; width:1280px; max-width:none; height:720px;
+  background:#fff; pointer-events:none; transform-origin:0 0 }
 #review-board .rb-audio { display:grid; gap:18px; justify-items:center; border-radius:8px; background:var(--panel); padding:48px 15px }
 #review-board audio { width:min(530px,100%) }
-#review-board .rb-hint { padding:9px var(--rb-edge) 13px }
 #review-board .rb-text {
   padding:clamp(20px,4vw,60px); white-space:pre-wrap; overflow-wrap:anywhere; background:var(--panel); line-height:1.75;
   font-size:1.07em; border-radius:7px; min-height:230px; user-select:text; cursor:text
@@ -136,6 +137,16 @@
   pointer-events:auto; flex:none; min-width:27px; height:27px; min-height:27px; border-radius:50%;
   padding:0 4px; font:550 13px/1 var(--mono); font-variant-numeric:tabular-nums
 }
+#review-board .rb-point {
+  position:absolute; pointer-events:none; transform:translate(-50%,-50%); width:7px; height:7px;
+  border-radius:50%; background:#fff; border:2px solid #131c25; box-shadow:0 0 0 1px #ffffffcf
+}
+#review-board .rb-point::after {
+  content:""; position:absolute; border-radius:2px; top:1px; width:19px; height:1.5px;
+  background:#17232d; box-shadow:0 0 0 1px #ffffffce
+}
+#review-board .rb-point.before::after { right:4px }
+#review-board .rb-point.after::after { left:4px }
 #review-board button.rb-dot {
   position:absolute; transform:translate(-50%,-50%); width:30px; height:30px; color:#fff; border:2px solid #f7f9fc;
   background:#1a2028; box-shadow:0 1px 3px #05070977,0 4px 9px #0507091a; z-index:1
@@ -163,7 +174,10 @@
 #review-board .rb-note:last-child { border:0 }
 #review-board .rb-address { display:flex; justify-content:center; padding-top:2px; color:var(--text-3) }
 #review-board .rb-address>svg { margin-top:4px }
+#review-board .rb-reply .rb-address { padding-top:5px }
+#review-board .rb-reply .rb-address svg { margin:0; color:var(--text-2) }
 #review-board .rb-note-meta { min-height:31px; gap:6px; margin-bottom:3px; flex-wrap:wrap }
+#review-board span.rb-jump { color:var(--text); font-size:.95em; font-weight:555; margin-right:3px }
 #review-board button.rb-jump { min-height:28px; padding:1px 3px; margin-left:-4px; justify-content:start; color:var(--text); font-size:.95em; font-weight:555; text-align:left }
 #review-board .rb-note-state { display:flex; align-items:center; gap:5px; color:var(--text-3); font-size:var(--rb-small) }
 #review-board .rb-comment p { color:var(--text); font-size:1em; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere }
@@ -179,7 +193,7 @@
 #review-board .rb-empty strong { font-weight:550 }
 #review-board .rb-empty p { max-width:255px }
 #review-board .rb-delivery { padding:9px 16px; border-top:1px solid var(--rb-rule); justify-content:space-between }
-#review-board button.rb-send { color:var(--vecto); font-weight:520 }
+#review-board button.rb-send { margin-left:auto; color:var(--vecto); font-weight:520 }
 #review-board .rb-receipt,#review-board .rb-resolved { margin:12px 0; padding:12px 0; border-top:1px solid var(--rb-rule) }
 #review-board .rb-resolved { color:var(--text-2); font-size:var(--rb-small) }
 #review-board .rb-resolved button { margin-left:auto; border-color:var(--line-2) }
@@ -190,6 +204,7 @@
 }
 #review-board .rb-voice { padding:12px 18px; border-top:1px solid var(--rb-rule); background:var(--vecto-wash); gap:5px 10px; flex-wrap:wrap }
 #review-board .rb-voice>span:first-child { display:flex; align-items:center; gap:7px; font-weight:550; color:var(--vecto) }
+#review-board .rb-voice .rb-disclosure { order:4; line-height:1.4; color:var(--text-3) }
 #review-board .rb-voice-status { font-size:var(--rb-small); color:var(--text-2); order:3; width:100%; overflow-wrap:anywhere }
 #review-board .rb-voice button { margin-left:auto; min-height:28px; font-size:var(--rb-small); color:var(--text); border-color:var(--rb-field) }
 #review-board .rb-editor { border-top:1px solid var(--rb-rule); padding:11px 16px 16px; display:grid; gap:8px; grid-template-columns:minmax(0,1fr); max-height:58%; overflow:auto }
@@ -257,8 +272,10 @@
   #review-board .rb-aside { border:0; border-top:1px solid var(--rb-rule) }
   #review-board .rb-tools { padding:7px 10px }
   #review-board .rb-row { gap:4px }
-  #review-board .rb-comment-list,#review-board .rb-editor { overflow:visible; max-height:none }
-  #review-board[data-rb-rail=menu] .rb-comment-list { overflow:auto }
+  #review-board .rb-comment-list { flex:0 1 auto; overflow:auto; max-height:clamp(152px,25dvh,300px); overscroll-behavior:auto }
+  #review-board .rb-editor { overflow:visible; max-height:none }
+  #review-board .rb-aside.rb-float .rb-editor { overflow:auto }
+  #review-board[data-rb-rail=menu] .rb-comment-list { flex:1; overflow:auto; max-height:none }
   #review-board .rb-note .rb-actions { opacity:1!important }
   #review-board .rb-empty { padding:18px 0 }
   #review-board .rb-note-meta { gap:4px }
@@ -281,3 +298,6 @@
   #review-board .rb-editor { flex:none; max-height:none }
 }
 @media(prefers-reduced-motion:reduce) { #review-board * { transition:none!important; animation:none!important } }
+
+#review-board .rb-voice { flex-wrap:wrap }
+#review-board .rb-voice .rb-disclosure { flex:1 0 100%; overflow-wrap:anywhere }

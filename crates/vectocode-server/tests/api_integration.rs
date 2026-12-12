@@ -1499,8 +1499,8 @@ async fn phase3_voice_command_center_and_media_extract() {
         .send()
         .await
         .unwrap();
-    assert_eq!(ext_vid.status(),400);
-    let error=ext_vid.json::<Value>().await.unwrap();
+    assert_eq!(ext_vid.status(), 400);
+    let error = ext_vid.json::<Value>().await.unwrap();
     assert!(error.get("keyframes").is_none());
 
     let ext_doc: Value = client
@@ -3676,6 +3676,52 @@ async fn compaction_context_api_covers_direct_stream_team_and_disabled_turns() {
         .await
         .unwrap();
     assert_eq!(first["autoCompacted"], true, "{first}");
+    // The legacy blocking path must use the same checkout, usage, checks and
+    // final-message binding as the streaming API, exactly once.
+    let rid = first["runId"].as_str().unwrap();
+    assert_eq!(first["assistantMessage"]["meta"]["runId"], rid);
+    let inspected: Value = client
+        .get(format!("{base}/api/runs/{rid}/verification"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(inspected["reports"][0]["runId"], rid, "{inspected}");
+    assert_eq!(
+        inspected["reports"][0]["checks"].as_array().unwrap().len(),
+        5
+    );
+    for rejected in [
+        json!({"content":"No silent text-only retry","mediaFrames":[]}),
+        json!({"content":"No silent team fallback","gear":"VectoHive"}),
+        json!({"content":"No silent gear fallback","gear":"unknown-engine"}),
+    ] {
+        let denied = client
+            .post(format!("{chat}/messages"))
+            .json(&rejected)
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            denied.status().is_client_error(),
+            "{rejected} was not rejected"
+        );
+    }
+    let recorded: Value = client
+        .get(format!("{chat}/runs"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(recorded["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        recorded["runs"][0]["finalMessageId"],
+        first["assistantMessage"]["id"]
+    );
     assert_eq!(
         first["thread"]["tokenCount"],
         first["compaction"]["afterTokens"]
@@ -3814,6 +3860,22 @@ async fn compaction_context_api_covers_direct_stream_team_and_disabled_turns() {
             && !other.contains("Previous conversation")
     );
     assert_eq!(changed["thread"]["contextModel"], "local:different");
+    let archived = client
+        .patch(&chat)
+        .json(&json!({"archived":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(archived.status(), 200);
+    for endpoint in ["messages", "runs"] {
+        let denied = client
+            .post(format!("{chat}/{endpoint}"))
+            .json(&json!({"content":"No work in archived chats"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 409);
+    }
     let _ = std::fs::remove_dir_all(data_dir);
     let _ = std::fs::remove_dir_all(repo);
 }

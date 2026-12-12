@@ -791,49 +791,60 @@ export const PARITY_SETTINGS: SettingDef[] = [
 export const PARITY_COMMANDS: CommandDef[] = [
  {
   "name": "/quick",
-  "aliases": [],
+  "aliases": [
+   "/spark",
+   "/vectospark"
+  ],
   "category": "Execution Modes & Strategy",
   "args": "",
-  "description": "Choose Quick for a direct answer or edit"
+  "description": "Choose VectoSpark for a direct answer or edit"
  },
  {
   "name": "/flow",
-  "aliases": [],
+  "aliases": [
+   "/path",
+   "/vectoflow"
+  ],
   "category": "Execution Modes & Strategy",
   "args": "",
-  "description": "Choose VectoFlow to plan before building"
+  "description": "Choose VectoConduct to follow a plan"
  },
  {
   "name": "/orchestrator",
   "aliases": [
-   "/orch"
+   "/orch",
+   "/conduct",
+   "/conductor",
+   "/vectoconduct"
   ],
   "category": "Execution Modes & Strategy",
   "args": "",
-  "description": "Choose Orchestrator to plan, build and check"
+  "description": "Choose VectoConduct to plan, build and adapt"
  },
  {
   "name": "/hive",
   "aliases": [
-   "/swarm"
+   "/swarm",
+   "/fleet",
+   "/vectofleet"
   ],
   "category": "Execution Modes & Strategy",
   "args": "[brief]",
-  "description": "Choose VectoHive and optionally post a team brief"
+  "description": "Prepare VectoFleet assignments for review"
  },
  {
   "name": "/plan",
   "aliases": [],
   "category": "Execution Modes & Strategy",
   "args": "[task]",
-  "description": "Select Plan permissions and prepare a checklist"
+  "description": "Select Plan only permissions and prepare a checklist"
  },
  {
   "name": "/goal",
   "aliases": [],
   "category": "Execution Modes & Strategy",
   "args": "<objective>",
-  "description": "Prepare a goal checklist for VectoFlow"
+  "description": "Prepare a goal checklist in VectoConduct"
  },
  {
   "name": "/boost",

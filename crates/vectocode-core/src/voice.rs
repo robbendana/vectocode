@@ -1,16 +1,16 @@
 mod local;
 pub mod packs;
-mod workspace;
 mod wireframe;
-pub use workspace::{WorkspaceVoiceControl,realtime_request,session_request};
+mod workspace;
+pub use workspace::{WorkspaceVoiceControl, realtime_request, session_request};
 
 use crate::adapters::{
     is_safe_local_endpoint_url, is_test_adapter_mode, kill_process_tree_by_pid_async,
 };
 use crate::db::{Db, now_ms};
 use crate::orchestrator::{
-    RunRegistry, TriageItem, apply_pending_triage_action, cancel_thread_run, create_triage_item, infer_provider_for_model,
-    list_triage_items,
+    RunRegistry, TriageItem, apply_pending_triage_action, cancel_thread_run, create_triage_item,
+    infer_provider_for_model, list_triage_items,
 };
 use crate::quota::{PlanQuota, QuotaSnapshot, fetch_quota_snapshot};
 use crate::settings::SettingsStore;
@@ -60,7 +60,7 @@ async fn is_loopback_tcp_listening(raw_url: &str) -> bool {
             std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
         ],
-        Some(h) => match h.trim_matches(['[',']']).parse::<std::net::IpAddr>() {
+        Some(h) => match h.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
             Ok(ip) if ip.is_loopback() => vec![ip],
             _ => return false,
         },
@@ -69,7 +69,11 @@ async fn is_loopback_tcp_listening(raw_url: &str) -> bool {
     for ip in ips {
         let addr = std::net::SocketAddr::new(ip, port);
         if matches!(
-            tokio::time::timeout(Duration::from_millis(35), tokio::net::TcpStream::connect(addr)).await,
+            tokio::time::timeout(
+                Duration::from_millis(35),
+                tokio::net::TcpStream::connect(addr)
+            )
+            .await,
             Ok(Ok(_))
         ) {
             return true;
@@ -93,7 +97,7 @@ pub struct KeychainVoiceFlags {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default,rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct PersistedVoiceConfig {
     pub enabled: bool,
     pub provider: String,
@@ -124,12 +128,12 @@ impl Default for PersistedVoiceConfig {
             local_piper_url: "http://127.0.0.1:5000".to_string(),
             local_voice_source: "built_in".into(),
             local_tts_engine: "kokoro".into(),
-            local_kokoro_url:"http://127.0.0.1:8880".into(),
-            local_pack_speaker:"af_heart".into(),
-            local_kokoro_speaker:"af_heart".into(),
-            local_piper_speaker:"en_US-lessac-medium".into(),
-            local_only_dictation:true,
-            read_replies_after_dictation:false,
+            local_kokoro_url: "http://127.0.0.1:8880".into(),
+            local_pack_speaker: "af_heart".into(),
+            local_kokoro_speaker: "af_heart".into(),
+            local_piper_speaker: "en_US-lessac-medium".into(),
+            local_only_dictation: true,
+            read_replies_after_dictation: false,
         }
     }
 }
@@ -162,7 +166,7 @@ pub struct VoiceConfigView {
 #[serde(rename_all = "camelCase")]
 pub struct VoiceRuntimeState {
     #[serde(skip)]
-    note_request:Option<String>,
+    note_request: Option<String>,
     pub active: bool,
     /// Current provider voice. A new realtime speaker is saved for the next call.
     #[serde(default)]
@@ -181,7 +185,7 @@ impl Default for VoiceRuntimeState {
         Self {
             active: false,
             active_speaker: None,
-            note_request:None,
+            note_request: None,
             session_id: None,
             session_state: "idle".to_string(),
             active_project_id: None,
@@ -281,8 +285,18 @@ const XAI_REALTIME_VOICES: &[(&str, &str, &str)] = &[
 const LOCAL_PIPER_VOICES: &[(&str, &str, &str, &str)] = &[
     ("en_US-amy-medium", "Amy (English US)", "female", "en-US"),
     ("en_US-ryan-medium", "Ryan (English US)", "male", "en-US"),
-    ("es_ES-davefx-medium", "Davefx (Spanish Spain)", "male", "es-ES"),
-    ("es_MX-claude-high", "Claude (Spanish Mexico)", "female", "es-MX"),
+    (
+        "es_ES-davefx-medium",
+        "Davefx (Spanish Spain)",
+        "male",
+        "es-ES",
+    ),
+    (
+        "es_MX-claude-high",
+        "Claude (Spanish Mexico)",
+        "female",
+        "es-MX",
+    ),
 ];
 
 pub fn gemini_live_model() -> String {
@@ -325,7 +339,11 @@ fn summarize_voice_style(description: &str, persona: &str) -> String {
     } else {
         desc.trim_end_matches('.')
     };
-    let clean = if short_desc.is_empty() { persona.trim() } else { short_desc };
+    let clean = if short_desc.is_empty() {
+        persona.trim()
+    } else {
+        short_desc
+    };
     if clean.chars().count() > 64 {
         let truncated: String = clean.chars().take(61).collect();
         format!("{}...", truncated.trim_end())
@@ -492,6 +510,9 @@ pub struct VoiceDispatchResponse {
     pub steered: bool,
 }
 
+type CatalogCache = Arc<Mutex<Option<(std::time::Instant, Vec<VoiceOption>)>>>;
+type StoredTranscript = (String, i64, Option<i64>, i64, String, String, String);
+
 #[derive(Clone)]
 pub struct VoiceEngine {
     workspace: Arc<Mutex<workspace::Desk>>,
@@ -499,7 +520,7 @@ pub struct VoiceEngine {
     run_events: broadcast::Sender<Value>,
     state: Arc<Mutex<VoiceRuntimeState>>,
     ws_tx: broadcast::Sender<Value>,
-    gemini_voices_cache: Arc<Mutex<Option<(std::time::Instant, Vec<VoiceOption>)>>>,
+    gemini_voices_cache: CatalogCache,
 }
 
 impl Default for VoiceEngine {
@@ -549,7 +570,12 @@ impl VoiceEngine {
         .unwrap_or_default()
     }
 
-    fn save_config(&self, db: &Db, cfg: &PersistedVoiceConfig, session: Option<&str>) -> VoiceResult<()> {
+    fn save_config(
+        &self,
+        db: &Db,
+        cfg: &PersistedVoiceConfig,
+        session: Option<&str>,
+    ) -> VoiceResult<()> {
         let raw = serde_json::to_string(cfg).unwrap_or_else(|_| "{}".into());
         let now = now_ms();
         db.with(|c| {
@@ -588,7 +614,7 @@ impl VoiceEngine {
 
     pub async fn status_async(&self, db: &Db, vault: &SecretVault) -> VoiceStatusResponse {
         let cfg = self.load_config(db);
-        let ready = local::readiness(&cfg,&db.data_dir).await;
+        let ready = local::readiness(&cfg, &db.data_dir).await;
         let local_ready = ready.available(&cfg);
         let flags = KeychainVoiceFlags {
             gemini_live: lookup_voice_key(
@@ -600,7 +626,7 @@ impl VoiceEngine {
             xai_realtime: lookup_voice_key(vault, &["XAI_API_KEY"]).is_some(),
             local_whisper_piper: local_ready,
         };
-        let bridge = self.bridge_info(&cfg,&flags);
+        let bridge = self.bridge_info(&cfg, &flags);
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         VoiceStatusResponse {
             config: cfg.view(flags, ready),
@@ -610,7 +636,11 @@ impl VoiceEngine {
         }
     }
 
-    pub fn bridge_info(&self, cfg: &PersistedVoiceConfig, flags: &KeychainVoiceFlags) -> VoiceBridgeInfo {
+    pub fn bridge_info(
+        &self,
+        cfg: &PersistedVoiceConfig,
+        flags: &KeychainVoiceFlags,
+    ) -> VoiceBridgeInfo {
         let test_mode = is_test_adapter_mode();
         let has_override = test_mode
             && std::env::var("VECTOCODE_VOICE_UPSTREAM_URL")
@@ -620,7 +650,12 @@ impl VoiceEngine {
             "gemini_live" => {
                 let ready = flags.gemini_live || has_override || test_mode;
                 VoiceBridgeInfo {
-                    transport: if ready { "gemini_live_ws" } else { "browser_fallback" }.into(),
+                    transport: if ready {
+                        "gemini_live_ws"
+                    } else {
+                        "browser_fallback"
+                    }
+                    .into(),
                     ready,
                     sample_rate: 24_000,
                     detail: if flags.gemini_live || has_override {
@@ -635,7 +670,12 @@ impl VoiceEngine {
             "openai_realtime" => {
                 let ready = flags.openai_realtime || has_override || test_mode;
                 VoiceBridgeInfo {
-                    transport: if ready { "openai_realtime_ws" } else { "browser_fallback" }.into(),
+                    transport: if ready {
+                        "openai_realtime_ws"
+                    } else {
+                        "browser_fallback"
+                    }
+                    .into(),
                     ready,
                     sample_rate: 24_000,
                     detail: if flags.openai_realtime || has_override {
@@ -650,7 +690,12 @@ impl VoiceEngine {
             "xai_realtime" => {
                 let ready = flags.xai_realtime || has_override || test_mode;
                 VoiceBridgeInfo {
-                    transport: if ready { "xai_realtime_ws" } else { "browser_fallback" }.into(),
+                    transport: if ready {
+                        "xai_realtime_ws"
+                    } else {
+                        "browser_fallback"
+                    }
+                    .into(),
                     ready,
                     sample_rate: 24_000,
                     detail: if flags.xai_realtime || has_override {
@@ -663,11 +708,25 @@ impl VoiceEngine {
                 }
             }
             "local_whisper_piper" => {
-                let transport = if cfg.built_in(){"local_whisper_kokoro_pack"} else if cfg.kokoro(){"local_whisper_kokoro_http"}else{"local_whisper_piper_http"};
+                let transport = if cfg.built_in() {
+                    "local_whisper_kokoro_pack"
+                } else if cfg.kokoro() {
+                    "local_whisper_kokoro_http"
+                } else {
+                    "local_whisper_piper_http"
+                };
                 VoiceBridgeInfo {
-                    transport:transport.into(),ready:flags.local_whisper_piper,sample_rate:24_000,
-                    detail:if flags.local_whisper_piper {format!("Local Whisper and {} selected.",if cfg.kokoro(){"Kokoro"}else{"Piper"})}
-                           else {"Local speech is unavailable. Check the selected input and output in Voice settings.".into()},
+                    transport: transport.into(),
+                    ready: flags.local_whisper_piper,
+                    sample_rate: 24_000,
+                    detail: if flags.local_whisper_piper {
+                        format!(
+                            "Local Whisper and {} selected.",
+                            if cfg.kokoro() { "Kokoro" } else { "Piper" }
+                        )
+                    } else {
+                        "Local speech is unavailable. Check the selected input and output in Voice settings.".into()
+                    },
                 }
             }
             _ => VoiceBridgeInfo {
@@ -687,33 +746,47 @@ impl VoiceEngine {
     /// Every socket, pending utterance and local reply is scoped to a single
     /// nonempty active session. A newly opened call cannot inherit old audio.
     pub fn owns_session(&self, sid: &str) -> bool {
-        let st = self.state.lock().unwrap_or_else(|e|e.into_inner());
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.active && !sid.is_empty() && st.session_id.as_deref() == Some(sid)
     }
 
     /// A review note is captured by a separate, local-only dictation path.
     /// No normal socket input can produce a command while the note is armed.
-    pub fn accepts_audio(&self,sid:&str)->bool{
-        let st=self.state.lock().unwrap_or_else(|e|e.into_inner());
-        st.active && st.session_id.as_deref()==Some(sid) && st.note_request.is_none()
+    pub fn accepts_audio(&self, sid: &str) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.active && st.session_id.as_deref() == Some(sid) && st.note_request.is_none()
     }
 
-    pub fn review_note(&self,sid:&str,id:&str,action:&str)->VoiceResult<&'static str>{
-        let mut st=self.state.lock().unwrap_or_else(|e|e.into_inner());
-        if !st.active || st.session_id.as_deref()!=Some(sid) || id.is_empty() || id.len()>96 ||
-            !id.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_')){
-            return Err(VoiceError::Invalid("The note or call is no longer active.".into()));
+    pub fn review_note(&self, sid: &str, id: &str, action: &str) -> VoiceResult<&'static str> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.active
+            || st.session_id.as_deref() != Some(sid)
+            || id.is_empty()
+            || id.len() > 96
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(VoiceError::Invalid(
+                "The note or call is no longer active.".into(),
+            ));
         }
-        match action{
-            "review_note_start" if st.note_request.as_deref().is_none_or(|v|v==id)=>{
-                st.note_request=Some(id.into());
+        match action {
+            "review_note_start" if st.note_request.as_deref().is_none_or(|v| v == id) => {
+                st.note_request = Some(id.into());
                 Ok("ready")
             }
-            "review_note_end"|"review_note_cancel" if st.note_request.as_deref()==Some(id)=>{
-                st.note_request=None;
-                Ok(if action=="review_note_end"{"ended"}else{"canceled"})
+            "review_note_end" | "review_note_cancel" if st.note_request.as_deref() == Some(id) => {
+                st.note_request = None;
+                Ok(if action == "review_note_end" {
+                    "ended"
+                } else {
+                    "canceled"
+                })
             }
-            _=>Err(VoiceError::Invalid("Finish the current note before starting another.".into())),
+            _ => Err(VoiceError::Invalid(
+                "Finish the current note before starting another.".into(),
+            )),
         }
     }
 
@@ -727,7 +800,7 @@ impl VoiceEngine {
     pub fn status(&self, db: &Db, vault: &SecretVault) -> VoiceStatusResponse {
         let cfg = self.load_config(db);
         let mut flags = self.keychain_flags(vault);
-        let ready = local::ready_sync(&cfg,&db.data_dir);
+        let ready = local::ready_sync(&cfg, &db.data_dir);
         flags.local_whisper_piper = ready.available(&cfg);
         let bridge = self.bridge_info(&cfg, &flags);
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -853,14 +926,20 @@ impl VoiceEngine {
                     languages: vec!["en-US".into()],
                 }
             }
-            _ if self.load_config(db).kokoro() => local::catalog(&self.load_config(db),provider),
+            _ if self.load_config(db).kokoro() => local::catalog(&self.load_config(db), provider),
             _ => {
-                let installed = std::env::var("PIPER_VOICE_MODEL").ok()
+                let installed = std::env::var("PIPER_VOICE_MODEL")
+                    .ok()
                     .filter(|_| std::env::var("PIPER_BIN").is_ok_and(|v| !v.trim().is_empty()))
-                    .map(|name| PathBuf::from(name.trim())).filter(|model| model.is_file());
+                    .map(|name| PathBuf::from(name.trim()))
+                    .filter(|model| model.is_file());
                 let mut voices: Vec<VoiceOption> = LOCAL_PIPER_VOICES
                     .iter()
-                    .filter(|v| installed.as_ref().is_none_or(|model| piper_model_for_speaker(model, v.0).is_some()))
+                    .filter(|v| {
+                        installed
+                            .as_ref()
+                            .is_none_or(|model| piper_model_for_speaker(model, v.0).is_some())
+                    })
                     .map(|(id, name, gender, lang)| VoiceOption {
                         id: (*id).to_string(),
                         name: (*name).to_string(),
@@ -871,12 +950,20 @@ impl VoiceEngine {
                         classic: true,
                     })
                     .collect();
-                if let Some(id) = installed.as_ref().and_then(|p| p.file_stem()).and_then(|v| v.to_str())
+                if let Some(id) = installed
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .and_then(|v| v.to_str())
                     && !voices.iter().any(|v| v.id == id)
                 {
                     voices.push(VoiceOption {
-                        id: id.into(), name: id.into(), gender: String::new(), language_code: String::new(),
-                        accent: "Local offline".into(), style: "Configured Piper model".into(), classic: true,
+                        id: id.into(),
+                        name: id.into(),
+                        gender: String::new(),
+                        language_code: String::new(),
+                        accent: "Local offline".into(),
+                        style: "Configured Piper model".into(),
+                        classic: true,
                     });
                 }
                 let languages = collect_voice_languages(&voices);
@@ -897,14 +984,27 @@ impl VoiceEngine {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut cfg = self.load_config(db);
 
-        if patch.session_id.as_deref().is_some_and(|sid| !st.active || st.session_id.as_deref() != Some(sid))
-            || patch.expected_provider.as_deref().is_some_and(|p| p != cfg.provider)
+        if patch
+            .session_id
+            .as_deref()
+            .is_some_and(|sid| !st.active || st.session_id.as_deref() != Some(sid))
+            || patch
+                .expected_provider
+                .as_deref()
+                .is_some_and(|p| p != cfg.provider)
         {
-            return Err(VoiceError::Invalid("The voice call or provider changed. Reopen Voice and speed.".into()));
+            return Err(VoiceError::Invalid(
+                "The voice call or provider changed. Reopen Voice and speed.".into(),
+            ));
         }
-        let same_provider = patch.provider.as_deref().is_none_or(|p| p.trim().eq_ignore_ascii_case(&cfg.provider));
+        let same_provider = patch
+            .provider
+            .as_deref()
+            .is_none_or(|p| p.trim().eq_ignore_ascii_case(&cfg.provider));
         if st.active && (!same_provider || patch.enabled == Some(false)) {
-            return Err(VoiceError::Invalid("End this call before changing or disabling its voice provider.".into()));
+            return Err(VoiceError::Invalid(
+                "End this call before changing or disabling its voice provider.".into(),
+            ));
         }
         if let Some(enabled) = patch.enabled {
             cfg.enabled = enabled;
@@ -935,7 +1035,9 @@ impl VoiceEngine {
         }
         if let Some(speed) = patch.speed {
             if !speed.is_finite() {
-                return Err(VoiceError::Invalid("Voice speed must be a finite number.".into()));
+                return Err(VoiceError::Invalid(
+                    "Voice speed must be a finite number.".into(),
+                ));
             }
             cfg.speed = (speed.clamp(0.75, 1.75) * 100.0).round() / 100.0;
         }
@@ -963,11 +1065,17 @@ impl VoiceEngine {
         }
 
         cfg.apply_local(&patch)?;
-        if st.active && same_provider && cfg.provider=="local_whisper_piper" {
-            let prior=self.load_config(db);
-            if cfg.local_voice_source!=prior.local_voice_source || cfg.local_tts_engine!=prior.local_tts_engine ||
-                cfg.local_whisper_url!=prior.local_whisper_url || cfg.local_piper_url!=prior.local_piper_url || cfg.local_kokoro_url!=prior.local_kokoro_url {
-                return Err(VoiceError::Invalid("End the current voice call before changing its local engine.".into()));
+        if st.active && same_provider && cfg.provider == "local_whisper_piper" {
+            let prior = self.load_config(db);
+            if cfg.local_voice_source != prior.local_voice_source
+                || cfg.local_tts_engine != prior.local_tts_engine
+                || cfg.local_whisper_url != prior.local_whisper_url
+                || cfg.local_piper_url != prior.local_piper_url
+                || cfg.local_kokoro_url != prior.local_kokoro_url
+            {
+                return Err(VoiceError::Invalid(
+                    "End the current voice call before changing its local engine.".into(),
+                ));
             }
         }
         self.save_config(db, &cfg, st.session_id.as_deref())?;
@@ -1009,7 +1117,8 @@ impl VoiceEngine {
         thread_id: Option<&str>,
         provider_override: Option<&str>,
     ) -> VoiceResult<VoiceStatusResponse> {
-        let mut resp = self.start_session_inner(db, vault, project_id, thread_id, provider_override)?;
+        let mut resp =
+            self.start_session_inner(db, vault, project_id, thread_id, provider_override)?;
         let fresh = self.status_async(db, vault).await;
         resp.config = fresh.config;
         resp.bridge = fresh.bridge;
@@ -1024,7 +1133,8 @@ impl VoiceEngine {
         thread_id: Option<&str>,
         provider_override: Option<&str>,
     ) -> VoiceResult<VoiceStatusResponse> {
-        let mut resp = self.start_session_inner(db, vault, project_id, thread_id, provider_override)?;
+        let mut resp =
+            self.start_session_inner(db, vault, project_id, thread_id, provider_override)?;
         let fresh = self.status(db, vault);
         resp.config = fresh.config;
         resp.bridge = fresh.bridge;
@@ -1042,7 +1152,9 @@ impl VoiceEngine {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut cfg = self.load_config(db);
         if st.active {
-            return Err(VoiceError::Invalid("An active call is already open. Return to it or end it first.".into()));
+            return Err(VoiceError::Invalid(
+                "An active call is already open. Return to it or end it first.".into(),
+            ));
         }
         if let Some(p) = provider_override.map(str::trim).filter(|s| !s.is_empty()) {
             let norm = p.to_ascii_lowercase();
@@ -1057,9 +1169,9 @@ impl VoiceEngine {
             cfg.provider = norm;
         }
 
-        if cfg.provider=="local_whisper_piper" {
-            cfg.speaker=cfg.local_speaker().into();
-            if !local::ready_sync(&cfg,&db.data_dir).available(&cfg) {
+        if cfg.provider == "local_whisper_piper" {
+            cfg.speaker = cfg.local_speaker().into();
+            if !local::ready_sync(&cfg, &db.data_dir).available(&cfg) {
                 return Err(VoiceError::Invalid("Local voice requires both Whisper and the selected local speaker. Check Voice settings.".into()));
             }
         }
@@ -1092,7 +1204,9 @@ impl VoiceEngine {
                 params![tid,pid], |r| r.get::<_,bool>(0),
             )?))?;
             if !available {
-                return Err(VoiceError::Invalid("Open the voice conversation in its current project.".into()));
+                return Err(VoiceError::Invalid(
+                    "Open the voice conversation in its current project.".into(),
+                ));
             }
         }
         cfg.enabled = true;
@@ -1164,7 +1278,7 @@ impl VoiceEngine {
             st.active = true;
             st.barge_in_count = 0;
             st.note_request = None;
-            *self.workspace.lock().unwrap_or_else(|e|e.into_inner()) = workspace::Desk::default();
+            *self.workspace.lock().unwrap_or_else(|e| e.into_inner()) = workspace::Desk::default();
             st.active_speaker = Some(cfg.speaker.clone());
             st.session_id = Some(session_id.clone());
             st.last_transcript.clear();
@@ -1204,7 +1318,8 @@ impl VoiceEngine {
         vault: &SecretVault,
         thread_id: Option<&str>,
     ) -> VoiceResult<VoiceStatusResponse> {
-        self.stop_session_if_current(db, vault, thread_id, None).await
+        self.stop_session_if_current(db, vault, thread_id, None)
+            .await
     }
 
     pub async fn stop_session_if_current(
@@ -1244,9 +1359,15 @@ impl VoiceEngine {
 
         let (old_sid, barge_count, last_tr, last_rep) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(id) = expected && st.session_id.as_deref() != Some(id) {
-                if !st.active { return Ok(None); }
-                return Err(VoiceError::Invalid("The active call changed. Check Live Voice.".into()));
+            if let Some(id) = expected
+                && st.session_id.as_deref() != Some(id)
+            {
+                if !st.active {
+                    return Ok(None);
+                }
+                return Err(VoiceError::Invalid(
+                    "The active call changed. Check Live Voice.".into(),
+                ));
             }
             let mut cfg = self.load_config(db);
             cfg.enabled = false;
@@ -1255,9 +1376,9 @@ impl VoiceEngine {
             let lt = st.last_transcript.clone();
             let lr = st.last_reply.clone();
             st.active = false;
-            *self.workspace.lock().unwrap_or_else(|e|e.into_inner()) = workspace::Desk::default();
+            *self.workspace.lock().unwrap_or_else(|e| e.into_inner()) = workspace::Desk::default();
             st.active_speaker = None;
-            st.note_request=None;
+            st.note_request = None;
             st.session_state = "idle".to_string();
             st.updated_at = ts_to_iso(now);
             (prev, st.barge_in_count, lt, lr)
@@ -1283,7 +1404,9 @@ impl VoiceEngine {
                      WHERE session_id = ?1 AND kind = 'dispatch' ORDER BY id ASC",
                 )?;
                 let rows = stmt
-                    .query_map(params![sid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+                    .query_map(params![sid], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                    })?
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(rows)
             })
@@ -1300,7 +1423,10 @@ impl VoiceEngine {
                         timestamp: v["userCreatedAt"].as_str().unwrap_or(&iso).to_string(),
                     });
                 }
-                if let Some(a) = v["spokenResponse"].as_str().filter(|s| !s.trim().is_empty()) {
+                if let Some(a) = v["spokenResponse"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                {
                     turns.push(VoiceTurn {
                         turn_id: v["replyTurnId"].as_str().map(str::to_owned),
                         role: "assistant".to_string(),
@@ -1442,7 +1568,7 @@ impl VoiceEngine {
         session_id: &str,
     ) -> VoiceResult<VoiceTranscriptCard> {
         let masker = vault.masker();
-        let row: Option<(String, i64, Option<i64>, i64, String, String, String)> = db.with(|c| {
+        let row: Option<StoredTranscript> = db.with(|c| {
             c.query_row(
                 "SELECT id, started_at, ended_at, duration_sec, summary_title, bullets_json, turns_json
                  FROM voice_sessions WHERE id = ?1",
@@ -1498,7 +1624,11 @@ impl VoiceEngine {
         })
     }
 
-    pub async fn barge_in_async(&self, db: &Db, vault: &SecretVault) -> VoiceResult<VoiceStatusResponse> {
+    pub async fn barge_in_async(
+        &self,
+        db: &Db,
+        vault: &SecretVault,
+    ) -> VoiceResult<VoiceStatusResponse> {
         self.barge_in_inner(db)?;
         Ok(self.status_async(db, vault).await)
     }
@@ -1647,7 +1777,9 @@ impl VoiceEngine {
         let masker = vault.masker();
         let raw_trimmed = req.transcript.trim();
         if raw_trimmed.is_empty() {
-            return Err(VoiceError::Invalid("Voice transcript cannot be empty.".into()));
+            return Err(VoiceError::Invalid(
+                "Voice transcript cannot be empty.".into(),
+            ));
         }
         let transcript = masker.mask(raw_trimmed);
         let norm = normalize_voice_text(&transcript);
@@ -1655,15 +1787,19 @@ impl VoiceEngine {
         let now = now_ms();
         let (sid, active, barge_count) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if st.note_request.is_some(){
-                return Err(VoiceError::Invalid("Finish or cancel the review note before sending a voice command.".into()));
+            if st.note_request.is_some() {
+                return Err(VoiceError::Invalid(
+                    "Finish or cancel the review note before sending a voice command.".into(),
+                ));
             }
             if let Some(target) = &req.target {
                 let project = crate::db::normalize_project_id(req.project_id.as_deref());
                 let thread = req.thread_id.as_deref().unwrap_or("");
-                let bound = st.active && st.session_id.as_deref() == Some(&target.session_id)
-                    && db.with(|c| Ok(c.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM voice_sessions s
+                let bound = st.active
+                    && st.session_id.as_deref() == Some(&target.session_id)
+                    && db.with(|c| {
+                        Ok(c.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM voice_sessions s
                          WHERE s.id = ?1 AND COALESCE(NULLIF(s.project_id,''),'default') = ?2
                          AND COALESCE(s.thread_id,'') = ?3 AND s.ended_at IS NULL
                          AND (?3 = '' OR EXISTS (SELECT 1 FROM threads t WHERE t.id = ?3
@@ -1671,9 +1807,19 @@ impl VoiceEngine {
                               AND COALESCE(NULLIF(t.worktree_path,''),'main') = ?4
                               AND t.model = ?5 AND t.effort = ?6 AND t.shield_mode = ?7
                               AND (?8 IS NULL OR t.mode = ?8))))",
-                        params![target.session_id,project,thread,target.worktree,target.model,target.effort,target.shield_mode,req.gear],
-                        |r| r.get::<_,bool>(0),
-                    )?))?;
+                            params![
+                                target.session_id,
+                                project,
+                                thread,
+                                target.worktree,
+                                target.model,
+                                target.effort,
+                                target.shield_mode,
+                                req.gear
+                            ],
+                            |r| r.get::<_, bool>(0),
+                        )?)
+                    })?;
                 if !bound {
                     return Err(VoiceError::Invalid("The call or its target changed. Return to the original chat and try again.".into()));
                 }
@@ -1691,8 +1837,10 @@ impl VoiceEngine {
         };
 
         let user_turn_id = uuid::Uuid::new_v4().to_string();
-        self.emit(json!({ "type": "voice.transcript", "text": transcript, "sessionId":sid,
-            "turnId":user_turn_id,"createdAt":ts_to_iso(now) }));
+        self.emit(
+            json!({ "type": "voice.transcript", "text": transcript, "sessionId":sid,
+            "turnId":user_turn_id,"createdAt":ts_to_iso(now) }),
+        );
         if active {
             self.emit(json!({
                 "type": "voice.state",
@@ -1710,11 +1858,13 @@ impl VoiceEngine {
             .map(str::to_string);
         let project_root: Option<PathBuf> = pid.as_deref().and_then(|p| {
             db.with(|c| {
-                Ok(c.query_row("SELECT path FROM projects WHERE id = ?1", params![p], |r| {
-                    r.get::<_, String>(0)
-                })
-                .ok()
-                .map(PathBuf::from))
+                Ok(
+                    c.query_row("SELECT path FROM projects WHERE id = ?1", params![p], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .ok()
+                    .map(PathBuf::from),
+                )
             })
             .ok()
             .flatten()
@@ -1722,7 +1872,11 @@ impl VoiceEngine {
 
         let resolved = settings.resolve(pid.as_deref(), project_root.as_deref());
         let project = crate::db::normalize_project_id(pid.as_deref());
-        let thread = req.thread_id.as_deref().map(str::trim).filter(|tid| !tid.is_empty());
+        let thread = req
+            .thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|tid| !tid.is_empty());
         let scoped = match thread {
             Some(tid) => db.with(|c| Ok(c.query_row(
                 "SELECT shield_mode, COALESCE(NULLIF(worktree_path, ''), 'main'), provider
@@ -1733,9 +1887,15 @@ impl VoiceEngine {
             ).optional()?))?,
             None => None,
         };
-        let shield_mode = scoped.as_ref().map(|(shield, _, _)| shield.as_str())
-            .or_else(|| req.target.as_ref().map(|t| t.shield_mode.as_str())
-                .filter(|s| matches!(*s,"Plan" | "Guarded" | "Balanced" | "Full Auto")))
+        let shield_mode = scoped
+            .as_ref()
+            .map(|(shield, _, _)| shield.as_str())
+            .or_else(|| {
+                req.target
+                    .as_ref()
+                    .map(|t| t.shield_mode.as_str())
+                    .filter(|s| matches!(*s, "Plan" | "Guarded" | "Balanced" | "Full Auto"))
+            })
             .or_else(|| resolved.effective["shieldMode"].as_str())
             .unwrap_or("Balanced");
 
@@ -1793,31 +1953,62 @@ impl VoiceEngine {
             .any(|kw| norm.contains(kw));
 
         let decision = detect_triage_decision(&norm);
-        let mut response = if wireframe::recognized(&transcript) && !is_external_or_risky && req.triage_item_id.is_none()
-            && shield_mode!="Guarded" {
-            wireframe::creation(db,&req,&user_turn_id,&transcript,project_root.as_deref())?
+        let mut response = if wireframe::recognized(&transcript)
+            && !is_external_or_risky
+            && req.triage_item_id.is_none()
+            && shield_mode != "Guarded"
+        {
+            wireframe::creation(
+                db,
+                &req,
+                &user_turn_id,
+                &transcript,
+                project_root.as_deref(),
+            )?
         } else if workspace::recognized(&transcript) {
             let result = if active && req.target.is_some() {
-                self.workspace_turn(db,settings,vault,&sid,&user_turn_id,&transcript)
+                self.workspace_turn(db, settings, vault, &sid, &user_turn_id, &transcript)
             } else {
-                Err(VoiceError::Invalid("Start Live Voice and use a bound call to direct the workspace.".into()))
+                Err(VoiceError::Invalid(
+                    "Start Live Voice and use a bound call to direct the workspace.".into(),
+                ))
             };
             match result {
-                Ok((spoken,action)) => VoiceDispatchResponse {
-                    action:"workspace".into(), spoken_response:spoken,
-                    client_action:Some(action), ..Default::default()
+                Ok((spoken, action)) => VoiceDispatchResponse {
+                    action: "workspace".into(),
+                    spoken_response: spoken,
+                    client_action: Some(action),
+                    ..Default::default()
                 },
-                Err(error)=>VoiceDispatchResponse {
-                    action:"workspace_unavailable".into(),spoken_response:masker.mask(&error.to_string()),
+                Err(error) => VoiceDispatchResponse {
+                    action: "workspace_unavailable".into(),
+                    spoken_response: masker.mask(&error.to_string()),
                     ..Default::default()
                 },
             }
         } else if decision.is_some() || req.triage_item_id.is_some() {
-            let target = req.triage_item_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let tid = req.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let target = req
+                .triage_item_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let tid = req
+                .thread_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let item = match (decision, target, pid.as_deref(), tid) {
                 (Some(action), Some(id), Some(project), Some(thread)) => {
-                    apply_pending_triage_action(db, id, action, "", project, thread, req.review_token.as_deref()).ok()
+                    apply_pending_triage_action(
+                        db,
+                        id,
+                        action,
+                        "",
+                        project,
+                        thread,
+                        req.review_token.as_deref(),
+                    )
+                    .ok()
                 }
                 _ => None,
             };
@@ -1825,7 +2016,12 @@ impl VoiceEngine {
                 let approved = item.status == "approved";
                 let verb = if approved { "Approved" } else { "Rejected" };
                 VoiceDispatchResponse {
-                    action: if approved { "triage_approved" } else { "triage_rejected" }.into(),
+                    action: if approved {
+                        "triage_approved"
+                    } else {
+                        "triage_rejected"
+                    }
+                    .into(),
                     spoken_response: masker.mask(&format!("{verb} {}.", item.title)),
                     thread_id: Some(item.thread_id.clone()),
                     triage_item: Some(item),
@@ -1845,7 +2041,9 @@ impl VoiceEngine {
                 }
             }
         } else if thread.is_some() && scoped.is_none() {
-            return Err(VoiceError::Invalid("Reopen the voice conversation in its current project.".into()));
+            return Err(VoiceError::Invalid(
+                "Reopen the voice conversation in its current project.".into(),
+            ));
         } else if detect_stop_run_intent(&norm) {
             let run = active_voice_run(db, thread, &project)?;
             if let (Some(tid), Some(run)) = (thread, run) {
@@ -1878,17 +2076,26 @@ impl VoiceEngine {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                let _ = db.with(|c| {
-                    c.execute(
-                        "UPDATE threads SET mode = ?1, updated_at = ?2 WHERE id = ?3",
-                        params![gear, now_ms(), tid],
-                    )?;
-                    Ok(())
-                });
+                let wrote=db.with(|c| Ok(c.execute(
+                    "UPDATE threads SET mode=?1,updated_at=?2 WHERE id=?3 AND project_id=?4 AND archived=0
+                     AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.thread_id=?3 AND r.status='running')",
+                    params![gear,now_ms(),tid,project],
+                )?))?;
+                if wrote != 1 {
+                    return Err(VoiceError::Invalid(
+                        "Return to the idle conversation before switching modes.".into(),
+                    ));
+                }
             }
             VoiceDispatchResponse {
                 action: "gear_changed".to_string(),
-                spoken_response: format!("Switched to {gear} mode."),
+                spoken_response: match gear {
+                    "Quick" => "Switched to VectoSpark.",
+                    "VectoHive" => "Switched to VectoFleet. Review assignments before starting.",
+                    "VectoFlow" => "Switched to VectoConduct, Follow my plan.",
+                    _ => "Switched to VectoConduct, Adapt as needed.",
+                }
+                .into(),
                 thread_id: req.thread_id.clone(),
                 triage_item: None,
                 client_action: Some(json!({ "type": "set_gear", "gear": gear })),
@@ -1942,8 +2149,14 @@ impl VoiceEngine {
                 &target_pid,
                 &target_tid,
                 "voice-coordinator",
-                scoped.as_ref().map(|(_, _, provider)| provider.as_str()).unwrap_or(""),
-                scoped.as_ref().map(|(_, wt, _)| wt.as_str()).unwrap_or("main"),
+                scoped
+                    .as_ref()
+                    .map(|(_, _, provider)| provider.as_str())
+                    .unwrap_or(""),
+                scoped
+                    .as_ref()
+                    .map(|(_, wt, _)| wt.as_str())
+                    .unwrap_or("main"),
                 "Voice request needs approval",
                 &transcript,
                 "Needs OK",
@@ -1964,7 +2177,9 @@ impl VoiceEngine {
         } else {
             // Check whether the active thread currently has a live running job -> mid-run steer
             let target_pid = pid.clone().unwrap_or_else(|| "default".to_string());
-            if let Some(active_tid) = thread && active_voice_run(db, thread, &target_pid)?.is_some() {
+            if let Some(active_tid) = thread
+                && active_voice_run(db, thread, &target_pid)?.is_some()
+            {
                 crate::commands::queue_steer_message(db, active_tid, &transcript)
                     .map_err(VoiceError::Invalid)?;
                 VoiceDispatchResponse {
@@ -1991,13 +2206,26 @@ impl VoiceEngine {
                     .or(saved_thread_gear.as_deref())
                     .unwrap_or("Quick");
                 let target = req.target.as_ref();
-                let model = target.map(|t| t.model.as_str()).filter(|s| !s.is_empty())
-                    .or_else(|| resolved.effective["model"].as_str()).unwrap_or("claude-sonnet-4-6");
-                let effort = target.map(|t| t.effort.as_str()).filter(|s| !s.is_empty())
-                    .or_else(|| resolved.effective["effort"].as_str()).unwrap_or("medium");
-                if thread.is_none() && let Some(target) = target {
-                    crate::git::execution_dir(&db.data_dir, Some(&target_pid), project_root.as_deref(), Some(&target.worktree))
-                        .map_err(|e| VoiceError::Invalid(e.to_string()))?;
+                let model = target
+                    .map(|t| t.model.as_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| resolved.effective["model"].as_str())
+                    .unwrap_or("claude-sonnet-4-6");
+                let effort = target
+                    .map(|t| t.effort.as_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| resolved.effective["effort"].as_str())
+                    .unwrap_or("medium");
+                if thread.is_none()
+                    && let Some(target) = target
+                {
+                    crate::git::execution_dir(
+                        &db.data_dir,
+                        Some(&target_pid),
+                        project_root.as_deref(),
+                        Some(&target.worktree),
+                    )
+                    .map_err(|e| VoiceError::Invalid(e.to_string()))?;
                 }
                 let tid = resolve_or_create_voice_thread(
                     db,
@@ -2010,7 +2238,12 @@ impl VoiceEngine {
                     target,
                 )?;
 
-                let spoken = masker.mask(&format!("Prepared a {gear} request for this chat."));
+                let label = match gear {
+                    "Quick" => "VectoSpark",
+                    "VectoHive" => "VectoFleet",
+                    _ => "VectoConduct",
+                };
+                let spoken = masker.mask(&format!("Prepared a {label} request for this chat."));
                 VoiceDispatchResponse {
                     action: "thread_dispatched".to_string(),
                     spoken_response: spoken,
@@ -2028,15 +2261,17 @@ impl VoiceEngine {
         };
 
         let finish_ms = now_ms();
-        response.transcript=transcript.clone();
-        response.user_turn_id=user_turn_id;
-        response.user_created_at=ts_to_iso(now);
-        response.reply_turn_id=uuid::Uuid::new_v4().to_string();
-        response.reply_created_at=ts_to_iso(finish_ms);
+        response.transcript = transcript.clone();
+        response.user_turn_id = user_turn_id;
+        response.user_created_at = ts_to_iso(now);
+        response.reply_turn_id = uuid::Uuid::new_v4().to_string();
+        response.reply_created_at = ts_to_iso(finish_ms);
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.active != active || st.session_id.as_deref().unwrap_or_default() != sid {
-                return Err(VoiceError::Invalid("The call changed before the reply arrived. Check the original task.".into()));
+                return Err(VoiceError::Invalid(
+                    "The call changed before the reply arrived. Check the original task.".into(),
+                ));
             }
             st.last_reply = response.spoken_response.clone();
             if st.active {
@@ -2078,7 +2313,9 @@ impl VoiceEngine {
             "threadId": response.thread_id,
             "steered": response.steered
         });
-        if !matches!(response.action.as_str(),"workspace"|"review_create") && let Some(ref ca) = response.client_action {
+        if !matches!(response.action.as_str(), "workspace" | "review_create")
+            && let Some(ref ca) = response.client_action
+        {
             reply_ev["clientAction"] = ca.clone();
         }
         self.emit(reply_ev);
@@ -2103,8 +2340,15 @@ impl VoiceEngine {
         Ok(response)
     }
 
-    pub fn record_realtime_turn(&self, db: &Db, vault: &SecretVault, speaker: &str, text: &str, session: &str) -> Option<(String,String)> {
-        let id=uuid::Uuid::new_v4().to_string();
+    pub fn record_realtime_turn(
+        &self,
+        db: &Db,
+        vault: &SecretVault,
+        speaker: &str,
+        text: &str,
+        session: &str,
+    ) -> Option<(String, String)> {
+        let id = uuid::Uuid::new_v4().to_string();
         let masker = vault.masker();
         let cleaned = masker.mask(text.trim());
         let trimmed = cleaned.trim();
@@ -2114,10 +2358,10 @@ impl VoiceEngine {
         let now = now_ms();
         let (sid, pid) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(sid) = st.session_id.clone() else {
+            let sid = st.session_id.clone()?;
+            if sid != session || !st.active || st.note_request.is_some() {
                 return None;
-            };
-            if sid!=session { return None; }
+            }
             if speaker == "user" {
                 st.last_transcript = trimmed.to_string();
             } else {
@@ -2139,7 +2383,7 @@ impl VoiceEngine {
             )?;
             Ok(())
         });
-        Some((id,ts_to_iso(now)))
+        Some((id, ts_to_iso(now)))
     }
 }
 
@@ -2276,71 +2520,34 @@ fn active_voice_run(db: &Db, thread: Option<&str>, project: &str) -> VoiceResult
     match runs.as_slice() {
         [] => Ok(None),
         [(id, wt, current)] if wt.as_ref().is_none_or(|wt| wt == current) => Ok(Some(id.clone())),
-        _ => Err(VoiceError::Invalid("Select the exact active run in its original checkout.".into())),
+        _ => Err(VoiceError::Invalid(
+            "Select the exact active run in its original checkout.".into(),
+        )),
     }
 }
 
 fn detect_gear_switch(norm: &str) -> Option<&'static str> {
-    if [
-        "switch to orchestrator",
-        "orchestrator mode",
-        "use orchestrator",
-        "activate orchestrator",
-        "modo orquestador",
-        "cambiar a orquestador",
-        "usar orquestador",
-    ]
-    .iter()
-    .any(|kw| norm.contains(kw))
-    {
-        return Some("Orchestrator");
+    // Only an explicit mode change may alter a saved choice. A quotation,
+    // a negative instruction and a task that merely mentions a mode are text.
+    let norm = norm.trim().trim_end_matches(['.', '!']).trim();
+    let norm = norm.strip_prefix("please ").unwrap_or(norm);
+    let action = ["switch to ", "use ", "activate ", "cambiar a ", "usar "]
+        .iter()
+        .find_map(|p| norm.strip_prefix(p));
+    if action.is_none() && !norm.starts_with("modo ") && !norm.ends_with(" mode") {
+        return None;
     }
-    if [
-        "switch to hive",
-        "use hive mode",
-        "hive mode",
-        "vectohive mode",
-        "switch to vectohive",
-        "use vectohive",
-        "modo hive",
-        "modo colmena",
-        "modo vectohive",
-    ]
-    .iter()
-    .any(|kw| norm.contains(kw))
-    {
-        return Some("VectoHive");
+    let requested = action.unwrap_or(norm);
+    let requested = requested.strip_prefix("modo ").unwrap_or(requested);
+    let requested = requested.strip_suffix(" mode").unwrap_or(requested);
+    let requested = requested.strip_prefix("vecto").unwrap_or(requested).trim();
+    match requested {
+        "quick" | "spark" | "rapido" => Some("Quick"),
+        "conduct" | "conductor" | "orchestrator" | "orquestador" => Some("Orchestrator"),
+        "flow" | "path" | "flujo" => Some("VectoFlow"),
+        "hive" | "fleet" | "swarm" | "colmena" => Some("VectoHive"),
+        _ => None,
     }
-    if [
-        "switch to flow",
-        "use flow mode",
-        "flow mode",
-        "vectoflow mode",
-        "switch to vectoflow",
-        "use vectoflow",
-        "modo flow",
-        "modo flujo",
-        "modo vectoflow",
-    ]
-    .iter()
-    .any(|kw| norm.contains(kw))
-    {
-        return Some("VectoFlow");
-    }
-    if [
-        "switch to quick",
-        "use quick mode",
-        "quick mode",
-        "modo rapido",
-        "cambiar a rapido",
-        "usar modo rapido",
-    ]
-    .iter()
-    .any(|kw| norm.contains(kw))
-    {
-        return Some("Quick");
-    }
-    None
 }
 
 fn extract_browser_url(transcript: &str) -> String {
@@ -2362,9 +2569,11 @@ fn extract_browser_url(transcript: &str) -> String {
             let host_part = tok.split('/').next().unwrap_or("");
             let parts: Vec<&str> = host_part.split('.').collect();
             if parts.len() >= 2
-                && parts
-                    .iter()
-                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ':'))
+                && parts.iter().all(|p| {
+                    !p.is_empty()
+                        && p.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ':')
+                })
                 && parts
                     .last()
                     .is_some_and(|tld| tld.split(':').next().unwrap_or("").len() >= 2)
@@ -2376,10 +2585,7 @@ fn extract_browser_url(transcript: &str) -> String {
     String::new()
 }
 
-fn detect_client_control_intent(
-    transcript: &str,
-    norm: &str,
-) -> Option<(Value, String)> {
+fn detect_client_control_intent(transcript: &str, norm: &str) -> Option<(Value, String)> {
     // 1. Inspect screen / Computer Use
     if [
         "inspect my screen",
@@ -2478,13 +2684,9 @@ fn detect_client_control_intent(
             "Opened Password Vault.".to_string(),
         ));
     }
-    if [
-        "open connectors",
-        "open integrations",
-        "abrir conectores",
-    ]
-    .iter()
-    .any(|kw| norm.contains(kw))
+    if ["open connectors", "open integrations", "abrir conectores"]
+        .iter()
+        .any(|kw| norm.contains(kw))
     {
         return Some((
             json!({ "type": "open_settings", "section": "connectors" }),
@@ -2534,14 +2736,36 @@ fn detect_triage_decision(norm: &str) -> Option<&'static str> {
     // Only direct instructions qualify. A negation, question or quoted
     // instruction must never be interpreted as consent.
     match norm.trim().trim_end_matches(['.', '!']) {
-        "approve" | "yes approve" | "approve it" | "approve that" | "approve this request"
-        | "approve that request" | "approve the request" | "approve pending"
-        | "approve the pending" | "approve needs ok" | "aprueba" | "aprobar"
-        | "si aprueba" | "dale ok" | "aprueba el pendiente" | "aprobar pendiente" => Some("approve"),
-        "reject" | "no reject" | "reject it" | "reject that" | "reject this request"
-        | "reject that request" | "reject the request" | "reject pending"
-        | "reject the pending" | "reject needs ok" | "rechaza" | "rechazar"
-        | "rechaza el pendiente" | "rechazar pendiente" => Some("reject"),
+        "approve"
+        | "yes approve"
+        | "approve it"
+        | "approve that"
+        | "approve this request"
+        | "approve that request"
+        | "approve the request"
+        | "approve pending"
+        | "approve the pending"
+        | "approve needs ok"
+        | "aprueba"
+        | "aprobar"
+        | "si aprueba"
+        | "dale ok"
+        | "aprueba el pendiente"
+        | "aprobar pendiente" => Some("approve"),
+        "reject"
+        | "no reject"
+        | "reject it"
+        | "reject that"
+        | "reject this request"
+        | "reject that request"
+        | "reject the request"
+        | "reject pending"
+        | "reject the pending"
+        | "reject needs ok"
+        | "rechaza"
+        | "rechazar"
+        | "rechaza el pendiente"
+        | "rechazar pendiente" => Some("reject"),
         _ => None,
     }
 }
@@ -2589,7 +2813,12 @@ fn load_thread_gear(db: &Db, thread_id: &str) -> Option<String> {
     })
     .ok()
     .flatten()
-    .filter(|g| matches!(g.as_str(), "Quick" | "VectoFlow" | "Orchestrator" | "VectoHive"))
+    .filter(|g| {
+        matches!(
+            g.as_str(),
+            "Quick" | "VectoFlow" | "Orchestrator" | "VectoHive"
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2605,16 +2834,20 @@ fn resolve_or_create_voice_thread(
 ) -> VoiceResult<String> {
     if let Some(tid) = requested_tid.map(str::trim).filter(|s| !s.is_empty()) {
         let exists: bool = db.with(|c| {
-            Ok(c.query_row("SELECT 1 FROM threads WHERE id = ?1 AND project_id = ?2 AND archived = 0", params![tid,project_id], |_| {
-                Ok(true)
-            })
+            Ok(c.query_row(
+                "SELECT 1 FROM threads WHERE id = ?1 AND project_id = ?2 AND archived = 0",
+                params![tid, project_id],
+                |_| Ok(true),
+            )
             .optional()?
             .unwrap_or(false))
         })?;
         if exists {
             return Ok(tid.to_string());
         }
-        return Err(VoiceError::Invalid("The original voice conversation is unavailable.".into()));
+        return Err(VoiceError::Invalid(
+            "The original voice conversation is unavailable.".into(),
+        ));
     }
     // A call with no conversation starts a fresh chat, never an implicit
     // selection of the most recently used conversation.
@@ -2705,15 +2938,20 @@ pub fn wav_to_pcm24k(wav: &[u8]) -> Option<Vec<u8>> {
             }
             channels = u16::from_le_bytes([wav[body_start + 2], wav[body_start + 3]]);
             sample_rate = u32::from_le_bytes(wav[body_start + 4..body_start + 8].try_into().ok()?);
-            let bits=u16::from_le_bytes(wav[body_start+14..body_start+16].try_into().ok()?);
-            if !matches!(channels,1|2) || !(8_000..=192_000).contains(&sample_rate) || bits!=16{return None;}
+            let bits = u16::from_le_bytes(wav[body_start + 14..body_start + 16].try_into().ok()?);
+            if !matches!(channels, 1 | 2) || !(8_000..=192_000).contains(&sample_rate) || bits != 16
+            {
+                return None;
+            }
         } else if id == b"data" {
             data = Some(&wav[body_start..body_end]);
         }
         pos = body_start + size + (size & 1);
     }
     let pcm = data?;
-    if channels==0||sample_rate==0{return None;}
+    if channels == 0 || sample_rate == 0 {
+        return None;
+    }
     let frame_bytes = channels as usize * 2;
     let frames = pcm.len() / frame_bytes;
     if frames == 0 {
@@ -2761,7 +2999,9 @@ pub async fn transcribe_local_whisper(
         return Err("localWhisperUrl must point to localhost / 127.0.0.1 only.".into());
     }
     let base = whisper_url.trim_end_matches('/');
-    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?;
@@ -2835,12 +3075,16 @@ pub async fn transcribe_wav(
     let cfg = VoiceEngine::default().load_config(db);
     let masker = vault.masker();
 
-    let transcript=cfg.transcribe_local(&db.data_dir,wav_bytes.clone(),&masker).await;
-    if let Ok(t)=&transcript && !t.trim().is_empty(){
+    let transcript = cfg
+        .transcribe_local(&db.data_dir, wav_bytes.clone(), &masker)
+        .await;
+    if let Ok(t) = &transcript
+        && !t.trim().is_empty()
+    {
         return Ok(t.clone());
     }
-    if cfg.local_only_dictation || cfg.provider=="local_whisper_piper"{
-        return transcript.and_then(|_|Err("No speech was detected locally.".into()));
+    if cfg.local_only_dictation || cfg.provider == "local_whisper_piper" {
+        return transcript.and_then(|_| Err("No speech was detected locally.".into()));
     }
 
     if let Some(api_key) = lookup_voice_key(vault, &["OPENAI_API_KEY"]) {
@@ -2895,9 +3139,10 @@ pub async fn transcribe_wav(
         )));
     }
 
-    if let Some(api_key) =
-        lookup_voice_key(vault, &["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_API_KEY"])
-    {
+    if let Some(api_key) = lookup_voice_key(
+        vault,
+        &["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_API_KEY"],
+    ) {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .build()
@@ -2952,7 +3197,9 @@ fn piper_model_for_speaker(model: &Path, speaker: &str) -> Option<PathBuf> {
     if speaker.is_empty() || model.file_stem().and_then(|s| s.to_str()) == Some(speaker) {
         return Some(model.to_path_buf());
     }
-    LOCAL_PIPER_VOICES.iter().find(|v| v.0 == speaker)
+    LOCAL_PIPER_VOICES
+        .iter()
+        .find(|v| v.0 == speaker)
         .map(|v| model.with_file_name(format!("{}.onnx", v.0)))
         .filter(|candidate| candidate.is_file())
 }
@@ -3121,7 +3368,12 @@ fn push_transcript_chunk(buf: &mut String, chunk: &str) {
         .chars()
         .next()
         .is_some_and(|c| matches!(c, '.' | ',' | '!' | '?' | ':' | ';' | '\''));
-    if !last_ws && !next_ws && !starts_punct && buf.ends_with(|c: char| c.is_alphanumeric()) && chunk.starts_with(|c: char| c.is_alphanumeric()) {
+    if !last_ws
+        && !next_ws
+        && !starts_punct
+        && buf.ends_with(|c: char| c.is_alphanumeric())
+        && chunk.starts_with(|c: char| c.is_alphanumeric())
+    {
         // Keep exact streaming boundary if Gemini includes leading spaces; only insert space if neither side has one after sentence punctuation.
         buf.push_str(chunk);
     } else {
@@ -3248,8 +3500,9 @@ impl RealtimeUpstreamBridge {
                     )
                 }
                 "openai_realtime" => {
-                    let key = lookup_voice_key(vault, &["OPENAI_API_KEY"])
-                        .ok_or_else(|| "OPENAI_API_KEY is not set in Keychain Vault.".to_string())?;
+                    let key = lookup_voice_key(vault, &["OPENAI_API_KEY"]).ok_or_else(|| {
+                        "OPENAI_API_KEY is not set in Keychain Vault.".to_string()
+                    })?;
                     (
                         "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview"
                             .to_string(),
@@ -3574,7 +3827,11 @@ async fn fetch_gemini_api_voices(api_key: &str) -> Result<Vec<VoiceOption>, Stri
             .then_with(|| {
                 language_sort_key(&a.language_code).cmp(&language_sort_key(&b.language_code))
             })
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
             .then_with(|| a.id.to_ascii_lowercase().cmp(&b.id.to_ascii_lowercase()))
     });
 
@@ -3609,9 +3866,7 @@ async fn dispatch_gemini_value(
     out_tx: &mpsc::Sender<UpstreamVoiceOut>,
 ) {
     if let Some(msg) = v["error"]["message"].as_str() {
-        let _ = out_tx
-            .send(UpstreamVoiceOut::Error(masker.mask(msg)))
-            .await;
+        let _ = out_tx.send(UpstreamVoiceOut::Error(masker.mask(msg))).await;
     }
     let Some(sc) = v.get("serverContent") else {
         return;
@@ -3624,8 +3879,7 @@ async fn dispatch_gemini_value(
                 .await;
         }
         push_transcript_chunk(in_buf, t);
-        if sc["inputTranscription"]["finished"].as_bool() == Some(true)
-            && !in_buf.trim().is_empty()
+        if sc["inputTranscription"]["finished"].as_bool() == Some(true) && !in_buf.trim().is_empty()
         {
             let txt = std::mem::take(in_buf);
             let _ = out_tx
@@ -3633,9 +3887,10 @@ async fn dispatch_gemini_value(
                 .await;
         }
     }
-    let has_model_audio = sc["modelTurn"]["parts"]
-        .as_array()
-        .is_some_and(|p| p.iter().any(|part| part["inlineData"]["data"].as_str().is_some()));
+    let has_model_audio = sc["modelTurn"]["parts"].as_array().is_some_and(|p| {
+        p.iter()
+            .any(|part| part["inlineData"]["data"].as_str().is_some())
+    });
     let out_trans = sc["outputTranscription"]["text"].as_str();
     if (has_model_audio || out_trans.is_some()) && !in_buf.trim().is_empty() {
         let txt = std::mem::take(in_buf);
@@ -3687,56 +3942,133 @@ mod tests {
                  VALUES ('one', 'One', '', 1, 1), ('two', 'Two', '', 1, 1);
                  INSERT INTO threads (id, project_id, title, worktree_path, created_at, updated_at)
                  VALUES ('a', 'one', 'First', 'main', 1, 1), ('b', 'one', 'Second', 'main', 1, 1),
-                        ('c', 'two', 'Third', 'main', 1, 1);"
+                        ('c', 'two', 'Third', 'main', 1, 1);",
             )?;
             Ok(())
-        }).unwrap();
-        let add = |pid, tid, wt| create_triage_item(&db, pid, tid, "review", "", wt,
-            "Review", "Check this", "Needs OK").unwrap().id;
+        })
+        .unwrap();
+        let add = |pid, tid, wt| {
+            create_triage_item(
+                &db,
+                pid,
+                tid,
+                "review",
+                "",
+                wt,
+                "Review",
+                "Check this",
+                "Needs OK",
+            )
+            .unwrap()
+            .id
+        };
         let a = add("one", "a", "main");
         let sibling = add("one", "a", "main");
         let other = add("one", "b", "main");
         let elsewhere = add("two", "c", "main");
         let old_checkout = add("one", "a", "another");
         let send = |id: Option<&str>, pid: Option<&str>, tid: Option<&str>, words: &str| {
-            engine.dispatch_intent(&db, &settings, &vault, VoiceDispatchRequest {
-                review_token: None,
-                target: None,
-                triage_item_id: id.map(str::to_owned),
-                project_id: pid.map(str::to_owned),
-                thread_id: tid.map(str::to_owned),
-                transcript: words.into(),
-                gear: None,
-                require_confirm_on_external: true,
-            })
+            engine.dispatch_intent(
+                &db,
+                &settings,
+                &vault,
+                VoiceDispatchRequest {
+                    review_token: None,
+                    target: None,
+                    triage_item_id: id.map(str::to_owned),
+                    project_id: pid.map(str::to_owned),
+                    thread_id: tid.map(str::to_owned),
+                    transcript: words.into(),
+                    gear: None,
+                    require_confirm_on_external: true,
+                },
+            )
         };
         for (id, project, thread, words) in [
-            (None, None, None, "approve"), (None, Some("one"), Some("a"), "reject it"),
+            (None, None, None, "approve"),
+            (None, Some("one"), Some("a"), "reject it"),
             (Some(a.as_str()), None, Some("a"), "approve"),
             (Some(&a), Some("one"), None, "approve"),
-            (Some(&a), Some("one"), Some("a"), "do not approve the request"),
+            (
+                Some(&a),
+                Some("one"),
+                Some("a"),
+                "do not approve the request",
+            ),
             (Some(&a), Some("one"), Some("a"), "approve?"),
             (Some(&other), Some("one"), Some("a"), "approve"),
             (Some(&elsewhere), Some("one"), Some("a"), "reject"),
             (Some(&old_checkout), Some("one"), Some("a"), "reject"),
             (Some("missing"), Some("one"), Some("a"), "approve"),
         ] {
-            assert_eq!(send(id, project, thread, words).await.unwrap().action, "triage_selection_required");
+            assert_eq!(
+                send(id, project, thread, words).await.unwrap().action,
+                "triage_selection_required"
+            );
         }
-        assert!(list_triage_items(&db, None).unwrap().iter().all(|i| i.status == "pending"));
-        assert_eq!(send(Some(&a), Some("one"), Some("a"), "approve").await.unwrap().action, "triage_approved");
-        assert_eq!(send(Some(&a), Some("one"), Some("a"), "reject").await.unwrap().action, "triage_selection_required");
-        assert_eq!(send(Some(&sibling), Some("one"), Some("a"), "reject").await.unwrap().action, "triage_rejected");
+        assert!(
+            list_triage_items(&db, None)
+                .unwrap()
+                .iter()
+                .all(|i| i.status == "pending")
+        );
+        assert_eq!(
+            send(Some(&a), Some("one"), Some("a"), "approve")
+                .await
+                .unwrap()
+                .action,
+            "triage_approved"
+        );
+        assert_eq!(
+            send(Some(&a), Some("one"), Some("a"), "reject")
+                .await
+                .unwrap()
+                .action,
+            "triage_selection_required"
+        );
+        assert_eq!(
+            send(Some(&sibling), Some("one"), Some("a"), "reject")
+                .await
+                .unwrap()
+                .action,
+            "triage_rejected"
+        );
         let items = list_triage_items(&db, None).unwrap();
         assert_eq!(items.iter().filter(|i| i.status == "pending").count(), 3);
         assert!(items.iter().any(|i| i.id == a && i.status == "approved"));
-        assert!(items.iter().any(|i| i.id == sibling && i.status == "rejected"));
-        let started = engine.start_session(&db, &vault, Some("one"), Some("a"), Some("local_whisper_piper")).unwrap();
-        assert!(engine.stop_session_if_current(&db, &vault, Some("b"), Some("old")).await.is_err());
+        assert!(
+            items
+                .iter()
+                .any(|i| i.id == sibling && i.status == "rejected")
+        );
+        let started = engine
+            .start_session(
+                &db,
+                &vault,
+                Some("one"),
+                Some("a"),
+                Some("local_whisper_piper"),
+            )
+            .unwrap();
+        assert!(
+            engine
+                .stop_session_if_current(&db, &vault, Some("b"), Some("old"))
+                .await
+                .is_err()
+        );
         assert!(engine.is_active());
-        let stopped = engine.stop_session_if_current(&db, &vault, Some("b"), started.state.session_id.as_deref()).await.unwrap();
+        let stopped = engine
+            .stop_session_if_current(&db, &vault, Some("b"), started.state.session_id.as_deref())
+            .await
+            .unwrap();
         assert!(stopped.transcript_card.is_some());
-        assert!(engine.stop_session(&db, &vault, Some("b")).unwrap().transcript_card.is_none());
+        assert!(
+            engine
+                .stop_session(&db, &vault, Some("b"))
+                .unwrap()
+                .transcript_card
+                .is_none()
+        );
         let origins = db.with(|c| Ok(c.query_row(
             "SELECT (SELECT thread_id FROM voice_sessions), (SELECT COUNT(*) FROM messages WHERE thread_id = 'b')",
             [], |r| Ok((r.get::<_, String>(0)?, r.get::<_,i64>(1)?)),
@@ -3753,23 +4085,45 @@ mod tests {
         let settings = SettingsStore::new(dir.clone(), json!({}));
         let vault = SecretVault::new(dir.clone(), true);
         let engine = VoiceEngine::new();
-        let started = engine.start_session(&db, &vault, None, None, Some("local_whisper_piper")).unwrap();
+        let started = engine
+            .start_session(&db, &vault, None, None, Some("local_whisper_piper"))
+            .unwrap();
         let session = started.state.session_id.unwrap();
         let mut req = VoiceDispatchRequest {
             review_token: None,
-            target: Some(VoiceTurnTarget { session_id: session.clone(), worktree: "main".into(),
-                model: "local:fixture".into(), effort: "medium".into(), shield_mode: "Balanced".into() }),
-            triage_item_id: None, project_id: Some("default".into()), thread_id: None,
-            transcript: "Check the task".into(), gear: Some("Quick".into()), require_confirm_on_external: true,
+            target: Some(VoiceTurnTarget {
+                session_id: session.clone(),
+                worktree: "main".into(),
+                model: "local:fixture".into(),
+                effort: "medium".into(),
+                shield_mode: "Balanced".into(),
+            }),
+            triage_item_id: None,
+            project_id: Some("default".into()),
+            thread_id: None,
+            transcript: "Check the task".into(),
+            gear: Some("Quick".into()),
+            require_confirm_on_external: true,
         };
         let send = |req| engine.dispatch_intent(&db, &settings, &vault, req);
         let first = send(req.clone()).await.unwrap();
         assert_eq!(first.action, "thread_dispatched");
-        assert!(send(req.clone()).await.is_err(), "a second unbound turn must not open another chat");
+        assert!(
+            send(req.clone()).await.is_err(),
+            "a second unbound turn must not open another chat"
+        );
         req.thread_id = first.thread_id;
         req.transcript = "Inspect my screen".into();
-        assert_eq!(send(req.clone()).await.unwrap().client_action.unwrap()["type"], "inspect_screen");
-        for (field, value) in [("worktree","wrong"),("model","changed"),("session","old"),("shield","Plan")] {
+        assert_eq!(
+            send(req.clone()).await.unwrap().client_action.unwrap()["type"],
+            "inspect_screen"
+        );
+        for (field, value) in [
+            ("worktree", "wrong"),
+            ("model", "changed"),
+            ("session", "old"),
+            ("shield", "Plan"),
+        ] {
             let mut changed = req.clone();
             let target = changed.target.as_mut().unwrap();
             match field {
@@ -3783,15 +4137,18 @@ mod tests {
         req.transcript = "Share the result".into();
         let gated = send(req.clone()).await.unwrap();
         assert_eq!(gated.action, "needs_ok_gated");
-        engine.stop_session_if_current(&db, &vault, None, Some(&session)).await.unwrap();
+        engine
+            .stop_session_if_current(&db, &vault, None, Some(&session))
+            .await
+            .unwrap();
         assert!(send(req.clone()).await.is_err());
         let (count,tid,model):(i64,String,String) = db.with(|c| Ok(c.query_row(
             "SELECT (SELECT COUNT(*) FROM threads),s.thread_id,t.model FROM voice_sessions s JOIN threads t ON t.id=s.thread_id",
             [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
         )?)).unwrap();
-        assert_eq!(count,1);
-        assert_eq!(Some(tid),req.thread_id);
-        assert_eq!(model,"local:fixture");
+        assert_eq!(count, 1);
+        assert_eq!(Some(tid), req.thread_id);
+        assert_eq!(model, "local:fixture");
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -3809,27 +4166,58 @@ mod tests {
             ("xai_realtime", "eve", "sal"),
             ("openai_realtime", "alloy", "cedar"),
         ] {
-            engine.update_config(&db, &vault, PatchVoiceConfig {
-                provider: Some(provider.into()), speaker: Some(original.into()), speed: Some(1.0),
-                duplex: Some(false), ..Default::default()
-            }).unwrap();
+            engine
+                .update_config(
+                    &db,
+                    &vault,
+                    PatchVoiceConfig {
+                        provider: Some(provider.into()),
+                        speaker: Some(original.into()),
+                        speed: Some(1.0),
+                        duplex: Some(false),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
             let call = engine.start_session(&db, &vault, None, None, None).unwrap();
             let sid = call.state.session_id.unwrap();
             let update = |session: &str, voice: &str, speed| PatchVoiceConfig {
-                speaker: Some(voice.into()), speed: Some(speed),
-                session_id: Some(session.into()), expected_provider: Some(provider.into()),
+                speaker: Some(voice.into()),
+                speed: Some(speed),
+                session_id: Some(session.into()),
+                expected_provider: Some(provider.into()),
                 ..Default::default()
             };
             for patch in [
-                update("stale", next, 1.5), update(&sid, "", 1.5), update(&sid, next, f64::NAN),
-                PatchVoiceConfig { expected_provider: Some("different".into()), ..update(&sid, next, 1.5) }
+                update("stale", next, 1.5),
+                update(&sid, "", 1.5),
+                update(&sid, next, f64::NAN),
+                PatchVoiceConfig {
+                    expected_provider: Some("different".into()),
+                    ..update(&sid, next, 1.5)
+                },
             ] {
-                assert!(engine.update_config_async(&db, &vault, patch).await.is_err());
+                assert!(
+                    engine
+                        .update_config_async(&db, &vault, patch)
+                        .await
+                        .is_err()
+                );
                 let unchanged = engine.load_config(&db);
-                assert_eq!((unchanged.speaker.as_str(), unchanged.speed), (original, 1.0));
+                assert_eq!(
+                    (unchanged.speaker.as_str(), unchanged.speed),
+                    (original, 1.0)
+                );
             }
-            let saved = engine.update_config_async(&db, &vault, update(&sid, next, 1.25)).await.unwrap();
-            let active = if provider == "local_whisper_piper" { next } else { original };
+            let saved = engine
+                .update_config_async(&db, &vault, update(&sid, next, 1.25))
+                .await
+                .unwrap();
+            let active = if provider == "local_whisper_piper" {
+                next
+            } else {
+                original
+            };
             assert_eq!(saved.state.session_id.as_ref(), Some(&sid));
             assert!(saved.state.active && !saved.config.duplex);
             assert_eq!(saved.state.active_speaker.as_deref(), Some(active));
@@ -3846,7 +4234,11 @@ mod tests {
             assert_eq!(reopened.state.active_speaker.as_deref(), Some(next));
             assert_ne!(reopened.state.session_id.as_ref(), Some(&sid));
             assert_eq!(reopened.config.speed, 1.25);
-            assert!(engine.update_config(&db, &vault, update(&sid, original, 1.0)).is_err());
+            assert!(
+                engine
+                    .update_config(&db, &vault, update(&sid, original, 1.0))
+                    .is_err()
+            );
             engine.stop_session(&db, &vault, None).unwrap();
         }
         drop(db);
@@ -3860,8 +4252,14 @@ mod tests {
         let model = dir.join("configured.onnx");
         let ryan = dir.join("en_US-ryan-medium.onnx");
         std::fs::write(&ryan, []).unwrap();
-        assert_eq!(piper_model_for_speaker(&model, "configured"), Some(model.clone()));
-        assert_eq!(piper_model_for_speaker(&model, "en_US-ryan-medium"), Some(ryan));
+        assert_eq!(
+            piper_model_for_speaker(&model, "configured"),
+            Some(model.clone())
+        );
+        assert_eq!(
+            piper_model_for_speaker(&model, "en_US-ryan-medium"),
+            Some(ryan)
+        );
         assert!(piper_model_for_speaker(&model, "es_ES-davefx-medium").is_none());
         assert!(piper_model_for_speaker(&model, "../other").is_none());
         let _ = std::fs::remove_dir_all(dir);
@@ -3882,14 +4280,20 @@ mod tests {
                     break value;
                 }
             };
-            client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n1234").await.unwrap();
+            client
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n1234")
+                .await
+                .unwrap();
             payload
         });
         let pcm = piper_http_voice(&url, "Test only", "en_US-ryan-medium").await;
         assert_eq!(pcm.as_deref(), Some(b"1234".as_slice()));
-        assert_eq!(server.await.unwrap(), json!({
-            "text":"Test only", "voice":"en_US-ryan-medium", "speed":1.0
-        }));
+        assert_eq!(
+            server.await.unwrap(),
+            json!({
+                "text":"Test only", "voice":"en_US-ryan-medium", "speed":1.0
+            })
+        );
     }
 
     #[tokio::test]
@@ -3900,7 +4304,12 @@ mod tests {
         let settings = SettingsStore::new(dir.clone(), json!({}));
         let vault = SecretVault::new(dir.clone(), true);
         vault
-            .set_secret("VOICE_TEST_SECRET", "voice-secret-token-777", Some("global"), None)
+            .set_secret(
+                "VOICE_TEST_SECRET",
+                "voice-secret-token-777",
+                Some("global"),
+                None,
+            )
             .unwrap();
         let engine = VoiceEngine::new();
 
@@ -4064,7 +4473,13 @@ mod tests {
             Some(json!({ "type": "set_gear", "gear": "Orchestrator" }))
         );
         let db_gear: String = db
-            .with(|c| Ok(c.query_row("SELECT mode FROM threads WHERE id = 'thr_v1'", [], |r| r.get(0))?))
+            .with(|c| {
+                Ok(
+                    c.query_row("SELECT mode FROM threads WHERE id = 'thr_v1'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
             .unwrap();
         assert_eq!(db_gear, "Orchestrator");
 
@@ -4271,14 +4686,20 @@ mod tests {
             "I queued that update for the next step in this conversation."
         );
         let queued = crate::commands::list_queued_steers(&db, "thr_v1");
-        assert!(queued
-            .iter()
-            .any(|q| q.content.contains("dark theme contrast")));
+        assert!(
+            queued
+                .iter()
+                .any(|q| q.content.contains("dark theme contrast"))
+        );
 
         // No implicit stop, cross-project steer, or cancellation of a sibling chat.
         assert!(!detect_stop_run_intent("do not stop the current run"));
         assert!(active_voice_run(&db, None, "proj_v1").unwrap().is_none());
-        assert!(active_voice_run(&db, Some("thr_v1"), "elsewhere").unwrap().is_none());
+        assert!(
+            active_voice_run(&db, Some("thr_v1"), "elsewhere")
+                .unwrap()
+                .is_none()
+        );
         let cancel_signal = engine.run_registry.register("run_live1");
         let mut events = engine.run_events.subscribe();
 
@@ -4305,7 +4726,13 @@ mod tests {
         assert!(*cancel_signal.borrow());
         assert_eq!(events.try_recv().unwrap()["type"], "run.canceled");
         let run_status: String = db
-            .with(|c| Ok(c.query_row("SELECT status FROM runs WHERE id = 'run_live1'", [], |r| r.get(0))?))
+            .with(|c| {
+                Ok(
+                    c.query_row("SELECT status FROM runs WHERE id = 'run_live1'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
             .unwrap();
         assert_eq!(run_status, "canceled");
 
@@ -4370,8 +4797,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vc-voice-gemkey-{}", uuid::Uuid::new_v4()));
         let vault = SecretVault::new(dir.clone(), true);
         let engine = VoiceEngine::new();
-        let mut cfg = PersistedVoiceConfig::default();
-        cfg.provider = "gemini_live".into();
+        let cfg = PersistedVoiceConfig {
+            provider: "gemini_live".into(),
+            ..Default::default()
+        };
 
         let flags_before = engine.keychain_flags(&vault);
         assert!(!flags_before.gemini_live);
@@ -4381,7 +4810,12 @@ mod tests {
 
         // Project-scoped Gemini key is recognized immediately across scopes
         vault
-            .set_secret("GEMINI_API_KEY", "AIzaSyProjectKeyTest1234", Some("project"), Some("proj_1"))
+            .set_secret(
+                "GEMINI_API_KEY",
+                "AIzaSyProjectKeyTest1234",
+                Some("project"),
+                Some("proj_1"),
+            )
             .unwrap();
         let flags_proj = engine.keychain_flags(&vault);
         assert!(flags_proj.gemini_live);
@@ -4392,7 +4826,12 @@ mod tests {
 
         // Global Gemini key takes precedence over project-scoped key
         vault
-            .set_secret("GEMINI_API_KEY", "AIzaSyGlobalKeyTest5678", Some("global"), None)
+            .set_secret(
+                "GEMINI_API_KEY",
+                "AIzaSyGlobalKeyTest5678",
+                Some("global"),
+                None,
+            )
             .unwrap();
         let flags_global = engine.keychain_flags(&vault);
         assert!(flags_global.gemini_live);
@@ -4413,9 +4852,17 @@ mod tests {
         masker.add_secret("secret_tok_999");
 
         let audio_frame = gemini_audio_frame(&[1u8, 2, 3, 4], 16_000);
-        assert!(audio_frame.get("realtimeInput").and_then(|r| r.get("audio")).is_some());
+        assert!(
+            audio_frame
+                .get("realtimeInput")
+                .and_then(|r| r.get("audio"))
+                .is_some()
+        );
         assert!(audio_frame["realtimeInput"].get("mediaChunks").is_none());
-        assert_eq!(audio_frame["realtimeInput"]["audio"]["mimeType"], "audio/pcm;rate=16000");
+        assert_eq!(
+            audio_frame["realtimeInput"]["audio"]["mimeType"],
+            "audio/pcm;rate=16000"
+        );
 
         let commit_frame = gemini_commit_frame();
         assert_eq!(commit_frame["realtimeInput"]["audioStreamEnd"], json!(true));
@@ -4448,11 +4895,25 @@ mod tests {
         .into_bytes();
 
         let decoded = decode_upstream_binary_or_text(&gem_bin, &masker);
-        assert!(matches!(decoded.first(), Some(UpstreamVoiceOut::Transcript(t)) if t.contains("***") && !t.contains("secret_tok_999")));
-        assert!(decoded.iter().any(|e| matches!(e, UpstreamVoiceOut::ReplyText(r) if r == "Hi there!")));
+        assert!(
+            matches!(decoded.first(), Some(UpstreamVoiceOut::Transcript(t)) if t.contains("***") && !t.contains("secret_tok_999"))
+        );
+        assert!(
+            decoded
+                .iter()
+                .any(|e| matches!(e, UpstreamVoiceOut::ReplyText(r) if r == "Hi there!"))
+        );
         assert!(!decoded.iter().any(|e| matches!(e, UpstreamVoiceOut::ReplyText(r) if r.contains("Thinking Process") || r.contains("Internal hidden"))));
-        assert!(decoded.iter().any(|e| matches!(e, UpstreamVoiceOut::AudioPcm(p) if p == &sample_pcm)));
-        assert!(decoded.iter().any(|e| matches!(e, UpstreamVoiceOut::BargeInAck)));
+        assert!(
+            decoded
+                .iter()
+                .any(|e| matches!(e, UpstreamVoiceOut::AudioPcm(p) if p == &sample_pcm))
+        );
+        assert!(
+            decoded
+                .iter()
+                .any(|e| matches!(e, UpstreamVoiceOut::BargeInAck))
+        );
 
         // Raw non-JSON binary PCM bytes still pass straight through untouched
         let raw_pcm = vec![0x11u8, 0x22, 0x33, 0x44];
@@ -4489,7 +4950,9 @@ mod tests {
             );
         }
 
-        let oai = engine.list_voices(&db, &vault, Some("openai_realtime")).await;
+        let oai = engine
+            .list_voices(&db, &vault, Some("openai_realtime"))
+            .await;
         assert_eq!(oai.voices.len(), 10);
         assert!(oai.voices.iter().any(|v| v.id == "marin"));
         assert!(oai.voices.iter().any(|v| v.id == "cedar"));

@@ -3,7 +3,7 @@ import { state, emit, on, toast, activeThread, inProject } from "./state";
 import { get, post, patch, del, q, tryGet, ApiError } from "./api";
 import { acts } from "./actions";
 import type { ReviewComment, CommentKind } from "./types";
-import { toggleMic, stopMic } from "./mic";
+import { isDictating, toggleMic, stopMic } from "./mic";
 import { focusGuard } from "./guard";
 import { refreshMessages, loadThreads, loadArtifacts } from "./data";
 import { confirmBox } from "./overlays";
@@ -185,7 +185,12 @@ function takeSnapshot(): Snap | null {
   return null;
 }
 
-function closePop(): void { if (snap) stopMic(true); document.getElementById("hl-pop")?.remove(); snap = null; }
+function closePop(): void {
+  const el = document.getElementById("hl-pop");
+  const mic = el?.querySelector<HTMLElement>('[data-act="hl-mic"]');
+  if (mic && isDictating(mic)) stopMic(true);
+  el?.remove(); snap = null;
+}
 
 function openPop(s: Snap): void {
   closePop();

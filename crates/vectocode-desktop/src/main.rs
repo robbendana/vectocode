@@ -841,6 +841,27 @@ mod tests {
         }
         let _ = state.keep_awake.set_enabled(true);
         assert!(!ExitWork::current(&state).needs_confirmation());
+        // Exercise the real HTTP voice readiness probes without depending on
+        // installed speech packs or connecting to the user's local services.
+        let speech = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", speech.local_addr().unwrap());
+        state
+            .voice
+            .update_config(
+                &state.db,
+                &state.vault,
+                vectocode_core::voice::PatchVoiceConfig {
+                    enabled: Some(true),
+                    provider: Some("local_whisper_piper".into()),
+                    local_voice_source: Some("http".into()),
+                    local_tts_engine: Some("kokoro".into()),
+                    local_whisper_url: Some(endpoint.clone()),
+                    local_piper_url: Some(endpoint.clone()),
+                    local_kokoro_url: Some(endpoint),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         state
             .voice
             .start_session(

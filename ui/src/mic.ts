@@ -29,6 +29,15 @@ export function initDictation(getConfig: typeof config, unavailable: () => boole
 }
 
 export function isDictating(button?: HTMLElement): boolean { return !!active && (!button || active.btn === button); }
+let transcribing: { btn: HTMLElement } | undefined;
+export function isTranscribing(button?: HTMLElement): boolean {
+  return !!transcribing && (!button || transcribing.btn === button);
+}
+
+function clearTranscription(): void {
+  transcribing?.btn.removeAttribute("aria-busy");
+  transcribing = undefined;
+}
 
 export function micSupported(): boolean {
   const w = window as any;
@@ -75,6 +84,8 @@ async function finishPcmDictation(cur: NonNullable<typeof active>): Promise<void
     return;
   }
   toast("Transcribing your speech...");
+  transcribing = cur;
+  cur.btn.setAttribute("aria-busy", "true");
   const token = generation;
   const initial = cur.field.value;
   try {
@@ -91,11 +102,16 @@ async function finishPcmDictation(cur: NonNullable<typeof active>): Promise<void
     cur.field.focus();
   } catch (e) {
     if (generation === token && cur.isCurrent?.() !== false) toast((e as Error).message || "Local transcription failed.", true);
+  } finally {
+    if (transcribing === cur) clearTranscription();
   }
 }
 
 export function stopMic(discard = false): void {
-  if (discard) ++generation;
+  if (discard) {
+    ++generation;
+    clearTranscription();
+  }
   if (!active) return;
   const cur = active;
   active = null;

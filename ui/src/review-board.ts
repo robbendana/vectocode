@@ -30,7 +30,7 @@ type Page = {title:string; kind:string; content:string; text?:string; mime?:stri
 type History = {versions:Version[]; decisions:{version:number;decision:string;note:string;createdAt:string}[]};
 interface Draft { id:string; body:string; anchor:ReviewAnchor; quote?:string; reply?:string; edit?:string }
 interface Board {
-  quoteRect?:DOMRect; activeNote?:string; paused?:boolean; dialog: HTMLDialogElement; project:string; thread:string; copy:string; asset?:Artifact;
+  size?:ResizeObserver; quoteRect?:DOMRect; activeNote?:string; paused?:boolean; dialog: HTMLDialogElement; project:string; thread:string; copy:string; asset?:Artifact;
   history:History; page:number; compare:number; busy:boolean; generation:number;
   draft:Draft; creating:boolean; capturing?:string; saveError?:string; regionMode:boolean;
   selection?:{quote:string;paragraph:number}; checked:Set<string>; receipt?:string;
@@ -95,16 +95,18 @@ function heading(b:Board) {
     ${a&&!b.creating?`<div class="rb-decision">${decisions(a)}</div>`:""}
     <button class="rb-quiet rb-icon" data-act="board-close" aria-label="Close review board" title="Close review board (Esc)">${icon("x",18)}</button></div></header>`;
 }
-function footer() {return `<div class="rb-status" role="status" aria-live="polite">Review copies stay on this device. Only the comments you send enter the chat.</div>`;}
+function footer() {
+  return `<div class="rb-status" role="status" aria-live="polite">Saved drafts are private. Select the comments to send to this chat.</div>`;
+}
 function close(b:Board) {
   if(session!==b)return;
   saveDraft(b); cancelVoiceNote(); stopVoiceReview(); stopMic(true); b.generation++;
-  session=undefined;
+  b.size?.disconnect();session=undefined;
   b.dialog.close(); b.dialog.remove();
 }
 function agentMessages() {return state.messages.filter(m=>m.role==="assistant" && m.content.trim()).slice(-24).reverse();}
 function form(b:Board,mode:"new"|"edit"|"agent"|"file") {
-  b.creating=true;cancelVoiceNote();syncVoiceReview();
+  b.creating=true;b.size?.disconnect();cancelVoiceNote();syncVoiceReview();
   const a=b.asset, options=agentMessages();
   const title=a?.title ?? "";
   const kind=mode==="edit" ? (a?.kind==="code"?"code":a?.kind==="html"?"html":a?.kind==="text"?"text":"markdown") : "text";
@@ -224,7 +226,9 @@ function markers(b:Board) {
     const [x,y,w,h]=region;
     const point=w<=2&&h<=2;
     const left=Math.max(1.4,Math.min(98.6,point?x+w/2:x)),top=Math.max(2,Math.min(98,point?y+h/2:y));
-    return `<button class="rb-dot ${selected?"selected":""} ${id?"":"pending"}" data-act="board-pin" data-id="${esc(id)}" style="left:clamp(18px,${left}%,calc(100% - 18px));top:clamp(18px,${top}%,calc(100% - 18px))" aria-pressed="${selected}" title="${esc(description)}" aria-label="Pin ${n} · ${esc(description)}">${n}</button>`;
+    const shift=point?(left<7?32:-32):0;
+    const location=point?`<span aria-hidden="true" class="rb-point ${shift<0?"before":"after"}" style="left:${x+w/2}%;top:${y+h/2}%"></span>`:"";
+    return `${location}<button class="rb-dot ${selected?"selected":""} ${id?"":"pending"}" data-act="board-pin" data-id="${esc(id)}" style="left:clamp(18px,calc(${left}% + ${shift}px),calc(100% - 18px));top:clamp(18px,${top}%,calc(100% - 18px))" aria-pressed="${selected}" title="${esc(description)}" aria-label="Pin ${n} · ${esc(description)}">${n}</button>`;
   };
   host.innerHTML=dots.map(c=>dot(c.anchor!.region!,pinNumber(b,c),c.id,c.body,b.activeNote===c.id)).join("");
   const a=b.draft.anchor;
@@ -289,7 +293,7 @@ function controls(b:Board) {
     ${timed(a.kind)?`<button data-act="board-time" title="Comment at the current time">${icon("clock",16)} Mark time</button><button data-act="board-end">End range</button>`:""}
     ${!timed(a.kind)&&(!hasPicture(a.kind)||paged(a.kind))?`<button data-act="board-quote" title="Comment on selected text (Ctrl+Alt+M)">${icon("comment",16)} Quote selection</button>`:""}
     </div><div class="rb-row rb-versions">
-    ${earlier.length?`<label>Compare <select id="rb-compare" aria-label="Compare with"><option value="0">Off</option>${earlier.map(v=>`<option value="${v.version}" ${b.compare===v.version?"selected":""}>v${v.version} · ${esc(v.source)}</option>`).join("")}</select></label>`:""}
+    ${earlier.length?`<label>Compare <select id="rb-compare" aria-label="Compare with"><option value="0">Off</option>${earlier.map(v=>`<option title="${esc(v.source)}" value="${v.version}" ${b.compare===v.version?"selected":""}>v${v.version}</option>`).join("")}</select></label>`:""}
     <button class="rb-icon" data-act="board-refresh" aria-label="Refresh" title="Refresh version and comments">${icon("refresh",16)}</button>
     ${editable(a)?`<button class="rb-icon" data-act="board-edit" aria-label="Edit copy" title="Edit a copy">${icon("edit",16)}</button>`:""}
     <button class="rb-icon" data-act="board-revise" aria-label="New version" title="Add a new version">${icon("compose",17)}</button>
@@ -314,9 +318,19 @@ function renderAsset(b:Board,p:Page,v:number,active:boolean) {
     const source=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{background:#fff;color:#151515}</style>${p.content}`;
     body=`<iframe sandbox title="${title}" referrerpolicy="no-referrer" srcdoc="${esc(source)}"></iframe>`;
   } else body=textContent(p.content,kind==="code",active);
-  if(hasPicture(kind))body=`<div class="rb-media">${body}${active?`<div class="rb-hit" aria-hidden="true"><div class="rb-rect" hidden></div></div><div class="rb-marks"></div>`:""}</div>`;
+  if(hasPicture(kind))body=`<div class="rb-media${kind==="html"?" rb-web":""}">${body}${active?`<div class="rb-hit" aria-hidden="true"><div class="rb-rect" hidden></div></div><div class="rb-marks"></div>`:""}</div>`;
   if(p.text) body+=`<details class="rb-extract" open><summary>Text on this ${kind==="slides"?"slide":"page"}</summary>${textContent(p.text,false,active)}</details>`;
   return `<article class="rb-asset" data-current="${active}"><div class="rb-caption">v${v} · ${active?"Current":"Previous"} <span>${esc(p.title)}</span></div>${body}</article>`;
+}
+// Keep review locations stable when the comments rail changes the available
+// space. The mockup is always laid out at 1280 × 720 before it is scaled.
+function sizePreview(b:Board) {
+  if(!own(b))return;
+  for(const el of $$(".rb-web",b.dialog)) {
+    const frame=$<HTMLIFrameElement>("iframe",el);
+    if(frame)frame.style.transform=`scale(${el.getBoundingClientRect().width/1280})`;
+  }
+  if(find(b,".rb-float"))positionFloating(b);
 }
 function updateRect(b:Board) {
   markers(b);
@@ -343,7 +357,12 @@ async function preview(b:Board) {
   const canvas=find(b,".rb-canvas")!;
   canvas.classList.toggle("rb-side",visible.length>1);
   canvas.innerHTML=pages.map((p,i)=>renderAsset(b,p,visible[i],visible[i]===v)).join("");
+  b.size?.disconnect();
+  b.size=new ResizeObserver(()=>sizePreview(b));
+  b.size.observe(canvas);
+  sizePreview(b);
   updateRect(b);updateTimeline(b);
+  if(!b.dialog.contains(document.activeElement)||document.activeElement===b.dialog)(find(b,"[data-rb-text]")??find(b,"[data-act=board-close]"))?.focus({preventScroll:true});
 }
 function noteList(b:Board) {
   const rows=notes(b), a=b.asset!;
@@ -354,8 +373,8 @@ function noteList(b:Board) {
     rows.filter(c=>filter==="all"||c.status===filter);
   const jump=(c:ReviewComment,n:number)=>n?`Show pin ${n}`:label(c.anchor??{},a.kind);
   const row=(c:ReviewComment)=>{
-    const n=pinNumber(b,c);
     const parent=rows.find(x=>x.id===c.replyTo);
+    const n=parent&&focus?0:pinNumber(b,c);
     const key=esc(c.id);
     const selected=focus?.id===c.id;
     const status=c.status==="draft"?"Draft":c.status==="resolved"?"Resolved":"Sent";
@@ -364,25 +383,28 @@ function noteList(b:Board) {
       c.viewport??label(c.anchor??{},a.kind);
     const control=(action:string,title:string,glyph:string)=>`<button class="rb-icon" data-act="${action}" data-id="${key}" aria-label="${title}" title="${title}">${icon(glyph,16)}</button>`;
     return `<article class="rb-note ${selected?"selected":""} ${parent?"rb-reply":""}" data-note="${key}">
-      <div class="rb-address">${n?`<button class="rb-pin-number" data-act="board-pin" data-id="${key}" aria-label="Show pin ${n}" title="Show pin ${n}">${n}</button>`:icon(parent?"comment":"bookmark",16)}</div>
+      <div class="rb-address">${n?`<button class="rb-pin-number" data-act="board-jump" data-id="${key}" aria-label="Show pin ${n}" title="Show pin ${n}">${n}</button>`:icon(parent?"comment":"bookmark",16)}</div>
       <div class="rb-comment">
-        <div class="rb-note-meta"><button class="rb-jump" data-act="board-jump" data-id="${key}" title="${esc(jump(c,n))}">${esc(parent?"Reply":target)}</button>
-          <span class="rb-note-state">${c.status==="resolved"?icon("checkc",14):""}${status}</span>
+        <div class="rb-note-meta">${n||parent&&focus?`<span class="rb-jump">${esc(parent?"Reply":target)}</span>`:
+          `<button class="rb-jump" data-act="board-jump" data-id="${key}" title="${esc(jump(c,n))}">${esc(parent?"Reply":target)}</button>`}
+          ${selected&&c.status==="resolved"?"":`<span class="rb-note-state">${c.status==="resolved"?icon("checkc",14):""}${status}</span>`}
           <div class="rb-actions">${control("board-reply","Reply","comment")}
-          ${c.status==="draft"?control("board-change","Edit draft","edit")+control("board-delete","Remove draft","trash"):control("board-resolve",c.status==="resolved"?"Reopen note":"Resolve","checkc")}</div>
+          ${c.status==="draft"?control("board-change","Edit draft","edit")+control("board-delete","Remove draft","trash"):selected&&c.status==="resolved"?"":control("board-resolve",c.status==="resolved"?"Reopen note":"Resolve","checkc")}</div>
           ${c.status==="draft"?`<label class="rb-include" title="Include in message"><input type="checkbox" data-rb-send="${key}" ${b.checked.has(c.id)?"checked":""} aria-label="Include ${esc(c.body.slice(0,50))}"></label>`:""}</div>
         ${parent&&!focus?`<small>Reply to “${esc(parent.body.slice(0,70))}”</small>`:""}
         ${c.quoteText?`<blockquote translate="no">${esc(c.quoteText)}</blockquote>`:""}
         <p translate="no">${esc(c.body)}</p>
-        ${selected&&c.status==="resolved"?`<div class="rb-resolved">${icon("checkc",16)} Resolved <button data-act="board-resolve" data-id="${key}">Reopen</button></div>`:""}
+        ${selected&&c.status==="resolved"?`<div class="rb-resolved">${icon("checkc",16)} Resolved <button data-act="board-resolve" data-id="${key}" aria-label="Reopen note">Reopen</button></div>`:""}
       </div></article>`;
   };
   const selected=rows.filter(c=>c.status==="draft"&&b.checked.has(c.id));
-  const draft=rows.some(c=>c.status==="draft");
+  // Batch delivery is available only when the selected drafts are in view.
+  const draftCount=rows.filter(c=>c.status==="draft").length;
+  const deliver=draftCount>0&&filtered.some(c=>c.status==="draft")&&selected.every(c=>filtered.includes(c));
   const filters=[["all","All comments"],["draft","Drafts"],["sent","Sent"],["resolved","Resolved"]];
   return `<div class="rb-list-head">
     ${focus?`<button class="rb-icon" data-act="board-back-comments" title="All comments" aria-label="All comments">${icon("back",18)}</button>`:""}
-    <h3>${focus?(pinNumber(b,focus)?"Pin "+pinNumber(b,focus):"Thread"):filters.find(([id])=>id===filter)?.[1]}<span>${filtered.length}</span></h3>
+    <h3>${focus?(pinNumber(b,focus)?"Pin "+pinNumber(b,focus):"Thread"):filters.find(([id])=>id===filter)?.[1]}<span>${focus?filtered.length>1?`${filtered.length-1} ${filtered.length===2?"reply":"replies"}`:"":filtered.length}</span></h3>
     ${!focus?`<label class="rb-filter" title="Filter comments">${icon("filter",17)}<select id="rb-filter" aria-label="Filter comments">${filters.map(([id,title])=>`<option value="${id}" ${filter===id?"selected":""}>${title}</option>`).join("")}</select></label>`:""}
     <button class="rb-icon" data-act="board-hide-comments" aria-label="Hide comment panel" title="Hide comment panel">${icon("x",17)}</button></div>
     <div class="rb-comment-list">
@@ -391,7 +413,7 @@ function noteList(b:Board) {
     ${previous.length&&!focus?`<details><summary>Earlier notes (${previous.length})</summary>${previous.map(c=>`<p><b>v${c.version} · ${esc(c.status)}</b> ${esc(c.body)}</p>`).join("")}</details>`:""}
     ${b.history.decisions.length&&!focus?`<details><summary>Decision history</summary>${b.history.decisions.map(d=>`<p>v${d.version??"?"} · ${esc(d.decision==="pending"?"Reopened":verdicts[d.decision])} ${esc(d.note)}</p>`).join("")}</details>`:""}
     ${b.receipt?`<div class="rb-receipt"><b>Delivered to ${esc(activeThread()?.title)}</b><p>Nothing is running yet.</p><button data-act="board-draft">Prepare change request</button></div>`:"" }</div>
-    ${draft?`<div class="rb-delivery"><button class="rb-icon rb-link" data-act="board-select" aria-label="${selected.length?"Deselect all":"Select drafts"}" title="${selected.length?"Deselect all":"Select drafts"}">${icon(selected.length?"checkc":"layers",17)}</button>
+    ${deliver?`<div class="rb-delivery">${draftCount>1&&!focus?`<button class="rb-icon rb-link" data-act="board-select" aria-label="${selected.length?"Deselect all":"Select drafts"}" title="${selected.length?"Deselect all":"Select drafts"}">${icon(selected.length?"checkc":"layers",17)}</button>`:""}
     <button class="rb-send" data-act="board-send" ${selected.length?"":"disabled"} title="Send selected notes to ${esc(activeThread()?.title)}">${icon("arrowr",16)} Send ${selected.length||"selected"} ${selected.length===1?"note":"notes"} to chat</button></div>`:""}`;
 }
 function drawNotes(b:Board) {const el=find(b,".rb-notes"); if(el)el.innerHTML=noteList(b);}
@@ -404,7 +426,7 @@ function editor(b:Board) {
   const voice=live?"Voice note":"Dictate";
   return `<div class="rb-targets">
     <label for="rb-body" class="rb-target">${icon(live?"wave":d.anchor.region?"pin":"comment",16)} ${esc(chosen?anchor:title)}</label>
-    ${b.regionMode?`<details class="rb-fine"><summary aria-label="Adjust position" title="Adjust position">${icon("filter",16)}</summary><div class="rb-position">${["Left","Top","Width","Height"].map((t,i)=>`<label>${t} %<input type="number" data-rb-pos="${i}" min="0" max="100" step="0.1" value="${Number((d.anchor.region?.[i]??[25,25,50,50][i]).toFixed(1))}"></label>`).join("")}</div></details>`:""}
+    ${b.regionMode?`<details class="rb-fine"><summary aria-label="Adjust position" title="Adjust position"><svg class="i" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="1"/></svg></summary><div class="rb-position">${["Left","Top","Width","Height"].map((t,i)=>`<label>${t} %<input type="number" data-rb-pos="${i}" min="0" max="100" step="0.1" value="${Number((d.anchor.region?.[i]??[25,25,50,50][i]).toFixed(1))}"></label>`).join("")}</div></details>`:""}
     ${chosen?`<button class="rb-icon rb-clear" data-act="board-reset" aria-label="Clear target" title="Clear target and keep text">${icon("x",16)}</button>`:""}
     <button class="rb-icon rb-float-close" data-act="board-dismiss-float" aria-label="Close comment" title="Close comment">${icon("x",17)}</button></div>
     ${reply&&!b.activeNote?`<small>Reply to “${esc(reply.body.slice(0,100))}”</small>`:""}
@@ -424,6 +446,8 @@ function hideFloating(b:Board) {
   const rail=find(b,".rb-aside");
   if(!rail)return;
   rail.classList.remove("rb-float");
+  const send=find<HTMLInputElement>(b,"#rb-send-agent");
+  if(send)send.checked=false;
   for(const key of ["left","top","position","bottom","right","width","max-height","height"])rail.style.removeProperty(key);
 }
 function positionFloating(b:Board) {
@@ -431,7 +455,10 @@ function positionFloating(b:Board) {
   if(!rail || !own(b))return;
   if(b.dialog.dataset.rbRail!=="closed"||b.draft.reply||b.draft.edit)return hideFloating(b);
   const marker=find(b,".rb-rect:not([hidden])")??find(b,".rb-dot.pending");
-  const target=marker?.getBoundingClientRect()??(b.draft.quote?b.quoteRect:undefined);
+  const dot=marker?.getBoundingClientRect();
+  const cue=marker?.previousElementSibling?.classList.contains("rb-point")?marker.previousElementSibling.getBoundingClientRect():null;
+  const target=dot&&cue?{left:Math.min(dot.left,cue.left),right:Math.max(dot.right,cue.right),top:Math.min(dot.top,cue.top),bottom:Math.max(dot.bottom,cue.bottom)}:
+    dot??(b.draft.quote?b.quoteRect:undefined);
   if(!target)return hideFloating(b);
   const r=b.dialog.getBoundingClientRect(),gap=14;
   const width=Math.min(346,r.width-24);
@@ -457,7 +484,7 @@ function stageForAgent(b:Board,c:ReviewComment) {
     return;
   }
   const a=b.asset!,words=c.quoteText?`\n“${c.quoteText}”`:"";
-  const region=c.anchor?.region?` · x, y, width, height % ${c.anchor.region.join(", ")}`:"";
+  const region=c.anchor?.region?` · ${a.kind==="html"?"1280 × 720 · ":""}x, y, width, height % ${c.anchor.region.join(", ")}`:"";
   const text=`Please revise “${a.title}” (v${numberOf(a)} · ${a.id}) in ${b.copy}.\n${label(c.anchor??{},a.kind)}${region}${words}\n${c.body}`;
   close(b);ta.value=text;ta.dispatchEvent(new Event("input",{bubbles:true}));ta.focus();
 }
@@ -468,7 +495,7 @@ function drawEditor(b:Board,focus=false) {
   updateRect(b);syncVoiceReview();
   if(focus){
     revealRail(b);positionFloating(b);
-    find(b,"#rb-body")?.focus({preventScroll:true});
+    find(b,"#rb-body")?.focus({preventScroll:window.innerWidth>800||!!find(b,".rb-float")});
     if(find(b,".rb-float"))requestAnimationFrame(()=>{if(find(b,".rb-float"))positionFloating(b);});
   }else if(!b.draft.anchor.region&&!b.draft.quote)hideFloating(b);
 }
@@ -480,10 +507,9 @@ function decisions(a:Artifact) {
     <div class="rb-confirm" hidden></div>`;
 }
 function draw(b:Board) {
-  const a=b.asset!;
   b.creating=false;
   b.dialog.innerHTML=heading(b)+`<div class="rb-grid"><div class="rb-main">${controls(b)}
-    <div class="rb-canvas"></div><div class="rb-hint">${timed(a.kind)?"Pause playback to mark an instant or set two ends of a range.":hasPicture(a.kind)?"Choose Place pin. Click a point or drag over an area. Press Enter to pin the center.":"Select text, then choose Quote selection or press Ctrl + Alt + M."}</div>
+    <div class="rb-canvas"></div>
     </div><aside class="rb-aside" id="rb-feedback" aria-label="Feedback">
       <section class="rb-notes">${noteList(b)}</section>
       ${liveHeading(b)}
@@ -491,7 +517,7 @@ function draw(b:Board) {
     </aside></div>`+footer();
   if(b.busy)busy(b,true);
   if(!isCurrent(b)){
-    b.dialog.querySelectorAll<HTMLButtonElement>("button:not([data-act=board-close],[data-act=board-refresh])").forEach(el=>el.disabled=true);
+    b.dialog.querySelectorAll<HTMLButtonElement>("button:not([data-act=board-close],[data-act=board-refresh])").forEach(el=>{delete el.dataset.lock;el.disabled=true;});
     notify(b,`This belongs to ${current(b)?.worktree}. Switch working copies to review it.`,true);
   }
 }
@@ -515,6 +541,7 @@ function syncRegion(b:Board,enabled:boolean) {
   find(b,"[data-act=board-region]")?.setAttribute("aria-pressed",String(enabled));
 }
 function markTime(b:Board,end=false) {
+  if(b.draft.reply||b.draft.edit)throw new Error("Clear the reply target or save the current note first.");
   const media=player(b);
   if (!media||!Number.isFinite(media.duration)) throw new Error("Load a supported recording before marking time.");
   media.pause();
@@ -539,13 +566,15 @@ function captureSelection(b:Board) {
   if(quote){b.quoteRect=r.getBoundingClientRect();b.selection={quote,paragraph:Number(line)||1};}
 }
 function quote(b:Board) {
+  if(b.draft.reply||b.draft.edit)throw new Error("Clear the reply target or save the current note first.");
   captureSelection(b);
+  if(b.selection&&b.draft.body.trim()&&(b.draft.quote||b.draft.anchor.region))throw new Error("Save the current note before changing the selection.");
   if(!b.selection&&b.draft.quote){drawEditor(b,true);return;}
   if(!b.selection){notify(b,"Select a passage in the current version first.",true);return;}
   if(b.selection.quote.length>5000){notify(b,"Choose a shorter passage, up to 5,000 characters.",true);return;}
   const {paragraph,quote}=b.selection;
   b.draft.anchor={paragraph,page:paged(b.asset!.kind)?b.page:undefined};
-  b.draft.quote=quote;
+  b.activeNote=undefined;b.draft.quote=quote;
   b.selection=undefined;
   drawEditor(b,true);
 }
@@ -584,7 +613,10 @@ function bind(b:Board) {
   });
   d.addEventListener("input",event=>{
     const field=event.target as HTMLInputElement;
-    if(field.id==="rb-body"){b.draft.body=field.value;saveDraft(b);syncVoiceReview();}
+    if(field.id==="rb-body"){
+      b.draft.body=field.value;saveDraft(b);syncVoiceReview();
+      if(b.asset?.kind==="html"&&field.value.trim()&&canVoiceNote())speakStatus(b,"Voice changes paused while you write a note.");
+    }
     if(field.dataset.rbPos!==undefined){
       const a=$$<HTMLInputElement>("[data-rb-pos]",d).map(el=>el.valueAsNumber);
       if(a.every(Number.isFinite))setRegion(b,a);
@@ -618,7 +650,8 @@ function bind(b:Board) {
           if (paged(b.asset!.kind)&&!b.draft.body.trim()&&!b.draft.edit&&!b.draft.reply){
             b.draft=fresh();b.draft.anchor.page=b.page;syncRegion(b,false);drawEditor(b);
           }
-          notify(b,"Current page ready. Earlier notes stay attached to their original pages.");
+          notify(b,field.id==="rb-page"?"Current page ready. Earlier notes stay attached to their original pages.":b.compare?
+            "Comparing versions. Add feedback to the current version on the right.":"Current version only.");
         }
         catch(e){b.page=old.page;b.compare=old.compare;field.value=String(field.id==="rb-page"?b.page:b.compare);throw e;}
       });
@@ -650,6 +683,7 @@ function bind(b:Board) {
       hit.removeEventListener("pointerup",done);
       hit.removeEventListener("pointercancel",done);
       drawEditor(b,true);drawNotes(b);
+      if(!canVoiceNote())notify(b,"This note stays private until you send it.");
     };
     hit.addEventListener("pointermove",move);
     hit.addEventListener("pointerup",done);
@@ -676,7 +710,7 @@ function start(a?:Artifact) {
 }
 async function saveNote(b:Board) {
   const d=b.draft, body=d.body.trim(),a=b.asset!;
-  const prepare=find<HTMLInputElement>(b,"#rb-send-agent")?.checked;
+  const prepare=find<HTMLInputElement>(b,".rb-float #rb-send-agent")?.checked;
   if(!body)throw new Error("Write the note you want to save.");
   if(!isCurrent(b))throw new Error("Switch back to the original working copy.");
   cancelVoiceNote();stopMic(true);
@@ -704,19 +738,19 @@ function selectedNote(b:Board,button:HTMLElement) {
   return c;
 }
 async function jump(b:Board,c:ReviewComment,mode:"reply"|"change"|"view") {
-  if(b.draft.body.trim()&&mode!=="view")throw new Error("Save your current note before starting another.");
-  if(mode!=="view") b.draft={...fresh(),body:mode==="change"?c.body:"",anchor:{...c.anchor},quote:c.quoteText??undefined,
-    reply:mode==="reply"?c.id:c.replyTo??undefined,edit:mode==="change"?c.id:undefined};
+  if(b.draft.body.trim())throw new Error("Save your current note before opening another thread.");
   if(c.anchor?.page&&c.anchor.page!==b.page){
-    b.page=c.anchor.page;find<HTMLSelectElement>(b,"#rb-page")!.value=String(b.page);await preview(b);
+    const previous=b.page;
+    b.page=c.anchor.page;
+    try{await preview(b);}catch(error){b.page=previous;throw error;}
+    if(!own(b))return;
+    find<HTMLInputElement>(b,"#rb-page")!.value=String(b.page);
   }
   if(!own(b))return;
   b.activeNote=c.replyTo??c.id;
-  if(mode!=="view"){syncRegion(b,false);drawEditor(b,true);}
-  else if(!b.draft.body.trim()&&!b.draft.reply&&!b.draft.edit){
-    b.draft={...fresh(),anchor:{...c.anchor},reply:c.id,quote:c.quoteText??undefined};
-    syncRegion(b,false);drawEditor(b);
-  }
+  b.draft={...fresh(),body:mode==="change"?c.body:"",anchor:{...c.anchor},quote:c.quoteText??undefined,
+    reply:mode==="change"?c.replyTo??undefined:c.id,edit:mode==="change"?c.id:undefined};
+  syncRegion(b,false);drawEditor(b,mode!=="view");
   revealRail(b);hideFloating(b);markers(b);drawNotes(b);
   const media=player(b);
   if(media&&c.anchor?.startMs!=null){media.pause();media.currentTime=c.anchor.startMs/1000;}
@@ -745,6 +779,7 @@ type BoardAction=(b:Board,button:HTMLElement)=>Promise<void>|void;
 const action=(fn:BoardAction)=>(button:HTMLElement)=>{
   const b=session;
   if(!b||b.busy||!own(b)||!b.dialog.contains(button))return;
+  if(b.asset&&!isCurrent(b)&&button.dataset.act!=="board-refresh"){notify(b,"Return to the original working copy.",true);return;}
   try{
     const result=fn(b,button);
     if(result)void perform(b,()=>result);
@@ -757,19 +792,21 @@ interface VoiceCreation {
 function speakStatus(b:Board,message:string) {
   if(!own(b))return;
   const el=find(b,".rb-voice-status");
-  if(el)el.textContent=message;else notify(b,message);
+  if(el)el.textContent=message;
+  if(!el||!el.getClientRects().length)notify(b,message);
 }
 function liveHeading(b:Board) {
   if(!canVoiceNote())return "";
   return `<div class="rb-voice"><span>${icon("wave",16)} Live voice</span>
     <span class="rb-voice-status" role="status">${b.paused?"Voice changes paused.":b.asset?.kind==="html"?"Checking the selected version…":"Use a voice note to comment on this item."}</span>
-    <button data-act="board-voice-pause">Pause</button></div>`;
+    <button data-act="board-voice-pause">Pause</button>
+    ${b.asset?.kind==="html"?`<small class="rb-disclosure">Spoken changes send the instruction, selected area and mockup HTML to ${esc(state.model||"the selected model")}.</small>`:""}</div>`;
 }
 function armNote(b:Board,replace:boolean) {
   const element=find<HTMLTextAreaElement>(b,"#rb-body")!;
   if(!canVoiceNote()) {
     const draft=b.draft;
-    toggleMic(find(b,"[data-act=board-mic]")!,element,undefined,()=>own(b)&&b.draft===draft&&element.isConnected);
+    toggleMic(find(b,"[data-act=board-mic]")!,element,undefined,()=>own(b)&&b.draft===draft&&element.isConnected,true);
     return;
   }
   const d=b.draft, key=targetKey(b);
@@ -803,7 +840,7 @@ function revisionTarget():ReviewVoiceTarget|null {
       if(!selected()||b.busy||!noteRequestId)return false;
       busy(b,true);
       try {
-        const result=await post<{artifact:Artifact}>("/api/review/revise",{sessionId:call,requestId:token(),noteRequestId,projectId:b.project,
+        const result=await post<{artifact:Artifact}>("/api/review/revise",{sessionId:call,requestId:token(),noteRequestId,projectId:b.project||"default",
           threadId:b.thread,worktree:b.copy,artifactId:a.id,expectedVersion:version,expectedStatus:a.status,
           anchor:b.draft.anchor,model,provider,instruction});
         const next=result.artifact;
@@ -866,7 +903,9 @@ export function initBoard() {
   });
   acts["board-new"]=()=>{start();};
   acts["board-open"]=(button)=>{
+    if(button.dataset.id!==ox.selId){toast("The selection changed. Open the current review copy.",true);return;}
     const a=state.artifacts.find(x=>x.id===button.dataset.id);if(a)start(a);
+    else toast("The selected review copy is unavailable. Refresh the list.",true);
   };
   acts["board-snapshot"]=()=>{const b=start();if(b)void perform(b,()=>capture(b));};
   acts["board-close"]=()=>{if(session)close(session);};
@@ -897,11 +936,16 @@ export function initBoard() {
   acts["board-region"]=action(b=>{
     if(!b.regionMode){
       if(b.draft.body.trim()||b.draft.edit)throw new Error("Save the current note before placing another pin.");
-      b.activeNote=undefined;b.draft=fresh();
-      if(timed(b.asset!.kind))markTime(b);
+      const keepRange=timed(b.asset!.kind)&&!b.draft.reply&&b.draft.anchor.startMs!=null;
+      b.activeNote=undefined;
+      if(!keepRange){
+        b.draft=fresh();
+        if(timed(b.asset!.kind))markTime(b);
+      }else player(b)?.pause();
     }
     syncRegion(b,!b.regionMode);drawEditor(b);drawNotes(b);
     if(b.regionMode){
+      if(canVoiceNote())speakStatus(b,"Voice changes paused. Place a pin to select the target.");
       const hit=find(b,".rb-hit");
       hit?.setAttribute("tabindex","0");hit?.removeAttribute("aria-hidden");
       hit?.setAttribute("aria-label","Click to place a pin, or press Enter for the center. Arrow keys move it.");
@@ -919,13 +963,12 @@ export function initBoard() {
   acts["board-voice-pause"]=action(b=>{stopVoiceReview();cancelVoiceNote();b.paused=true;speakStatus(b,"Voice changes paused. Unmute the call explicitly to resume.");});
   acts["board-save"]=action(saveNote);
   acts["board-reset"]=action(b=>{
-    b.activeNote=undefined;b.draft={...fresh(),body:b.draft.body};syncRegion(b,false);drawEditor(b,true);saveDraft(b);
+    b.activeNote=undefined;b.draft={...fresh(),body:b.draft.body};syncRegion(b,false);drawEditor(b,true);drawNotes(b);saveDraft(b);
   });
   acts["board-pin"]=action((b,button)=>{
     if(!button.dataset.id){drawEditor(b,true);return;}
     if(b.draft.body.trim())throw new Error("Save your note first, then open another pin.");
     const note=selectedNote(b,button);
-    b.draft=fresh();
     return jump(b,note,"view").then(()=>find(b,`[data-note="${CSS.escape(note.id)}"]`)?.scrollIntoView({block:"nearest"}));
   });
   acts["board-jump"]=action((b,button)=>jump(b,selectedNote(b,button),"view"));
@@ -933,7 +976,7 @@ export function initBoard() {
   acts["board-reply"]=action((b,button)=>jump(b,selectedNote(b,button),"reply"));
   acts["board-delete"]=action(async(b,button)=>{
     const c=selectedNote(b,button);
-    if(button.dataset.confirm!=="yes"){button.dataset.confirm="yes";button.textContent="Delete draft?";return;}
+    if(button.dataset.confirm!=="yes"){button.dataset.confirm="yes";button.textContent="Delete draft?";button.title="Confirm deletion of this draft";button.setAttribute("aria-label",button.title);return;}
     if(!await removeComment(c.id))throw new Error("Only unsent drafts without replies can be removed.");
     b.checked.delete(c.id);if(b.activeNote===c.id){b.activeNote=undefined;b.draft=fresh();drawEditor(b);}drawNotes(b);markers(b);
   });
@@ -969,6 +1012,7 @@ export function initBoard() {
   acts["board-decide"]=action((b,button)=>{
     const confirm=find(b,".rb-confirm")!,choice=button.dataset.choice;
     confirm.hidden=false;cancelVoiceNote();syncVoiceReview();
+    if(canVoiceNote())speakStatus(b,"Voice changes paused while you review this decision.");
     confirm.innerHTML=`<p>Record a decision on version ${numberOf(b.asset!)} in ${esc(activeThread()?.title)}. This does not apply or publish changes.</p>
     ${choice==="changes_requested"?`<label>Change request<textarea id="rb-reason" rows="3" placeholder="What should change?"></textarea></label>`:""}
     <div class="rb-row"><button data-act="board-back">Cancel</button><button class="btn-cta" data-act="board-confirm" data-choice="${esc(choice)}">${choice==="approved"?"Approve":choice==="reopen"?"Reopen":"Record request"}</button></div>`;

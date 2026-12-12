@@ -293,7 +293,18 @@ Response `200`:
   ]
 }
 ```
-`gear`: `"Quick" | "VectoFlow" | "VectoHive"`
+The stored `gear` accepts `Quick`, `VectoFlow`, `Orchestrator` and `VectoHive`. The workbench groups these under three work modes.
+
+| Desktop choice | Stored ID | Command names |
+|---|---|---|
+| VectoSpark | `Quick` | `/quick`, `/spark`, `/vectospark` |
+| VectoConduct · Follow my plan | `VectoFlow` | `/flow`, `/vectoflow`, `/path` |
+| VectoConduct · Adapt as needed | `Orchestrator` | `/orchestrator`, `/orch`, `/conduct`, `/conductor`, `/vectoconduct` |
+| VectoFleet | `VectoHive` | `/hive`, `/swarm`, `/fleet`, `/vectofleet` |
+
+`/path` asks the composer to hold for approval when execution is allowed. Use `requirePlanApproval:true` for the equivalent API behavior. Plan only is a separate permission. `/fleet` prepares an unsent goal. `/hive` and `/swarm` retain their team brief behavior when given text in an existing conversation. No mode command starts workers.
+
+
 `status`: `"idle" | "running" | "waiting"`
 
 ### `POST /api/threads`
@@ -368,6 +379,15 @@ Response `200`:
 }
 ```
 
+A normal prompt uses the same run, steering queue, checkout guards, provider, verification and context path as `POST /api/threads/:id/runs`. Its synchronous response also includes `runId`. The assistant message is the one saved for that run. A synchronous wait times out after 60 seconds and requests cancellation. `stream: true`, a held plan awaiting approval and a reused handoff return `202` with the run ID. Send commands separately from frames and quoted replies.
+
+#### Scoped replies and selected video frames
+
+* Supply `replyTo: {projectId, threadId, worktree, messageId, selection, expectedContent}` with the exact original Markdown and rendered selection. The body starts with each selected line prefixed by `> `, then a blank line and a nonempty reply. VectoCode checks the current message, conversation and checkout. Only conversation messages and assistant plans qualify. The saved reference omits `expectedContent`.
+* Ask `GET /api/threads/:id/media-capability?provider=…&model=…&gear=Quick` before offering to share frames. Require `supported` and display the returned destination. Only a confirmed single-model Spark request may carry `mediaApproval: {confirmed:true, projectId, threadId, worktree, provider, model, destination}` and `mediaFrames: [{timestampSec, dataUrl}]`. Include the same explicit `provider`, `model` and `gear: "Quick"` in the run.
+* Select one to four distinct timestamps in seconds. Each frame must be a freshly encoded baseline JPEG data URL with no embedded private metadata. Limits are 320 KiB per image, 1,920 pixels per side and timestamps from zero through 31,536,000 seconds. The original recording and source path stay out of the run. The application saves timing and destination metadata. The provider receives the selected image contents and may retain them under its own terms.
+* Codex uses ephemeral image arguments and private temporary files. Claude uses a structured image message on standard input. A supported local endpoint receives image parts only when its capability probe establishes visual support. A changed destination, unsupported model or failed validation stops the request. There is no automatic text-only retry or transfer to another provider.
+
 ### `POST /api/threads/:id/steer`
 Queues a trimmed correction for an active, unarchived chat and project. The queue stores the working copy and any matching active checkout key. An empty correction fails. A queued correction may wait for the next turn.
 Request: `{ "content": "Keep existing API signature" }`
@@ -383,6 +403,12 @@ Response `202`:
   }
 }
 ```
+
+### `GET /api/runs/:id/verification` and `POST /api/runs/:id/verification`
+
+Read the `reports` array for the specific run. Each report identifies the candidate or worker, checkout, revision, freshness, Git check, five check categories and Independent review state. A Git diff inspection alone cannot prove that lint, build, tests, UI checks or a UX assessment passed. A missing recipe, an unverified checkout and an unchanged candidate are distinct outcomes. A canceled or failed process can still leave edits. Any captured report for such a process is informational.
+
+Submit `{threadId, projectId, worker?, revision, confirmed:true, action, …}` only for a completed run and the displayed revision. Action `run` identifies the script by `kind`. Action `ux` records a human assessment with `passed` and `note`. Action `review` identifies a separate provider and model in `reviewer`. Action `waive` applies only to an optional pending review. A changed revision requires a fresh check. Script execution and additional model inference require separate consent.
 
 ### `POST /api/threads/:id/compact`
 Saves a bounded, masked excerpt of the original request, recent turns, focus and selected project metadata. The full messages remain in SQLite. Saving rotates the native CLI session. A fresh matching provider, model and checkout can use the latest checkpoint and subsequent turns. Existing native resumes and explicit handoffs avoid duplicate injection. A busy, missing or already checkpointed target returns a conflict. A focus guides what to retain and may be shortened.
@@ -455,7 +481,7 @@ A successful request returns HTTP 200.
 
 ---
 
-## 4. VectoHive & Work Triage
+## 4. VectoFleet, legacy team routes and work triage
 
 ### `GET /api/hive/posts?project_id=...&since=...`
 Response `200`:
@@ -1036,6 +1062,10 @@ Use `POST /api/review/assets` to save a review copy or revision. Documents use `
 
 Request any one-based physical page using `GET /api/artifacts/{id}/versions/{version}/pages/{page}` before reading its PNG at `GET /api/artifacts/{id}/versions/{version}/media/{page}`. The first request populates or refreshes the local rendering cache and returns page metadata and any extracted text. For example, `/api/artifacts/demo/versions/2/pages/38` selects page 38 of revision 2 directly. The matching image path ends in `/media/38`. A missing conversion tool, encrypted input, hidden executable content or unsupported format yields a local error. [Preview requirements and limits](LOCAL-TOOLS.md#document-and-slide-previews)
 
+A new review copy needs `projectId`, `threadId`, `worktree`, `title` and `kind`. Choose exactly one input. Use `content` for text, code, Markdown or static HTML, `sourceMessageId` for an assistant answer from that chat, or `dataUrl` for an imported document, picture, recording or video. Text is limited to 1 MiB. A revision also supplies `artifactId`, `expectedVersion` and `expectedStatus`. A source mismatch fails before any version is replaced. A successful write returns `artifact` with the next version and pending status. The original and earlier saved revisions stay separate.
+
+The version list includes decision history. A page request returns its title, kind, content and any extracted text or media type. The private media response supports byte ranges. The original Office or PDF source is retained locally to render later pages, never returned as a preview. The review board presents static web copies at 1280 × 720 before scaling. Their raw HTML endpoint also disallows scripts.
+
 ### `GET /api/review/comments?project_id=...&thread_id=...&artifact_id=...&status=...`
 All query parameters are optional filters (`status`: `"draft" | "sent" | "resolved"`).
 Response `200`:
@@ -1068,11 +1098,11 @@ Response `200`:
   ]
 }
 ```
-`targetKind`: `"thread_quote" | "file_selection" | "diff_hunk" | "artifact_pin"`
+`targetKind`: `"thread_quote" | "file_selection" | "diff_hunk" | "artifact_pin" | "artifact_note"`
 `viewport`: `"desktop" | "phone"` (optional for non-pin targets; normalized `xPct` and `yPct` in `0..=100` for `artifact_pin`).
 
 ### `POST /api/review/comments`
-The optional `worktree` records the working copy. Omitting it uses the conversation’s current copy or `main` for an unattached note. An artifact note must reference the current positive version (defaults to 1) and its owner. Notes on unowned artifacts can use a selected conversation in the same project. `409 review_changed` signals a stale version or mismatched target. An initial status of `sent` labels a note but does not itself post a message. Use draft and send-batch for delivery. Text fields (`body`, `quoteText`, `voiceTranscript`) pass through `SecretMasker`. For `artifact_pin`, the backend validates `xPct` and `yPct` (`0..=100`) and auto-assigns sequential `pinNumber` (`1, 2, 3...`) per `artifactId` when omitted.
+The optional `worktree` records the working copy. Omitting it uses the conversation’s current copy or `main` for an unattached note. An artifact note must reference the current positive version (defaults to 1) and its owner. Notes on unowned artifacts can use a selected conversation in the same project. `409 review_changed` signals a stale version or mismatched target. New notes require `draft` status. Use `send-batch` for delivery. The engine masks `body` and `quoteText`. It discards a separate `voiceTranscript` so only the reviewed wording can be delivered. For `artifact_pin`, the backend validates `xPct` and `yPct` (`0..=100`) and auto-assigns sequential `pinNumber` (`1, 2, 3...`) per `artifactId` when omitted.
 Request:
 ```json
 {
@@ -1097,13 +1127,15 @@ Request:
 ```
 Response `201`: `{ "comment": { ... } }`
 
+For `artifact_note` use an optional `anchor` with one-based `page` or `paragraph`, or `startMs`, `durationMs` and optional `endMs` for timed media. A `region` is an array of four numbers for left, top, width and height as percentages of the displayed item. `replyTo` identifies a parent from the same version. Use a stable `requestId` to retry the same save. A different payload with a reused ID is rejected.
+
 ### `PATCH /api/review/comments/:id`
-A sent or resolved note can only be marked resolved. Editing a stale revision or restoring sent content to draft returns `409`.
-Updates `body`, `voiceTranscript`, `status` (`"draft" | "sent" | "resolved"`), `xPct`, `yPct`, or `viewport`.
+Drafts can change the reviewed `body`, point or viewport. Deliver them through the batch route. Only sent notes may become resolved and only resolved notes may reopen as sent. Editing stale or delivered content returns `409`.
 Request: `{ "body": "Updated note", "status": "draft" }`
 Response `200`: `{ "comment": { ... } }`
 
 ### `DELETE /api/review/comments/:id`
+Only an unsent draft without dependent replies can be removed.
 Response `200`: `{ "ok": true, "id": "rc_1" }`
 
 ### `POST /api/review/comments/send-batch`
@@ -1137,7 +1169,7 @@ The selection must contain unique IDs of existing drafts in one project, convers
 
 ### `POST /api/artifacts/:id/decision`
 Include the positive `expectedVersion` shown by the preview. Omission returns `400`. Send `expectedStatus` too to detect competing decisions on that version. If either supplied value changed, the server returns `409 review_changed`. The artifact’s owning conversation is used when omitted. An unrelated owner is refused. The stored decision, status and any message commit together.
-Records a review decision (`approved`, `changes_requested`, `rejected`) on an artifact, updates `artifacts.status`, inserts a row into `review_decisions`, posts a structured decision message to `threadId` (if provided), and emits WS `artifact.updated`. (`note` is required when `decision` is `"changes_requested"`.)
+Records a review decision (`approved`, `changes_requested`, `rejected` or `reopen` to restore `pending`) on an artifact, updates `artifacts.status`, inserts a row into `review_decisions`, posts a structured decision message to `threadId` (if provided), and emits WS `artifact.updated`. (`note` is required when `decision` is `"changes_requested"`.)
 Request:
 ```json
 {
@@ -1410,6 +1442,14 @@ Response `200`: Same payload shape as `GET /api/voice/status`.
 Triggers full-duplex barge-in on an active session (`speaking`/`thinking` -> `interrupted` -> `listening`), increments `bargeInCount`, logs a `voice_events` row, and emits WS `voice.state` (`interrupted`, then `listening`).
 Response `200`: Same payload shape as `GET /api/voice/status`.
 
+### `POST /api/review/revise`
+
+An active call can request a static wireframe in its home chat. The final spoken creation request produces a `review_create` action. The client submits its exact `sessionId`, `requestId`, `projectId`, `threadId`, `worktree`, `provider` and `model`, plus the returned `prompt` as `instruction`. This route creates a pending Review version without starting a code run or queuing a steering message.
+
+For spoken changes, pause the voice socket with `review_note_start` and wait for its matching ready acknowledgement. Use local transcription for this interval. Supply the active capture ID as `noteRequestId`, a unique new `requestId`, `artifactId`, `expectedVersion`, `expectedStatus: "pending"`, the new `instruction` and optional `anchor`. Region coordinates are percentages of a 1,280 × 720 viewport. A new request supersedes an earlier request. Changing call, destination, model, review state or version invalidates the response. Ending review does not unmute the call.
+
+A successful reply includes `artifact` and `generation`. Previous versions remain available. Only static, self-contained HTML is accepted. The selected model must support a tool-free call. A compatible loopback endpoint or supported Claude CLI can generate the result. Unsupported combinations stop with an explanation. The test adapter returns a labeled fixture. No microphone, remote model or live subscription is required for the fixture.
+
 ### `POST /api/voice/dispatch`
 A final text turn goes through the workspace dispatcher after secret masking. Live workbench clients include `target` with `sessionId`, `worktree`, `model`, `effort` and `shieldMode`. A stale bound target fails. The first task from a call without a thread can create a chat and bind it for subsequent turns. A spoken address or screen inspection opens controls for explicit review.
 
@@ -1680,7 +1720,7 @@ Response `202`:
 
 ---
 
-## 14. Phase 5 Live Streaming Runs, Real Multi-Worker VectoHive & Raw PCM Audio Piping
+## 14. Streaming runs, VectoFleet and voice audio
 
 ### Background coordination
 
@@ -1730,12 +1770,12 @@ To pass a completed run to another connected provider, submit an explicit `model
 
 - Check status can be `passed`, `failed`, `incomplete` for untracked files, `changed` during inspection, or `unavailable`.
 - Freshness can be `current`, `stale`, `unavailable`, or `notChecked`. A failed check can still be current. A historical pass cannot certify newer files.
-- Routed tasks, handoffs and Orchestrator runs record local checks. Quick runs without routing or handoff may have no check. VectoHive reports checks separately and leaves the integrated result unchecked.
+- This endpoint reports the narrower Git evidence. Use `/api/runs/:runId/verification` for the five revision-bound check categories across all modes. The legacy team endpoint reports separate worker results. VectoFleet also checks the integrated candidate when one is created.
 
 ### 14.1 Live Streaming Runs
 
 #### `POST /api/threads/:id/runs`
-Starts an asynchronous live streaming adapter run (`claude`, `agy`, `codex`, local OpenAI-compat SSE, or deterministic multi-chunk `VECTOCODE_TEST_ADAPTER=1`) for the active gear (`Quick`, `VectoFlow` two-phase Planner -> Executor, or `Orchestrator`. Use `/api/hive/runs` for a parallel team). All emitted chunks, tool calls, and worker summaries pass through `SecretMasker`.
+Starts an asynchronous live streaming adapter run (`claude`, `agy`, `codex`, local OpenAI-compat SSE, or deterministic multi-chunk `VECTOCODE_TEST_ADAPTER=1`) for the active gear (`Quick`, `VectoFlow` two-phase Planner -> Executor, or `Orchestrator`). Use `/api/fleet/preview` and `/api/fleet/start` to review and approve a team. The separate `/api/hive/runs` route remains available for earlier clients. All emitted chunks, tool calls, and worker summaries pass through `SecretMasker`.
 *(Existing `POST /api/threads/:id/messages` with `{ "stream": true }` delegates to the same async streaming engine and returns `{ "run": { ... }, "userMessage": { ... } }`.)*
 Request:
 ```json
@@ -1823,7 +1863,7 @@ Response `200`:
 
 ---
 
-### 14.2 Real Multi-Worker VectoHive Runner
+### 14.2 Reviewed plans and VectoFleet assignments
 
 #### Reviewed Path
 

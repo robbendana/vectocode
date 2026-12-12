@@ -347,7 +347,7 @@ pub(super) fn configure(
     req: &StreamRunRequest,
     home: &Path,
 ) -> Result<Option<RunFiles>, String> {
-    configure_with_images(cmd,bin,req,home,None)
+    configure_with_images(cmd, bin, req, home, None)
 }
 
 pub(super) fn configure_with_images(
@@ -355,9 +355,9 @@ pub(super) fn configure_with_images(
     bin: &str,
     req: &StreamRunRequest,
     home: &Path,
-    frames:Option<&super::images::ApprovedFrames>,
+    frames: Option<&super::images::ApprovedFrames>,
 ) -> Result<Option<RunFiles>, String> {
-    if frames.is_some() && (req.session_id.is_some() || !matches!(bin,"claude"|"codex")){
+    if frames.is_some() && (req.session_id.is_some() || !matches!(bin, "claude" | "codex")) {
         return Err("Choose a supported single-turn image destination.".into());
     }
     let base = &req.base;
@@ -404,9 +404,12 @@ pub(super) fn configure_with_images(
                 cmd.args(["--resume", sid]);
             }
             apply_tokio_model_and_effort(cmd, bin, &base.model, &base.effort);
-            if frames.is_some(){
-                cmd.args(["--input-format","stream-json","--no-session-persistence"]).stdin(Stdio::piped());
-            } else {cmd.args(["--", &base.prompt]);}
+            if frames.is_some() {
+                cmd.args(["--input-format", "stream-json", "--no-session-persistence"])
+                    .stdin(Stdio::piped());
+            } else {
+                cmd.args(["--", &base.prompt]);
+            }
         }
         "agy" => {
             let mut run = RunFiles::create(&req.state_dir)?;
@@ -444,11 +447,11 @@ pub(super) fn configure_with_images(
             }
             codex_settings(cmd, access, &base.cwd, home)?;
             apply_tokio_model_and_effort(cmd, bin, &base.model, &base.effort);
-            if let Some(frames)=frames {
-                let dir=RunFiles::create(&req.state_dir)?;
+            if let Some(frames) = frames {
+                let dir = RunFiles::create(&req.state_dir)?;
                 cmd.arg("--ephemeral");
-                frames.write_codex(&dir.0,cmd)?;
-                files=Some(dir);
+                frames.write_codex(&dir.0, cmd)?;
+                files = Some(dir);
             }
             cmd.arg("--");
             if let Some(sid) = session {

@@ -37,8 +37,8 @@ impl Anchor {
                 "Check the page, slide or paragraph number.".into(),
             ));
         }
-        if let Some([x, y, w, h]) = self.region {
-            if !matches!(
+        if let Some([x, y, w, h]) = self.region
+            && (!matches!(
                 kind.as_str(),
                 "image" | "picture" | "html" | "pages" | "slides" | "video"
             ) || (paged && self.page.is_none())
@@ -46,12 +46,11 @@ impl Anchor {
                 || w <= 0.0
                 || h <= 0.0
                 || x + w > 100.001
-                || y + h > 100.001
-            {
-                return Err(ReviewError::Invalid(
-                    "Select a region inside this image or frame.".into(),
-                ));
-            }
+                || y + h > 100.001)
+        {
+            return Err(ReviewError::Invalid(
+                "Select a region inside this image or frame.".into(),
+            ));
         }
         if self.start_ms.is_some() || self.end_ms.is_some() || self.duration_ms.is_some() {
             let (Some(start), Some(duration)) = (self.start_ms, self.duration_ms) else {
@@ -101,6 +100,9 @@ impl Anchor {
             parts.push(text);
         }
         if let Some([x, y, w, h]) = self.region {
+            if kind == "html" {
+                parts.push("1280 × 720 preview".to_string());
+            }
             parts.push(format!(
                 "region x {x:.2}% y {y:.2}% width {w:.2}% height {h:.2}%"
             ));
@@ -545,4 +547,81 @@ pub fn revise(
         data_url: None,
     };
     save_inner(db, save, masker, Some(&input))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_revisions_commit_once_on_the_same_selected_pending_copy() {
+        let db = Db::open_in_memory(&std::env::temp_dir()).unwrap();
+        let masker = SecretMasker::new();
+        db.with(|c| {
+            Ok(c.execute_batch(
+                "INSERT INTO threads (id,project_id,worktree_path,title,created_at,updated_at)
+             VALUES ('chat','p','copy','Chat',1,1),('unrelated','p','copy','Elsewhere',1,1);",
+            )?)
+        })
+        .unwrap();
+        let mut request: RevisionInput = serde_json::from_value(json!({
+            "projectId":"p","worktree":"copy","threadId":"chat","instruction":"Show my store.",
+            "provider":"local","model":"fixture","requestId":"initial-wireframe","sessionId":"a"
+        }))
+        .unwrap();
+        let issue = |q: &RevisionInput| revision_source(&db, q, &masker);
+        let commit = |q: &RevisionInput, html: &str| revise(&db, q.clone(), html, &masker);
+        assert!(commit(&request, "unrequested").is_err());
+        assert_eq!(issue(&request).unwrap()["html"], "");
+        assert!(issue(&request).is_err());
+        let original = commit(&request, "<h1>Old</h1>").unwrap()["artifact"].clone();
+        assert_eq!(original["status"], "pending");
+        assert!(commit(&request, "duplicate").is_err());
+
+        request.request_id = "mark-correction".into();
+        request.note_request_id = Some("note".into());
+        request.artifact_id = Some(original["id"].as_str().unwrap().into());
+        request.expected_version = Some(1);
+        request.expected_status = Some("pending".into());
+        request.anchor = Some(Anchor {
+            region: Some([92., 10., 2., 2.]),
+            ..Default::default()
+        });
+        request.instruction = "Move the logo".into();
+        let mut elsewhere = request.clone();
+        elsewhere.thread_id = "unrelated".into();
+        assert!(issue(&elsewhere).is_err());
+        elsewhere = request.clone();
+        elsewhere.worktree = "main".into();
+        assert!(issue(&elsewhere).is_err());
+        let first = issue(&request).unwrap();
+        assert_eq!(first["html"], "<h1>Old</h1>");
+        assert_eq!(first["anchor"]["region"], json!([92., 10., 2., 2.]));
+        let mut changed = request.clone();
+        changed.instruction = "Changed instructions".into();
+        assert!(commit(&changed, "unreviewed").is_err());
+
+        let stale = request.clone();
+        request.request_id = "correction-replaced".into();
+        request.anchor = Some(Anchor {
+            region: Some([10., 8., 6., 2.]),
+            ..Default::default()
+        });
+        issue(&request).unwrap();
+        assert!(commit(&stale, "late").is_err());
+        let result = commit(&request, "<h1>Revised</h1>").unwrap()["artifact"].clone();
+        assert_eq!(result["status"], "pending");
+        assert_eq!(result["id"], original["id"]);
+        assert_eq!(result["version"], 2);
+        request.request_id = "wrong-version".into();
+        assert!(issue(&request).is_err());
+        request.expected_version = Some(2);
+        issue(&request).unwrap();
+        db.with(|c| Ok(c.execute("UPDATE artifacts SET status='approved'", [])?))
+            .unwrap();
+        assert!(commit(&request, "after approval").is_err());
+        let history = versions(&db, original["id"].as_str().unwrap()).unwrap();
+        assert_eq!(history["versions"].as_array().unwrap().len(), 2);
+        assert!(history["decisions"].as_array().unwrap().is_empty());
+    }
 }

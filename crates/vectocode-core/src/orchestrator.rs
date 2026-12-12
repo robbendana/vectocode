@@ -1163,6 +1163,19 @@ fn spawn_checked_thread_run(
                 return Ok(Err(OrchError::Conflict("The task folder or Git branch has changed. Return to the original checkout.".into())));
             }
         }
+        if p.user_message.is_some() && voice_checkout.is_none() {
+            // A message can wait behind routing or model discovery. Recheck its
+            // conversation, checkout and permissions in the launch transaction.
+            let active = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM threads t WHERE t.id=?1 AND t.project_id=?2 AND t.archived=0
+                 AND (t.project_id='default' OR EXISTS(SELECT 1 FROM projects WHERE id=t.project_id AND archived=0))
+                 AND COALESCE(NULLIF(t.worktree_path,''),'main')=?3 AND t.shield_mode=?4)",
+                params![p.thread_id,p.project_id,p.worktree,p.shield_mode], |row|row.get::<_,bool>(0),
+            )?;
+            if !active { return Ok(Err(OrchError::Conflict(
+                "The conversation, working copy or permissions changed. Reopen the active conversation and check the destination.".into(),
+            ))); }
+        }
         if let Some((checkout, reviewed_mode)) = voice_checkout {
             let valid = checkout_key.as_deref() == Some(checkout) && tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM threads t WHERE t.id=?1 AND t.project_id=?2 AND t.archived=0
@@ -2399,7 +2412,9 @@ async fn execute_thread_run_bg(
         }
     }
 
-    if !*cancel_rx.borrow() && run_err.is_none() {
+    // A failed or canceled provider may already have changed files. Inspect
+    // its result after the process exits. This never executes a project check.
+    {
         crate::verification::evaluate(
             &p.db,
             &run_id,
@@ -2554,7 +2569,7 @@ async fn execute_thread_run_bg(
         }
     };
 
-    let _ = context::maybe_compact(
+    let checkpoint = context::maybe_compact(
         &p.db,
         &p.thread_id,
         Some(&p.project_id),
@@ -2574,7 +2589,9 @@ async fn execute_thread_run_bg(
         "messageId": msg_id,
         "tokensEstimate": tokens_est,
         "elapsedMs": elapsed_ms,
-        "gitEvidence": git_evidence
+        "gitEvidence": git_evidence,
+        "compaction": checkpoint.as_ref().ok().and_then(|value| value.as_ref()),
+        "compactionError": checkpoint.as_ref().err()
     }));
     let _ = p.events_tx.send(json!({
         "type": "thread.updated",
@@ -3275,6 +3292,16 @@ async fn execute_hive_run_bg(
             drop(ev_rx);
             let stream_exited = stream_h.await.is_ok();
             let tokens = usage.finish();
+            crate::verification::evaluate(
+                &db_c,
+                &run_id_c,
+                Some(&w.name),
+                &wt_label,
+                &wt_dir,
+                check_base.as_deref(),
+                &masker_c,
+            )
+            .await;
             if *cancel_c.borrow() {
                 return (
                     WorkerTraceEvent {
@@ -3301,16 +3328,6 @@ async fn execute_hive_run_bg(
                     None,
                 )
             } else {
-                crate::verification::evaluate(
-                    &db_c,
-                    &run_id_c,
-                    Some(&w.name),
-                    &wt_label,
-                    &wt_dir,
-                    check_base.as_deref(),
-                    &masker_c,
-                )
-                .await;
                 let observation =
                     evidence::check_candidate(&wt_dir, check_base.as_deref(), &masker_c).await;
                 let status = if observation.status == CheckStatus::Passed

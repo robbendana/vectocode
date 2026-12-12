@@ -1,0 +1,49 @@
+/* A single, keyboard-accessible reply next to the original passage. */
+#thread-col [data-reply-source] { user-select: text; cursor: text; }
+#thread-col [data-reply-source]:focus-visible { outline: 1px solid var(--line-2); outline-offset: 6px; border-radius: 5px; }
+#thread-col [data-reply-source]::selection, #thread-col [data-reply-source] ::selection, ::highlight(vc-reply) {
+  background: color-mix(in srgb, var(--vc-accent) 30%, transparent); color: var(--text);
+}
+.reply-pop {
+  position: fixed; z-index: 44; display: flex; align-items: center; gap: 2px; padding: 3px;
+  width: max-content; box-sizing: border-box; border: 1px solid var(--line-2);
+  border-radius: 12px; color: var(--text); background: var(--elevated);
+  box-shadow: 0 12px 32px rgb(0 0 0 / .23), 0 2px 6px rgb(0 0 0 / .14);
+  font: 500 13px/1.45 var(--font); overflow: auto; overscroll-behavior: contain;
+}
+.reply-pop button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 31px;
+  min-height: 30px; border-radius: 8px; color: var(--text-2); font: inherit;
+}
+.reply-pop button[data-act="reply-open"] { color: var(--text); padding-inline: 8px; }
+.reply-pop button:hover:not(:disabled) { color: var(--text); background: var(--interaction); }
+.reply-pop i { width: 1px; height: 15px; margin: 0 1px; background: var(--line-2); }
+.reply-pop button:focus-visible, .reply-pop blockquote:focus-visible { outline: 2px solid var(--vc-accent-ink); outline-offset: -2px; }
+.reply-pop.reply-edit { width: 358px; display: block; padding: 10px; border-radius: 16px; }
+.reply-pop.reply-edit:focus-within { border-color: color-mix(in srgb, var(--text) 31%, var(--line)); }
+.reply-top { display: flex; gap: 9px; align-items: start; padding: 2px 0 7px 3px; }
+.reply-top blockquote {
+  border-left: 2px solid var(--vc-accent-ink); padding: 0 0 0 10px; margin: 2px 0;
+  color: var(--text-2); font-weight: 400; line-height: 1.5; max-height: 4.5em;
+  flex: 1; min-width: 0; overflow-wrap: anywhere; overflow: auto; white-space: pre-wrap;
+}
+.reply-top button { margin: -3px -3px 0 0; }
+#reply-note {
+  display: block; width: 100%; min-height: 54px; max-height: min(7em,30vh); padding: 5px;
+  color: var(--text); background: transparent; resize: none; outline: none;
+  border: none; box-shadow: none; font: 400 max(14px, var(--workspace-size))/1.45 var(--font);
+  field-sizing: content;
+}
+#reply-note::placeholder { color: var(--text-3); }
+.reply-actions { display: flex; gap: 4px; align-items: center; }
+.reply-actions > span { flex: 1; }
+.reply-pop [role="status"]:not(:empty) { padding: 2px 6px 8px; color: var(--text-2); font: 400 12px/1.5 var(--font); }
+.reply-pop button[aria-pressed="true"] { background: var(--vecto-wash); color: var(--red); }
+.reply-pop .reply-actions [data-act="reply-send"] {
+  width: 32px; height: 32px; border-radius: 50%; background: var(--vc-accent); color: var(--vc-on-accent);
+}
+.reply-pop button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 860px), (pointer: coarse) {
+  .reply-pop button { min-height: 40px; min-width: 40px; }
+  #reply-note { font-size: 16px; }
+}

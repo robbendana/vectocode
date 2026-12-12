@@ -872,7 +872,10 @@ export async function handleUiAction(a: any, data?: any): Promise<void> {
     }
     return;
   }
-  if (a.type === "set_gear" && validGear(a.gear)) state.gear = a.gear;
+  if (a.type === "set_gear" && validGear(a.gear)) {
+    state.gear = a.gear;
+    if (a.gear === "VectoFlow" && a.requirePlanApproval && state.shield !== "Plan") modeOptions().hold = true;
+  }
   else if (a.type === "set_shield" && SHIELD_ORDER.includes(a.shieldMode)) state.shield = a.shieldMode;
   else if (a.type === "set_effort" && EFFORTS.includes(a.effort)) state.effort = a.effort;
   else if (a.type === "set_model" && a.model) state.model = a.model;

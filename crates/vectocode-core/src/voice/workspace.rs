@@ -302,24 +302,37 @@ fn risky(prompt: &str) -> bool {
 
 /// A mode applies only to this reviewed turn, never to a different open tab.
 /// Bare "path to ..." is ordinary speech unless the speaker names a task.
-fn mode_request(text:&str)->Option<(&'static str,bool,&str)>{
-    static MODE:LazyLock<Regex>=LazyLock::new(||Regex::new(
-      r"(?is)^(?:(use|run)\s+)?(?:vecto[ -]?)?(spark|conduct(?:or)?|fleet|path)(\s+with\s+independent\s+review)?([,:.]?\s+)(?:to\s+)?(.+)$"
-    ).unwrap());
-    let m=MODE.captures(text)?;
-    let body=m.get(5)?.as_str().trim();
-    let gear=match m[2].to_ascii_lowercase().as_str(){
-        "spark"=>"Quick",
-        "conduct"|"conductor"=>"Orchestrator",
-        "path"=>"VectoFlow",
-        "fleet"=>"VectoHive",
-        _=>return None,
-    };
-    if m.get(1).is_none() && m[4].trim().is_empty() && m.get(3).is_none()
-       && !["tell ","ask ","task ","project ","start ","chat "].iter().any(|p|body.to_lowercase().starts_with(p)){
+fn mode_request(text: &str) -> Option<(&'static str, bool, &str)> {
+    static MODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+      r"(?is)^(?:(use|run)\s+)?(?:vecto[ -]?)?(spark|quick|conduct(?:or)?|orchestrator|fleet|hive|flow|path)(\s+with\s+independent\s+review)?([,:.]?\s+)(?:to\s+)?(.+)$"
+    ).unwrap()
+    });
+    let m = MODE.captures(text)?;
+    let body = m.get(5)?.as_str().trim();
+    if body
+        .trim_end_matches(['.', '!'])
+        .eq_ignore_ascii_case("mode")
+    {
         return None;
     }
-    Some((gear,m.get(3).is_some(),body))
+    let gear = match m[2].to_ascii_lowercase().as_str() {
+        "spark" | "quick" => "Quick",
+        "conduct" | "conductor" | "orchestrator" => "Orchestrator",
+        "path" | "flow" => "VectoFlow",
+        "fleet" | "hive" => "VectoHive",
+        _ => return None,
+    };
+    if m.get(1).is_none()
+        && m[4].trim().is_empty()
+        && m.get(3).is_none()
+        && !["tell ", "ask ", "task ", "project ", "start ", "chat "]
+            .iter()
+            .any(|p| body.to_lowercase().starts_with(p))
+    {
+        return None;
+    }
+    Some((gear, m.get(3).is_some(), body))
 }
 
 fn clause(text: &str, all: &[Task]) -> VoiceResult<Step> {
@@ -493,19 +506,25 @@ impl Step {
                 ));
             }
         }
-        if let Some(mode)=self.requested_gear.as_deref(){
-            if !task.runs.is_empty() || !matches!(self.action.as_str(),"direct"|"start"|"fleet"){
-                return Err(invalid("Choose an idle task for a new mode. A running task keeps its original mode."));
+        if let Some(mode) = self.requested_gear.as_deref() {
+            if !task.runs.is_empty()
+                || !matches!(self.action.as_str(), "direct" | "start" | "fleet")
+            {
+                return Err(invalid(
+                    "Choose an idle task for a new mode. A running task keeps its original mode.",
+                ));
             }
-            if mode=="VectoHive" {
-                if task.project_id=="default" || task.root.is_none(){
-                    return Err(invalid("Open a project before requesting team assignments."));
+            if mode == "VectoHive" {
+                if task.project_id == "default" || task.root.is_none() {
+                    return Err(invalid(
+                        "Open a project before requesting team assignments.",
+                    ));
                 }
-                if task.shield=="Plan" {
+                if task.shield == "Plan" {
                     return Err(invalid("Plan only does not allow a team launch."));
                 }
-                self.action="fleet".into();
-                self.status="Open Fleet review".into();
+                self.action = "fleet".into();
+                self.status = "Open Fleet review".into();
                 return Ok(());
             }
         }
@@ -548,7 +567,9 @@ impl Step {
             }
             _ => {}
         }
-        if matches!(self.action.as_str(), "start" | "resume") && self.requested_gear.as_deref().unwrap_or(&task.gear) == "VectoHive" {
+        if matches!(self.action.as_str(), "start" | "resume")
+            && self.requested_gear.as_deref().unwrap_or(&task.gear) == "VectoHive"
+        {
             return Err(invalid(
                 "This task needs a team assignment. Open Team to choose workers and review their cost.",
             ));
@@ -830,10 +851,10 @@ fn apply_step(
     if fresh != task {
         return Err(stale());
     }
-    if step.action=="fleet" {
+    if step.action == "fleet" {
         // This receipt opens a separate capability-checked Fleet preview. It
         // neither reserves workers nor authorizes a provider invocation.
-        step.status="Review team assignments".into();
+        step.status = "Review team assignments".into();
     } else if step.action == "stop" {
         let run = task.runs.first().ok_or_else(stale)?;
         cancel_thread_run(
@@ -917,7 +938,10 @@ fn apply_step(
                 project_root: task.root.clone(),
                 thread_id: task.id.clone(),
                 worktree: task.worktree.clone(),
-                gear: step.requested_gear.clone().unwrap_or_else(||task.gear.clone()),
+                gear: step
+                    .requested_gear
+                    .clone()
+                    .unwrap_or_else(|| task.gear.clone()),
                 provider: task.provider.clone(),
                 model: task.model.clone(),
                 effort: task.effort.clone(),
@@ -935,13 +959,20 @@ fn apply_step(
             },
             task.checkout.as_deref().ok_or_else(stale)?,
             &task.gear,
-            step.requested_gear.as_deref()==Some("VectoFlow"),
+            step.requested_gear.as_deref() == Some("VectoFlow"),
         )
         .map_err(|err| invalid(err.to_string()))?;
         step.run = Some(run["id"].as_str().ok_or_else(stale)?.to_string());
         step.status = "Started".into();
-        if step.independent_review && crate::verification::request_review(db,step.run.as_deref().unwrap_or_default(),None).is_err(){
-            step.status="Started · independent review request could not be saved".into();
+        if step.independent_review
+            && crate::verification::request_review(
+                db,
+                step.run.as_deref().unwrap_or_default(),
+                None,
+            )
+            .is_err()
+        {
+            step.status = "Started · independent review request could not be saved".into();
         }
     }
     let _ = engine
@@ -969,7 +1000,9 @@ pub(super) fn recognized(text: &str) -> bool {
         r"apply (?:my |the )?plan|confirm (?:my |the )?plan)$)"
     )).unwrap()
     });
-    WORKSPACE.is_match(command_text(text)) || mode_request(command_text(text)).is_some() || text.to_lowercase().starts_with("workspace ")
+    WORKSPACE.is_match(command_text(text))
+        || mode_request(command_text(text)).is_some()
+        || text.to_lowercase().starts_with("workspace ")
 }
 
 fn plan_action(plan: &Plan, mask: &SecretMasker) -> Value {
@@ -1106,7 +1139,10 @@ impl VoiceEngine {
             plan.valid(sid)?;
             let idx = number(&parts[1]).ok_or_else(stale)?;
             let row = plan.steps.get_mut(idx).ok_or_else(stale)?;
-            if !matches!(row.action.as_str(), "start" | "resume" | "steer" | "direct" | "fleet") {
+            if !matches!(
+                row.action.as_str(),
+                "start" | "resume" | "steer" | "direct" | "fleet"
+            ) {
                 return Err(invalid(
                     "Only an instruction can be corrected. Name a new destination to change this step.",
                 ));
@@ -1143,27 +1179,40 @@ impl VoiceEngine {
             plan
         } else {
             let all = tasks(db)?;
-            let mut steps=if let Some((mode,independent_review,body))=mode_request(command){
-                static NAMED:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?i)^(?:tell|ask|start|direct|steer|stop|resume)\s+(?:task|chat|agent|project|conversation)\b").unwrap());
-                static TARGET:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?i)^(?:task|chat|agent|project|conversation)\b").unwrap());
-                let mut steps=if NAMED.is_match(body) {
-                    parse_steps(body,&all)?
+            let mut steps = if let Some((mode, independent_review, body)) = mode_request(command) {
+                static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+                    Regex::new(r"(?i)^(?:tell|ask|start|direct|steer|stop|resume)\s+(?:task|chat|agent|project|conversation)\b").unwrap()
+                });
+                static TARGET: LazyLock<Regex> = LazyLock::new(|| {
+                    Regex::new(r"(?i)^(?:task|chat|agent|project|conversation)\b").unwrap()
+                });
+                let mut steps = if NAMED.is_match(body) {
+                    parse_steps(body, &all)?
                 } else if TARGET.is_match(body) {
-                    parse_steps(&format!("Tell {body}"),&all)?
+                    parse_steps(&format!("Tell {body}"), &all)?
                 } else {
                     let home=db.with(|c|Ok(c.query_row("SELECT thread_id FROM voice_sessions WHERE id=?1 AND ended_at IS NULL",[sid],|r|r.get::<_,Option<String>>(0))?))?
                         .ok_or_else(||invalid("Name an existing task or start from an open conversation."))?;
-                    let home=all.iter().find(|task|task.id==home).ok_or_else(stale)?;
+                    let home = all.iter().find(|task| task.id == home).ok_or_else(stale)?;
                     // A different task may have a title identical to this ID.
                     // Resolve the implicit destination from the call owner only.
-                    parse_steps(&format!("Tell task {} to {body}",home.id),std::slice::from_ref(home))?
+                    parse_steps(
+                        &format!("Tell task {} to {body}", home.id),
+                        std::slice::from_ref(home),
+                    )?
                 };
-                if steps.len()!=1{return Err(invalid("When selecting a mode, review one task at a time. Use Fleet for independent assignments."));}
-                let step=&mut steps[0];
-                step.requested_gear=Some(mode.into());
-                step.independent_review=independent_review;
+                if steps.len() != 1 {
+                    return Err(invalid(
+                        "When selecting a mode, review one task at a time. Use Fleet for independent assignments.",
+                    ));
+                }
+                let step = &mut steps[0];
+                step.requested_gear = Some(mode.into());
+                step.independent_review = independent_review;
                 steps
-            }else{parse_steps(command, &all)?};
+            } else {
+                parse_steps(command, &all)?
+            };
             for row in &mut steps {
                 row.prepare(self, db, settings)?;
             }
@@ -1298,15 +1347,23 @@ pub fn realtime_request(
     sid: &str,
     transcript: &str,
 ) -> VoiceResult<Option<VoiceDispatchRequest>> {
-    if sid.is_empty() || !(recognized(transcript)||super::wireframe::recognized(transcript)) {
+    if sid.is_empty()
+        || !(recognized(transcript)
+            || super::wireframe::recognized(transcript)
+            || super::detect_gear_switch(&normalize_voice_text(transcript)).is_some())
+    {
         return Ok(None);
     }
-    session_request(db,sid,transcript)
+    session_request(db, sid, transcript)
 }
 
 /// Capture the exact originating settings before local transcription begins.
 /// Dispatch validates them again after recording and before any task action.
-pub fn session_request(db:&Db,sid:&str,transcript:&str)->VoiceResult<Option<VoiceDispatchRequest>>{
+pub fn session_request(
+    db: &Db,
+    sid: &str,
+    transcript: &str,
+) -> VoiceResult<Option<VoiceDispatchRequest>> {
     db.with(|c|Ok(c.query_row(
         "SELECT COALESCE(NULLIF(s.project_id,''),'default'),NULLIF(s.thread_id,''),t.mode,
          COALESCE(NULLIF(t.worktree_path,''),'main'),COALESCE(t.model,''),COALESCE(t.effort,''),COALESCE(t.shield_mode,'')
@@ -1351,7 +1408,7 @@ mod tests {
                 }
                 Ok(())
             }).unwrap();
-            let _mode=crate::adapters::override_test_adapter_mode(true);
+            let _mode = crate::adapters::override_test_adapter_mode(true);
             let engine = VoiceEngine::new();
             let session = engine
                 .start_session(
@@ -1425,42 +1482,73 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn workspace_modes_review_before_dispatch_and_keep_the_home_and_destination_settings(){
-        let _mode=crate::adapters::override_test_adapter_mode(true);
-        let f=Fixture::new();
+    async fn workspace_modes_review_before_dispatch_and_keep_the_home_and_destination_settings() {
+        let _mode = crate::adapters::override_test_adapter_mode(true);
+        let f = Fixture::new();
         assert!(!recognized("path to an ordinary file"));
-        f.db.with(|c|{c.execute("UPDATE threads SET title='a' WHERE id='d'",[])?;Ok(())}).unwrap();
-        let home=f.plan("Spark, explain the current build").await;
-        assert_eq!(home["steps"][0]["gear"],"Quick");
-        assert_eq!(home["steps"][0]["threadId"],"a");
-        let path=f.plan("Path, tell task Checkout to add a retry check").await;
-        assert_eq!(path["steps"][0]["gear"],"VectoFlow");
+        for (request, gear) in [
+            ("Use VectoSpark to explain the build", "Quick"),
+            ("Use Quick to review the build", "Quick"),
+            ("VectoConduct, review the app", "Orchestrator"),
+            ("Use Orchestrator to inspect the app", "Orchestrator"),
+            ("Use Flow to plan the change", "VectoFlow"),
+            ("Use Fleet to divide the work", "VectoHive"),
+            ("VectoHive, separate the tasks", "VectoHive"),
+        ] {
+            assert_eq!(mode_request(request).unwrap().0, gear);
+        }
+        assert_eq!(detect_gear_switch("switch to vectospark"), Some("Quick"));
+        assert_eq!(
+            detect_gear_switch("use conductor mode"),
+            Some("Orchestrator")
+        );
+        assert_eq!(
+            detect_gear_switch("switch to vectofleet"),
+            Some("VectoHive")
+        );
+        assert_eq!(detect_gear_switch("do not switch to hive"), None);
+        f.db.with(|c| {
+            c.execute("UPDATE threads SET title='a' WHERE id='d'", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let home = f.plan("Spark, explain the current build").await;
+        assert_eq!(home["steps"][0]["gear"], "Quick");
+        assert_eq!(home["steps"][0]["threadId"], "a");
+        let path = f
+            .plan("Path, tell task Checkout to add a retry check")
+            .await;
+        assert_eq!(path["steps"][0]["gear"], "VectoFlow");
         let fleet=f.plan("Fleet with independent review, tell task Checkout in project Store to split the fixes").await;
-        let step=&fleet["steps"][0];
-        assert_eq!(step["action"],"fleet");
-        assert_eq!(step["gear"],"VectoHive");
-        assert_eq!(step["independentReview"],true);
-        assert_eq!(step["status"],"Open Fleet review");
-        let revised=f.plan("Change step one to inspect the UI").await;
-        let open=f.apply(&revised);
-        assert_eq!(open["steps"][0]["status"],"Review team assignments");
-        assert_eq!(f.count("runs"),0);
-        let conduct=f.plan("Conductor with independent review, tell task Checkout to check retries").await;
-        assert_eq!(conduct["steps"][0]["gear"],"Orchestrator");
-        assert!(f.control(&conduct,"apply").is_err());
-        let receipt=f.apply(&conduct);
-        let id=receipt["steps"][0]["runId"].as_str().unwrap();
+        let step = &fleet["steps"][0];
+        assert_eq!(step["action"], "fleet");
+        assert_eq!(step["gear"], "VectoHive");
+        assert_eq!(step["independentReview"], true);
+        assert_eq!(step["status"], "Open Fleet review");
+        let revised = f.plan("Change step one to inspect the UI").await;
+        let open = f.apply(&revised);
+        assert_eq!(open["steps"][0]["status"], "Review team assignments");
+        assert_eq!(f.count("runs"), 0);
+        let conduct = f
+            .plan("Conductor with independent review, tell task Checkout to check retries")
+            .await;
+        assert_eq!(conduct["steps"][0]["gear"], "Orchestrator");
+        assert!(f.control(&conduct, "apply").is_err());
+        let receipt = f.apply(&conduct);
+        let id = receipt["steps"][0]["runId"].as_str().unwrap();
         let (gear,saved)=f.db.with(|c|Ok(c.query_row("SELECT r.gear,t.mode FROM runs r JOIN threads t ON t.id=r.thread_id WHERE r.id=?1 AND t.id='b'",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?)).unwrap();
-        assert_eq!(gear,"Orchestrator");
-        assert_eq!(saved,"Quick");
-        assert_eq!(f.count("runs"),1);
-        for _ in 0..150{
-            if f.engine.run_registry.running_count()==0{break;}
+        assert_eq!(gear, "Orchestrator");
+        assert_eq!(saved, "Quick");
+        assert_eq!(f.count("runs"), 1);
+        for _ in 0..150 {
+            if f.engine.run_registry.running_count() == 0 {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let reports=crate::verification::reports(&f.db,id).unwrap();
-        assert_eq!(reports["reports"][0]["review"]["status"],"pending");
-        assert_eq!(reports["reports"][0]["checks"].as_array().unwrap().len(),5);
+        let reports = crate::verification::reports(&f.db, id).unwrap();
+        assert_eq!(reports["reports"][0]["review"]["status"], "pending");
+        assert_eq!(reports["reports"][0]["checks"].as_array().unwrap().len(), 5);
         f.cleanup();
     }
 

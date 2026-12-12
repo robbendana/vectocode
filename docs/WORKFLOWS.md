@@ -16,6 +16,12 @@ The TypeScript 7 parser reads the UI project. It follows literal action assignme
 
 The checker detects added or missing signatures, duplicate action IDs or command aliases, unknown literal targets and unmapped controls. It does not evaluate arbitrary runtime-generated HTML or native menus, resolve every dynamic destination, compare handler bodies, or prove that a disabled control can be reached. A rename-free change inside a handler still needs a behavior test. Keep checks for execution ownership, idempotency and rollback near the server logic they exercise.
 
+## Client and server coverage
+
+The inventory follows the mode and permission choices, observer callbacks and client request sites. Each request has a calling module, HTTP verb and path, with a deliberate list of alternatives for a few dynamic operations. A source checkout also compares Axum route declarations with their recorded methods, modules and handlers. Run `node ui/scripts/check-workflows.mjs --with-server` to require server sources. A UI-only distribution compares client paths against recorded endpoints and reports that limitation. The scanner cannot show that a router is mounted, a runtime policy allows access or a request has the right body. The integration checks cover these questions separately.
+
+A declaration change requires a review of its owning workflow. `node tests/workflow-coverage.mjs` checks clean UI-only and full distributions where present, then rejects deliberate changes to controls, commands, modes, routes, verb and handler pairs, and workflow metadata in temporary copies. An interrupted-run recovery is an automatic transition, so its acceptance check has no dedicated control.
+
 ## Critical transitions
 
 * Navigation and refresh should preserve draft ownership, avoid changing permissions and reject late results meant for a different target.
@@ -28,12 +34,17 @@ The checker detects added or missing signatures, duplicate action IDs or command
 * Closing to the tray preserves active work. Quitting with a timer, running task or call requires an explicit decision. On confirmed shutdown stop voice and timers, preserve saved definitions and describe interrupted work at next launch.
 * A voice briefing can identify project tasks without changing their state. Keep the original chat available. Resolve ambiguous targets in the plan, then use Recheck plan before applying the displayed steps. Edits and target changes invalidate the prior check. Test replay, expiration, a partial failure and return to the untouched origin draft. See the [voice plan contract](API-CONTRACT.md#post-apivoiceworkspace).
 
+* Spark, Conduct and Fleet retain permissions independently of mode. Bind the reviewed plan and exact assignments to the chat and checkout. Verify a changed target, missing pin, changed grant, queue and approval replay. A completed worker and a verified combined candidate are separate results.
+* A review copy protects its original and previous versions. A note stays private until explicit delivery. Speech for a displayed HTML mockup uses a scoped request and can only return a new pending copy. Never reuse a late phrase against the next target or equate a model opinion with human approval.
+
 ## Running isolated regression checks
 
 These checks run from the repository root. The browser scripts use Python Playwright and Chromium. The engine checks use a local build of `vectocode-server`, temporary data directories and local test providers. No real provider account or GitHub connection is required.
 
 | Command | What it checks |
 | --- | --- |
+| `python tests/review-board.py --documents` | The real local server and browser use disposable copies to exercise keyboard and pointer feedback, exact delivery, returns, decisions, media seeking and later pages. See the script header for optional renderer dependencies. |
+| `cargo test --locked -p vectocode-core review:: --lib` | Check atomic delivery, stale owners, live revision reservations and the bounded page renderer. |
 | `python tests/plugin-workflow.py` | Plugin scope, keyboard navigation, rule validation, explicit activation, multiple entries, editable drafts and canceled responses. Uses `ui/dist` and `target/debug/vectocode-server` by default. Override with `VECTOCODE_UI_DIR` and `VECTOCODE_SERVER_BIN`. |
 | `python tests/recovery-browser.py` | Delayed diffs, checkpoint lists and repository copy responses after switching chats. Verify file picker recovery and exact attachment identities. Uses `ui/dist` by default or `VECTOCODE_UI_DIST`. |
 | `python tests/recovery-provider.py target/debug/vectocode-server` | POSIX fixture. A simulated provider failure hides private diagnostics. A worker waiting for a slot launches after tool access is revoked. |

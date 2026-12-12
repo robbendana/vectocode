@@ -11,8 +11,7 @@ use crate::extensions::{
     get_mcp_config, get_project_memory, list_rules, scan_skills, set_project_memory,
 };
 use crate::git::{
-    Checkpoints, get_diff, list_workspace_files_recursive, resolve_worktree_path,
-    run_hook_command,
+    Checkpoints, get_diff, list_workspace_files_recursive, resolve_worktree_path, run_hook_command,
 };
 use crate::orchestrator::{
     HeavyBuildLimiter, create_hive_post, create_triage_item, infer_provider_for_model,
@@ -170,7 +169,9 @@ fn discover_custom_commands(
             || p.is_symlink()
             || out.iter().any(|c| {
                 c.name.eq_ignore_ascii_case(&cmd_name)
-                    || c.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(&cmd_name))
+                    || c.aliases
+                        .iter()
+                        .any(|alias| alias.eq_ignore_ascii_case(&cmd_name))
             })
         {
             continue;
@@ -239,7 +240,8 @@ pub fn resolve_mentions(
 
     let mut out = Vec::new();
     if let Some(root) = project_root
-        && let Ok(wt_dir) = resolve_worktree_path(root, clean_wt) {
+        && let Ok(wt_dir) = resolve_worktree_path(root, clean_wt)
+    {
         for f in list_workspace_files_recursive(&wt_dir, respect_gitignore, 60) {
             if q.is_empty() || f.to_ascii_lowercase().contains(&q) {
                 out.push(MentionItem {
@@ -261,10 +263,13 @@ pub fn resolve_mentions(
     }
 
     if let Ok(rows) = db.with(|c| {
-        let mut stmt =
-            c.prepare("SELECT id, title FROM threads WHERE project_id = ?1 ORDER BY updated_at DESC LIMIT 20")?;
+        let mut stmt = c.prepare(
+            "SELECT id, title FROM threads WHERE project_id = ?1 ORDER BY updated_at DESC LIMIT 20",
+        )?;
         let list = stmt
-            .query_map(params![norm_pid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .query_map(params![norm_pid], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(list)
     }) {
@@ -393,7 +398,10 @@ pub fn list_queued_steers(db: &Db, thread_id: &str) -> Vec<QueuedSteer> {
     .unwrap_or_default()
 }
 
-pub fn effective_autocompact_ceiling(settings: &Value, token_budget: i64) -> (bool, i64, u64, Option<u64>) {
+pub fn effective_autocompact_ceiling(
+    settings: &Value,
+    token_budget: i64,
+) -> (bool, i64, u64, Option<u64>) {
     let enabled = settings["autoCompact"]["enabled"].as_bool().unwrap_or(true);
     let pct = settings["autoCompact"]["windowPercent"]
         .as_u64()
@@ -409,6 +417,11 @@ pub fn effective_autocompact_ceiling(settings: &Value, token_budget: i64) -> (bo
 }
 
 /// Record the active context and an updated token estimate together with its chat divider.
+// Preserve the public compaction API used by the desktop and existing integrations.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Existing public context-checkpoint API"
+)]
 pub fn run_compaction(
     db: &Db,
     thread_id: &str,
@@ -452,26 +465,41 @@ pub fn run_compaction(
     let mut preserved_files = Vec::new();
     if let Some(root) = project_root
         && let Ok(wt_dir) = resolve_worktree_path(root, worktree)
-        && let Ok(diff) = get_diff(&wt_dir, worktree.unwrap_or("main"), masker) {
+        && let Ok(diff) = get_diff(&wt_dir, worktree.unwrap_or("main"), masker)
+    {
         preserved_files = diff.files.into_iter().map(|f| f.path).collect();
     }
 
-    let pending_approvals_list: Vec<String> = list_triage_items(db, Some(&normalize_project_id(project_id)))
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .filter(|i| i.thread_id == thread_id && i.bucket == "Needs OK" && i.status == "pending")
-        .map(|i| i.title)
-        .collect();
+    let pending_approvals_list: Vec<String> =
+        list_triage_items(db, Some(&normalize_project_id(project_id)))
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter(|i| i.thread_id == thread_id && i.bucket == "Needs OK" && i.status == "pending")
+            .map(|i| i.title)
+            .collect();
     let pending_approvals = pending_approvals_list.len();
 
     let preserved_plan: Vec<_> = plan_checklist.iter().map(|s| masker.mask(s)).collect();
     let preserved_rules: Vec<_> = preserved_rules.iter().map(|s| masker.mask(s)).collect();
     let preserved_files: Vec<_> = preserved_files.iter().map(|s| masker.mask(s)).collect();
-    let pending_approvals_list: Vec<_> = pending_approvals_list.iter().map(|s| masker.mask(s)).collect();
+    let pending_approvals_list: Vec<_> = pending_approvals_list
+        .iter()
+        .map(|s| masker.mask(s))
+        .collect();
     let test_status = masker.mask(&test_status);
     let summary = context::summary(
-        db, thread_id, project_id, project_root, worktree, &preserved_plan, &preserved_rules,
-        &preserved_files, &pending_approvals_list, &test_status, focus, masker,
+        db,
+        thread_id,
+        project_id,
+        project_root,
+        worktree,
+        &preserved_plan,
+        &preserved_rules,
+        &preserved_files,
+        &pending_approvals_list,
+        &test_status,
+        focus,
+        masker,
     )?;
     let after_tokens = context::estimate(&summary);
     let cmp_id = format!("cmp_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -481,7 +509,11 @@ pub fn run_compaction(
         .unwrap_or_else(Utc::now)
         .to_rfc3339();
 
-    let label = if reason == "manual" { "Context checkpoint" } else { "Automatic context checkpoint" };
+    let label = if reason == "manual" {
+        "Context checkpoint"
+    } else {
+        "Automatic context checkpoint"
+    };
     let divider_text = format!("{label} · estimated usage {before_tokens} → {after_tokens} tokens");
     let plan_json = serde_json::to_string(&preserved_plan).unwrap_or_else(|_| "[]".into());
     let rules_json = serde_json::to_string(&preserved_rules).unwrap_or_else(|_| "[]".into());
@@ -654,7 +686,11 @@ pub async fn execute_command_with_shell_consent(
         .map(|tid| load_command_thread(ctx.db, &norm_pid, tid))
         .transpose()?;
     let selected_wt = ctx.worktree.map(str::trim).filter(|s| !s.is_empty());
-    let clean_wt = thread.as_ref().map(|t| t.worktree.as_str()).or(selected_wt).unwrap_or("main");
+    let clean_wt = thread
+        .as_ref()
+        .map(|t| t.worktree.as_str())
+        .or(selected_wt)
+        .unwrap_or("main");
     if selected_wt.is_some_and(|wt| wt != clean_wt) {
         return Err("The worktree changed. Reopen the conversation before trying again.".into());
     }
@@ -666,38 +702,57 @@ pub async fn execute_command_with_shell_consent(
             return Err("Provide a command after '!' (e.g. !git status).".into());
         }
         let resolved = ctx.settings.resolve(clean_pid, ctx.project_root);
-        let default = resolved.effective["shieldMode"].as_str().unwrap_or("Guarded");
-        let pinned = resolved.provenance.get("shieldMode")
+        let default = resolved.effective["shieldMode"]
+            .as_str()
+            .unwrap_or("Guarded");
+        let pinned = resolved
+            .provenance
+            .get("shieldMode")
             .is_some_and(|s| matches!(s.as_str(), "managed" | "cli"));
         let saved = thread.as_ref().map(|t| t.shield.as_str());
-        let shield = if default == "Plan" && (pinned || saved.is_none()) || saved == Some("Plan") || composer_shield == Some("Plan") {
+        let shield = if default == "Plan" && (pinned || saved.is_none())
+            || saved == Some("Plan")
+            || composer_shield == Some("Plan")
+        {
             "Plan"
         } else if pinned {
             default
         } else {
-            saved.or(composer_shield.filter(|s| *s == "Guarded")).unwrap_or(default)
+            saved
+                .or(composer_shield.filter(|s| *s == "Guarded"))
+                .unwrap_or(default)
         };
         match shell::decide(shell_cmd, shield, &resolved.effective["permissions"]) {
             shell::Decision::Blocked => {
                 return Err(if shield == "Plan" {
                     "Plan mode blocks direct shell commands. Review permissions before running this command.".into()
                 } else {
-                    "A permission rule blocks this shell command. Review the deny list in Settings.".into()
+                    "A permission rule blocks this shell command. Review the deny list in Settings."
+                        .into()
                 });
             }
             shell::Decision::Confirm if !shell_confirmed => {
                 let preview = ctx.vault.masker().mask(shell_cmd);
                 return Ok(CommandExecutionResult {
-                    ok: true, command: "!".into(), kind: "shell_confirmation_required".into(),
-                    message: format!("Review the command before running it in {clean_wt}.\n{preview}"),
-                    ui_action: None, data: json!({ "worktree": clean_wt }),
+                    ok: true,
+                    command: "!".into(),
+                    kind: "shell_confirmation_required".into(),
+                    message: format!(
+                        "Review the command before running it in {clean_wt}.\n{preview}"
+                    ),
+                    ui_action: None,
+                    data: json!({ "worktree": clean_wt }),
                 });
             }
             _ => {}
         }
         let cwd = crate::git::execution_dir(
-            &ctx.db.data_dir, ctx.project_id, ctx.project_root, Some(clean_wt),
-        ).map_err(|error| error.to_string())?;
+            &ctx.db.data_dir,
+            ctx.project_id,
+            ctx.project_root,
+            Some(clean_wt),
+        )
+        .map_err(|error| error.to_string())?;
         let mut env_vars: Vec<(String, String)> = ctx
             .settings
             .env_with_provenance(ctx.project_root)
@@ -735,36 +790,54 @@ pub async fn execute_command_with_shell_consent(
     let resolved = ctx.settings.resolve(ctx.project_id, ctx.project_root);
     let masker = ctx.vault.masker();
 
-    let selection_scope = if thread.is_some() { "this chat" } else { "the next chat" };
+    let selection_scope = if thread.is_some() {
+        "this chat"
+    } else {
+        "the next chat"
+    };
     let check_setting = |key: &str, value: &str| -> Result<(), String> {
         if let Some(source) = resolved.provenance.get(key)
             && matches!(source.as_str(), "managed" | "cli")
             && resolved.effective[key].as_str() != Some(value)
         {
-            return Err(format!("The {source} setting for {key} takes priority. Check Settings."));
+            return Err(format!(
+                "The {source} setting for {key} takes priority. Check Settings."
+            ));
         }
         Ok(())
     };
     // A new composer has no row yet. Its selection is applied when the chat is created.
     // For saved conversations match the original checkout again at the time of the write.
-    let update_thread = |field: &str, value: &str, checklist: Option<&[String]>| -> Result<(), String> {
-        let Some(tid) = clean_tid else { return Ok(()) };
-        let plan = checklist.map(|steps| json!(steps).to_string());
-        let sql = format!(
-            "UPDATE threads SET {field} = ?1, updated_at = ?2,
+    let update_thread =
+        |field: &str, value: &str, checklist: Option<&[String]>| -> Result<(), String> {
+            let Some(tid) = clean_tid else { return Ok(()) };
+            let plan = checklist.map(|steps| json!(steps).to_string());
+            let sql = format!(
+                "UPDATE threads SET {field} = ?1, updated_at = ?2,
                 plan_checklist_json = COALESCE(?3, plan_checklist_json)
              WHERE id = ?4 AND project_id = ?5 AND archived = 0
                AND COALESCE(NULLIF(worktree_path, ''), 'main') = ?6"
-        );
-        ctx.db.with(|c| {
-            if c.execute(&sql, params![value, now_ms(), plan, tid, norm_pid, clean_wt])? != 1 {
-                return Err(DbError::Other("The conversation changed. Reopen it and try again.".into()));
-            }
-            Ok(())
-        }).map_err(|error| error.to_string())
-    };
-    let current_shield = thread.as_ref().map(|t| t.shield.as_str())
-        .or_else(|| resolved.effective["shieldMode"].as_str()).unwrap_or("Balanced");
+            );
+            ctx.db
+                .with(|c| {
+                    if c.execute(
+                        &sql,
+                        params![value, now_ms(), plan, tid, norm_pid, clean_wt],
+                    )? != 1
+                    {
+                        return Err(DbError::Other(
+                            "The conversation changed. Reopen it and try again.".into(),
+                        ));
+                    }
+                    Ok(())
+                })
+                .map_err(|error| error.to_string())
+        };
+    let current_shield = thread
+        .as_ref()
+        .map(|t| t.shield.as_str())
+        .or_else(|| resolved.effective["shieldMode"].as_str())
+        .unwrap_or("Balanced");
 
     match cmd.as_str() {
         // 1. Execution Modes & Strategy
@@ -774,20 +847,36 @@ pub async fn execute_command_with_shell_consent(
                 "/flow" => "VectoFlow",
                 _ => "Orchestrator",
             };
+            let label = match gear {
+                "Quick" => "VectoSpark",
+                "VectoFlow" => "VectoConduct · Follow my plan",
+                _ => "VectoConduct · Adapt as needed",
+            };
             update_thread("mode", gear, None)?;
+            let mut action = json!({ "type": "set_gear", "gear": gear });
+            let detail = if raw_cmd.eq_ignore_ascii_case("/path") && current_shield != "Plan" {
+                action["requirePlanApproval"] = json!(true);
+                "The composer will request approval before execution."
+            } else {
+                "Send a message to start work."
+            };
             Ok(CommandExecutionResult {
                 ok: true,
                 command: cmd,
                 kind: "mode_changed".into(),
-                message: format!("Selected {gear} for {selection_scope}. Send a message to start work."),
-                ui_action: Some(json!({ "type": "set_gear", "gear": gear })),
+                message: format!("Selected {label} for {selection_scope}. {detail}"),
+                ui_action: Some(action),
                 data: json!({ "gear": gear, "draft": arg_str }),
             })
         }
         "/hive" => {
             let mut posts = list_hive_posts(ctx.db, &norm_pid, 0).map_err(|e| e.to_string())?;
             let leases = list_leases(ctx.db, &norm_pid).map_err(|e| e.to_string())?;
-            let created_post = if !arg_str.is_empty() && let Some(tid) = clean_tid {
+            let post_brief = matches!(raw_cmd.to_ascii_lowercase().as_str(), "/hive" | "/swarm");
+            let created_post = if post_brief
+                && !arg_str.is_empty()
+                && let Some(tid) = clean_tid
+            {
                 let post = create_hive_post(ctx.db, &norm_pid, tid, "coordinator", arg_str)
                     .map_err(|e| e.to_string())?;
                 posts.push(post.clone());
@@ -797,9 +886,9 @@ pub async fn execute_command_with_shell_consent(
             };
             update_thread("mode", "VectoHive", None)?;
             let message = if created_post.is_some() {
-                "VectoHive selected. Posted the team brief. No workers started."
+                "VectoFleet selected. Posted the team brief. No workers started."
             } else {
-                "VectoHive selected. Send a message to start team work."
+                "VectoFleet selected. Review the assignments and limits before starting workers."
             };
             Ok(CommandExecutionResult {
                 ok: true,
@@ -814,8 +903,11 @@ pub async fn execute_command_with_shell_consent(
         "/plan" => {
             check_setting("shieldMode", "Plan")?;
             let steps = vec![
-                if arg_str.is_empty() { "Identify the scope and constraints".into() }
-                else { format!("Identify the scope and constraints for {arg_str}") },
+                if arg_str.is_empty() {
+                    "Identify the scope and constraints".into()
+                } else {
+                    format!("Identify the scope and constraints for {arg_str}")
+                },
                 "Prepare a step-by-step plan".into(),
                 "Review the plan before editing files".into(),
             ];
@@ -824,7 +916,9 @@ pub async fn execute_command_with_shell_consent(
                 ok: true,
                 command: "/plan".into(),
                 kind: "plan_ready".into(),
-                message: format!("Selected Plan permissions for {selection_scope}. Send the task to request a plan."),
+                message: format!(
+                    "Selected Plan only permissions for {selection_scope}. Send the task to request a plan."
+                ),
                 ui_action: Some(json!({ "type": "set_shield", "shieldMode": "Plan" })),
                 data: json!({ "shieldMode": "Plan", "planChecklist": steps, "draft": arg_str }),
             })
@@ -839,12 +933,18 @@ pub async fn execute_command_with_shell_consent(
                 "Run the required checks and report any failures".into(),
             ];
             update_thread("mode", "VectoFlow", Some(&steps))?;
-            let action = if thread.is_some() { "Saved" } else { "Prepared" };
+            let action = if thread.is_some() {
+                "Saved"
+            } else {
+                "Prepared"
+            };
             Ok(CommandExecutionResult {
                 ok: true,
                 command: "/goal".into(),
                 kind: "goal_prepared".into(),
-                message: format!("{action} a VectoFlow checklist for {arg_str}. No work or checks have started."),
+                message: format!(
+                    "{action} a VectoConduct checklist for {arg_str}. No work or checks have started."
+                ),
                 ui_action: Some(json!({ "type": "set_gear", "gear": "VectoFlow" })),
                 data: json!({ "objective": arg_str, "checklist": steps, "draft": arg_str }),
             })
@@ -856,7 +956,9 @@ pub async fn execute_command_with_shell_consent(
                 ok: true,
                 command: "/boost".into(),
                 kind: "boost_enabled".into(),
-                message: format!("Requested maximum effort for {selection_scope} where supported. No checks started."),
+                message: format!(
+                    "Requested maximum effort for {selection_scope} where supported. No checks started."
+                ),
                 ui_action: Some(json!({ "type": "set_effort", "effort": "max" })),
                 data: json!({ "effort": "max", "task": arg_str, "draft": arg_str }),
             })
@@ -885,7 +987,11 @@ pub async fn execute_command_with_shell_consent(
         // 2. Context, Memory & Auto-Compacting
         "/compact" => {
             let tid = clean_tid.ok_or("Open a conversation before saving a context checkpoint.")?;
-            let focus = if arg_str.is_empty() { None } else { Some(arg_str) };
+            let focus = if arg_str.is_empty() {
+                None
+            } else {
+                Some(arg_str)
+            };
             let cmp = run_compaction(
                 ctx.db,
                 tid,
@@ -916,10 +1022,16 @@ pub async fn execute_command_with_shell_consent(
                 } else if let Some(tokens) = auto["windowTokens"].as_u64() {
                     ("windowTokens", format!("{tokens} tokens"))
                 } else {
-                    ("windowPercent", format!("{}%", auto["windowPercent"].as_u64().unwrap_or(80)))
+                    (
+                        "windowPercent",
+                        format!("{}%", auto["windowPercent"].as_u64().unwrap_or(80)),
+                    )
                 };
-                let source = settings.provenance.get(&format!("autoCompact.{key}"))
-                    .map(String::as_str).unwrap_or("default");
+                let source = settings
+                    .provenance
+                    .get(&format!("autoCompact.{key}"))
+                    .map(String::as_str)
+                    .unwrap_or("default");
                 format!("Effective threshold is {value} ({source}).")
             };
             if arg_str.is_empty() {
@@ -957,7 +1069,10 @@ pub async fn execute_command_with_shell_consent(
                 ok: true,
                 command: "/autocompact".into(),
                 kind: "autocompact_updated".into(),
-                message: format!("Saved {arg_str} in {scope} settings. {}", describe(&updated)),
+                message: format!(
+                    "Saved {arg_str} in {scope} settings. {}",
+                    describe(&updated)
+                ),
                 ui_action: Some(json!({ "type": "open_tab", "tab": "Context" })),
                 data: updated.effective["autoCompact"].clone(),
             })
@@ -973,20 +1088,30 @@ pub async fn execute_command_with_shell_consent(
                     data: Value::Null,
                 });
             };
-            let mut data = context::metrics(ctx.db, clean_tid.unwrap(), &resolved).map_err(|e| e.to_string())?;
+            let mut data = context::metrics(ctx.db, clean_tid.unwrap(), &resolved)
+                .map_err(|e| e.to_string())?;
             let tokens = data["tokenCount"].as_i64().unwrap_or(current.tokens);
             let budget = data["tokenBudget"].as_i64().unwrap_or(current.budget);
             let auto = data["autoCompact"].clone();
             let enabled = auto["enabled"] == true;
             let ceiling = &auto["effectiveCeilingTokens"];
-            let limit = if enabled { format!("at {ceiling} tokens") } else { "off".to_owned() };
+            let limit = if enabled {
+                format!("at {ceiling} tokens")
+            } else {
+                "off".to_owned()
+            };
             let source = match data["budgetSource"].as_str() {
                 Some("codex_cache") => "model cache",
                 Some("model_option") => "model option",
                 _ => "local planning budget, provider limit unknown",
             };
             let rules = list_rules(&ctx.db.data_dir, ctx.project_root);
-            data["rulesTokens"] = json!(rules.iter().map(|r| context::estimate(&r.content)).sum::<i64>());
+            data["rulesTokens"] = json!(
+                rules
+                    .iter()
+                    .map(|r| context::estimate(&r.content))
+                    .sum::<i64>()
+            );
             data["loadedRules"] = json!(rules.iter().map(|r| &r.source).collect::<Vec<_>>());
             data["autoCompactCeiling"] = json!(enabled.then_some(ceiling));
             data["windowPercent"] = auto["windowPercent"].clone();
@@ -1030,7 +1155,9 @@ pub async fn execute_command_with_shell_consent(
                 command: "/clear".into(),
                 kind: "thread_created".into(),
                 message: format!("Started a clean thread ({new_id}) in worktree '{wt}'."),
-                ui_action: Some(json!({ "type": "select_thread", "threadId": new_id, "projectId": pid })),
+                ui_action: Some(
+                    json!({ "type": "select_thread", "threadId": new_id, "projectId": pid }),
+                ),
                 data: json!({ "threadId": new_id, "projectId": pid, "worktree": wt }),
             })
         }
@@ -1060,8 +1187,11 @@ pub async fn execute_command_with_shell_consent(
                 if let Some(index) = threads.iter().position(|item| item["id"] == arg_str) {
                     threads = vec![threads.swap_remove(index)];
                 } else {
-                    threads.retain(|item| item["title"].as_str()
-                        .is_some_and(|title| title.to_lowercase().contains(&query)));
+                    threads.retain(|item| {
+                        item["title"]
+                            .as_str()
+                            .is_some_and(|title| title.to_lowercase().contains(&query))
+                    });
                 }
                 if threads.is_empty() {
                     return Err("No matching conversation in this project. Use /resume to browse saved chats.".into());
@@ -1072,7 +1202,9 @@ pub async fn execute_command_with_shell_consent(
                         command: "/resume".into(),
                         kind: "thread_selected".into(),
                         message: format!("Opening “{}”.", found["title"].as_str().unwrap_or("")),
-                        ui_action: Some(json!({ "type": "select_thread", "threadId": found["id"], "projectId": norm_pid })),
+                        ui_action: Some(
+                            json!({ "type": "select_thread", "threadId": found["id"], "projectId": norm_pid }),
+                        ),
                         data: found.clone(),
                     });
                 }
@@ -1081,7 +1213,10 @@ pub async fn execute_command_with_shell_consent(
                 ok: true,
                 command: "/resume".into(),
                 kind: "thread_picker".into(),
-                message: format!("{} saved conversations in this project. Choose a chat to open.", threads.len()),
+                message: format!(
+                    "{} saved conversations in this project. Choose a chat to open.",
+                    threads.len()
+                ),
                 ui_action: Some(json!({ "type": "open_thread_picker", "projectId": norm_pid })),
                 data: json!({ "threads": threads }),
             })
@@ -1160,7 +1295,9 @@ pub async fn execute_command_with_shell_consent(
         "/init" => {
             let mut detected_stack = Vec::new();
             let mut suggested_includes = vec![".env.example".to_string()];
-            let project = ctx.project_root.ok_or("Open a project before preparing project rules.")?;
+            let project = ctx
+                .project_root
+                .ok_or("Open a project before preparing project rules.")?;
             let root = resolve_worktree_path(project, Some(clean_wt)).map_err(|e| e.to_string())?;
             {
                 if root.join("Cargo.toml").exists() {
@@ -1192,7 +1329,9 @@ pub async fn execute_command_with_shell_consent(
                     "Suggested rules for {clean_wt}. No files changed.\n\n{draft}\nSuggested .worktreeinclude entries\n{}",
                     suggested_includes.join("\n")
                 ),
-                ui_action: Some(json!({ "type": "open_view", "view": "extensions", "section": "rules" })),
+                ui_action: Some(
+                    json!({ "type": "open_view", "view": "extensions", "section": "rules" }),
+                ),
                 data: json!({
                     "stack": detected_stack,
                     "agentsMdDraft": draft,
@@ -1205,7 +1344,9 @@ pub async fn execute_command_with_shell_consent(
         "/diff" | "/review" => {
             let pid = norm_pid.as_str();
             let wt = clean_wt;
-            let root = ctx.project_root.ok_or("Open a Git project to inspect changes.")?;
+            let root = ctx
+                .project_root
+                .ok_or("Open a Git project to inspect changes.")?;
             let dir = resolve_worktree_path(root, Some(wt)).map_err(|e| e.to_string())?;
             if !crate::git::is_git_repo(&dir) {
                 return Err("Changes are unavailable. Open a Git project and try again.".into());
@@ -1218,16 +1359,27 @@ pub async fn execute_command_with_shell_consent(
                     ok: true,
                     command: "/diff".into(),
                     kind: "diff_loaded".into(),
-                    message: format!("{wt} · {changed_count} tracked files changed · {untracked} untracked."),
+                    message: format!(
+                        "{wt} · {changed_count} tracked files changed · {untracked} untracked."
+                    ),
                     ui_action: Some(json!({ "type": "open_tab", "tab": "Changes" })),
                     data: json!(diff),
                 });
             }
             let tid = clean_tid.ok_or("Open the conversation you want reviewed.")?;
-            let summary = format!("Review requested for {wt} · {changed_count} tracked files changed · {untracked} untracked.");
-            let existing = list_triage_items(ctx.db, Some(pid)).map_err(|e| e.to_string())?
-                .into_iter().find(|item| item.thread_id == tid && item.worktree == wt
-                    && item.title == "Review requested" && item.status == "pending" && item.summary == summary);
+            let summary = format!(
+                "Review requested for {wt} · {changed_count} tracked files changed · {untracked} untracked."
+            );
+            let existing = list_triage_items(ctx.db, Some(pid))
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|item| {
+                    item.thread_id == tid
+                        && item.worktree == wt
+                        && item.title == "Review requested"
+                        && item.status == "pending"
+                        && item.summary == summary
+                });
             if let Some(item) = existing {
                 return Ok(CommandExecutionResult {
                     ok: true,
@@ -1260,7 +1412,9 @@ pub async fn execute_command_with_shell_consent(
             })
         }
         "/rewind" => {
-            let root = ctx.project_root.ok_or("Open a project to use checkpoints.")?;
+            let root = ctx
+                .project_root
+                .ok_or("Open a project to use checkpoints.")?;
             let store = Checkpoints::open(ctx.db, &norm_pid, root, Some(clean_wt))
                 .map_err(|error| error.to_string())?;
             let ui_action = Some(json!({ "type": "open_tab", "tab": "Changes" }));
@@ -1268,37 +1422,66 @@ pub async fn execute_command_with_shell_consent(
             let (kind, message, data) = match args.as_slice() {
                 [] => {
                     let checkpoints = store.list().map_err(|error| error.to_string())?;
-                    let message = format!("{} checkpoint(s) in {clean_wt}. Choose one in Changes.", checkpoints.len());
-                    ("checkpoints_list", message, json!({ "checkpoints": checkpoints }))
+                    let message = format!(
+                        "{} checkpoint(s) in {clean_wt}. Choose one in Changes.",
+                        checkpoints.len()
+                    );
+                    (
+                        "checkpoints_list",
+                        message,
+                        json!({ "checkpoints": checkpoints }),
+                    )
                 }
                 [selector] if *selector != "--confirm" => {
-                    let target = store.find(selector).map_err(|error| error.to_string())?
+                    let target = store
+                        .find(selector)
+                        .map_err(|error| error.to_string())?
                         .ok_or("Checkpoint not found in this checkout.")?;
                     let confirm = format!("/rewind {} --confirm", target.id);
-                    let warning = if target.legacy { " Its original folder is unknown." } else { "" };
+                    let warning = if target.legacy {
+                        " Its original folder is unknown."
+                    } else {
+                        ""
+                    };
                     (
                         "rewind_confirmation_required",
-                        format!("Restore “{}” in {clean_wt}?{warning} We'll save a recovery checkpoint first. To confirm, use {confirm}.", target.message),
+                        format!(
+                            "Restore “{}” in {clean_wt}?{warning} We'll save a recovery checkpoint first. To confirm, use {confirm}.",
+                            target.message
+                        ),
                         json!({ "checkpointId": target.id, "confirmCommand": confirm, "legacy": target.legacy }),
                     )
                 }
                 [selector, "--confirm"] => {
-                    let (target, recovery) = store.rewind(selector).map_err(|error| error.to_string())?;
+                    let (target, recovery) =
+                        store.rewind(selector).map_err(|error| error.to_string())?;
                     (
                         "rewound",
-                        format!("Restored “{}” in {clean_wt}. To get your previous files back, select “{}” in Changes.", target.message, recovery.message),
+                        format!(
+                            "Restored “{}” in {clean_wt}. To get your previous files back, select “{}” in Changes.",
+                            target.message, recovery.message
+                        ),
                         json!({ "checkpointId": target.id, "restoredRef": target.reference, "recoveryCheckpoint": recovery }),
                     )
                 }
                 _ => return Err("Use /rewind [checkpoint_id] [--confirm].".into()),
             };
             Ok(CommandExecutionResult {
-                ok: true, command: "/rewind".into(), kind: kind.into(), message, ui_action, data,
+                ok: true,
+                command: "/rewind".into(),
+                kind: kind.into(),
+                message,
+                ui_action,
+                data,
             })
         }
         "/shield" => {
-            fn display(mode:&str)->&str {
-                match mode { "Guarded"=>"Careful", "Plan"=>"Plan only", other=>other }
+            fn display(mode: &str) -> &str {
+                match mode {
+                    "Guarded" => "Careful",
+                    "Plan" => "Plan only",
+                    other => other,
+                }
             }
             if !arg_str.is_empty() {
                 let normalized = match arg_str.to_ascii_lowercase().as_str() {
@@ -1318,7 +1501,10 @@ pub async fn execute_command_with_shell_consent(
                     ok: true,
                     command: "/shield".into(),
                     kind: "shield_updated".into(),
-                    message: format!("Selected {} permissions for {selection_scope}.",display(normalized)),
+                    message: format!(
+                        "Selected {} permissions for {selection_scope}.",
+                        display(normalized)
+                    ),
                     ui_action: Some(json!({ "type": "set_shield", "shieldMode": normalized })),
                     data: json!({ "shieldMode": normalized }),
                 });
@@ -1328,8 +1514,10 @@ pub async fn execute_command_with_shell_consent(
                 ok: true,
                 command: "/shield".into(),
                 kind: "shield_status".into(),
-                message: format!("Permissions for {selection_scope} · {}.",display(current)),
-                ui_action: Some(json!({ "type": "open_view", "view": "settings", "section": "shield" })),
+                message: format!("Permissions for {selection_scope} · {}.", display(current)),
+                ui_action: Some(
+                    json!({ "type": "open_view", "view": "settings", "section": "shield" }),
+                ),
                 data: json!({
                     "shieldMode": current,
                     "permissions": resolved.effective["permissions"]
@@ -1368,8 +1556,11 @@ pub async fn execute_command_with_shell_consent(
                 });
             }
             let providers = list_providers();
-            let current = thread.as_ref().map(|t| t.model.as_str())
-                .or_else(|| resolved.effective["model"].as_str()).unwrap_or("Unavailable");
+            let current = thread
+                .as_ref()
+                .map(|t| t.model.as_str())
+                .or_else(|| resolved.effective["model"].as_str())
+                .unwrap_or("Unavailable");
             Ok(CommandExecutionResult {
                 ok: true,
                 command: "/model".into(),
@@ -1391,13 +1582,18 @@ pub async fn execute_command_with_shell_consent(
                     ok: true,
                     command: "/effort".into(),
                     kind: "effort_updated".into(),
-                    message: format!("Requested {norm} effort for {selection_scope} where supported."),
+                    message: format!(
+                        "Requested {norm} effort for {selection_scope} where supported."
+                    ),
                     ui_action: Some(json!({ "type": "set_effort", "effort": norm })),
                     data: json!({ "effort": norm }),
                 });
             }
-            let cur = thread.as_ref().map(|t| t.effort.as_str())
-                .or_else(|| resolved.effective["effort"].as_str()).unwrap_or("medium");
+            let cur = thread
+                .as_ref()
+                .map(|t| t.effort.as_str())
+                .or_else(|| resolved.effective["effort"].as_str())
+                .unwrap_or("medium");
             Ok(CommandExecutionResult {
                 ok: true,
                 command: "/effort".into(),
@@ -1415,7 +1611,9 @@ pub async fn execute_command_with_shell_consent(
                 command: "/usage".into(),
                 kind: "quota_report".into(),
                 message: summary,
-                ui_action: Some(json!({ "type": "open_view", "view": "settings", "section": "providers" })),
+                ui_action: Some(
+                    json!({ "type": "open_view", "view": "settings", "section": "providers" }),
+                ),
                 data: serde_json::to_value(snap).unwrap_or_default(),
             })
         }
@@ -1427,7 +1625,9 @@ pub async fn execute_command_with_shell_consent(
             let active_builds = ctx.limiter.active_count();
             let wt = clean_wt;
             let shield = current_shield;
-            let active_leases = list_leases(ctx.db, &norm_pid).map_err(|e| e.to_string())?.len();
+            let active_leases = list_leases(ctx.db, &norm_pid)
+                .map_err(|e| e.to_string())?
+                .len();
             Ok(CommandExecutionResult {
                 ok: true,
                 command: "/status".into(),
@@ -1450,9 +1650,19 @@ pub async fn execute_command_with_shell_consent(
         "/doctor" => {
             let report = run_doctor(ctx.vault, &resolved, ctx.project_root);
             let passed = report.checks.iter().filter(|c| c.status == "pass").count();
-            let results = report.checks.iter()
-                .map(|check| format!("{} · {} · {}", check.label, check.status, masker.mask(&check.detail)))
-                .collect::<Vec<_>>().join("\n");
+            let results = report
+                .checks
+                .iter()
+                .map(|check| {
+                    format!(
+                        "{} · {} · {}",
+                        check.label,
+                        check.status,
+                        masker.mask(&check.detail)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
             Ok(CommandExecutionResult {
                 ok: report.ok,
                 command: "/doctor".into(),
@@ -1467,25 +1677,31 @@ pub async fn execute_command_with_shell_consent(
             })
         }
         "/changelog" => {
-            let entries = vec![
-                json!({
-                    "version": "0.1.0",
-                    "date": "2026-12-10",
-                    "highlights": [
-                        "Local-first Rust core with SQLite WAL and zero Docker required",
-                        "Quick, VectoFlow, and VectoHive execution gears with disjoint folder leases",
-                        "5-tier layered settings engine, OS Keychain vault, and dynamic SecretMasker",
-                        "Built-in slash commands, context checkpoints and provider usage reports"
-                    ]
-                }),
-            ];
+            let entries = vec![json!({
+                "version": "0.1.0",
+                "date": "2026-12-10",
+                "highlights": [
+                    "Local-first Rust core with SQLite WAL and zero Docker required",
+                    "VectoSpark, VectoConduct with optional plan approval, and VectoFleet with reviewed assignments",
+                    "5-tier layered settings engine, OS Keychain vault, and dynamic SecretMasker",
+                    "Built-in slash commands, context checkpoints and provider usage reports"
+                ]
+            })];
             Ok(CommandExecutionResult {
                 ok: true,
                 command: "/changelog".into(),
                 kind: "changelog".into(),
-                message: format!("VectoCode {}\n{}", env!("CARGO_PKG_VERSION"),
-                    entries[0]["highlights"].as_array().into_iter().flatten()
-                        .filter_map(Value::as_str).collect::<Vec<_>>().join("\n")) ,
+                message: format!(
+                    "VectoCode {}\n{}",
+                    env!("CARGO_PKG_VERSION"),
+                    entries[0]["highlights"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ),
                 ui_action: None,
                 data: json!({ "entries": entries }),
             })
@@ -1496,8 +1712,12 @@ pub async fn execute_command_with_shell_consent(
             let mut parts = arg_str.split_whitespace();
             let sub = parts.next().unwrap_or("").to_ascii_lowercase();
             let rest = parts.collect::<Vec<_>>().join(" ");
-            if matches!(sub.as_str(), "on" | "start" | "off" | "stop" | "status") && !rest.is_empty() {
-                return Err("Use /voice on, /voice off or /voice status without other arguments.".into());
+            if matches!(sub.as_str(), "on" | "start" | "off" | "stop" | "status")
+                && !rest.is_empty()
+            {
+                return Err(
+                    "Use /voice on, /voice off or /voice status without other arguments.".into(),
+                );
             }
             match sub.as_str() {
                 "" | "status" => {
@@ -1520,7 +1740,10 @@ pub async fn execute_command_with_shell_consent(
                 }
                 "on" | "start" => {
                     if ctx.voice.is_active() {
-                        return Err("Live Voice is already active. End that call before starting another.".into());
+                        return Err(
+                            "Live Voice is already active. End that call before starting another."
+                                .into(),
+                        );
                     }
                     let st = ctx
                         .voice
@@ -1574,7 +1797,9 @@ pub async fn execute_command_with_shell_consent(
                         ok: true,
                         command: "/voice".into(),
                         kind: "voice_updated".into(),
-                        message: if st.state.active && st.state.active_speaker.as_ref() != Some(&st.config.speaker) {
+                        message: if st.state.active
+                            && st.state.active_speaker.as_ref() != Some(&st.config.speaker)
+                        {
                             format!("Saved {} for the next voice call.", st.config.speaker)
                         } else {
                             format!("Voice speaker set to {}.", st.config.speaker)
@@ -1637,7 +1862,11 @@ pub async fn execute_command_with_shell_consent(
                         kind: "voice_updated".into(),
                         message: format!(
                             "Full-duplex barge-in {}.",
-                            if st.config.duplex { "enabled" } else { "disabled" }
+                            if st.config.duplex {
+                                "enabled"
+                            } else {
+                                "disabled"
+                            }
                         ),
                         ui_action: Some(json!({ "type": "update_voice" })),
                         data: serde_json::to_value(st).unwrap_or_default(),
@@ -1658,7 +1887,9 @@ pub async fn execute_command_with_shell_consent(
                 }
                 let url = crate::browser::normalize_browser_url(raw).map_err(|e| e.to_string())?;
                 let checked = crate::review::validate_preview_url(&url, &resolved.effective);
-                if !checked.allowed { return Err(checked.reason); }
+                if !checked.allowed {
+                    return Err(checked.reason);
+                }
                 checked.normalized_url
             };
             Ok(CommandExecutionResult {
@@ -1670,7 +1901,9 @@ pub async fn execute_command_with_shell_consent(
                 } else {
                     "Opening Browser.".into()
                 },
-                ui_action: Some(json!({ "type": "open_tab", "tab": "Browser", "address": address })),
+                ui_action: Some(
+                    json!({ "type": "open_tab", "tab": "Browser", "address": address }),
+                ),
                 data: json!({ "address": address }),
             })
         }
@@ -1712,21 +1945,29 @@ pub async fn execute_command_with_shell_consent(
                 _ => return Err("Use /schedule list, /schedule create, /schedule pause <id> or /schedule resume <id>.".into()),
             };
             let message = match section {
-                "loop" => "Choose an interval and task in Schedules. Nothing has been saved.".into(),
+                "loop" => {
+                    "Choose an interval and task in Schedules. Nothing has been saved.".into()
+                }
                 "create" => "Opening the schedule form.".into(),
-                _ => format!("{} saved schedules. Choose Run now to start a task.", schedules.len()),
+                _ => format!(
+                    "{} saved schedules. Choose Run now to start a task.",
+                    schedules.len()
+                ),
             };
             Ok(CommandExecutionResult {
                 ok: true,
                 command: cmd,
                 kind: "schedules_list".into(),
                 message,
-                ui_action: Some(json!({ "type": "open_view", "view": "schedules", "section": section })),
+                ui_action: Some(
+                    json!({ "type": "open_view", "view": "schedules", "section": section }),
+                ),
                 data: json!({ "schedules": schedules }),
             })
         }
         "/loop" => {
-            let (interval_str, task_str) = arg_str.split_once(char::is_whitespace)
+            let (interval_str, task_str) = arg_str
+                .split_once(char::is_whitespace)
                 .ok_or("Provide an interval and a task, for example /loop 5m check status.")?;
             let task_str = task_str.trim();
             let secs = parse_interval_secs(interval_str).map_err(|e| e.to_string())?;
@@ -1754,7 +1995,9 @@ pub async fn execute_command_with_shell_consent(
                 ok: true,
                 command: "/loop".into(),
                 kind: "loop_created".into(),
-                message: format!("Saved a paused task for {clean_wt} every {interval_str}. Start a timer in Schedules after reviewing the task."),
+                message: format!(
+                    "Saved a paused task for {clean_wt} every {interval_str}. Start a timer in Schedules after reviewing the task."
+                ),
                 ui_action: Some(json!({ "type": "open_view", "view": "schedules" })),
                 data: serde_json::to_value(created).unwrap_or_default(),
             })
@@ -1763,26 +2006,32 @@ pub async fn execute_command_with_shell_consent(
         // 6. Extensibility & Settings
         "/settings" => {
             let section = arg_str.to_ascii_lowercase();
-            let section = match section.as_str() {
-                "" => "general",
-                "permissions" => "shield",
-                "usage" => "providers",
-                "diagnostics" => "parity",
-                "automations" => "hooks",
-                "worktrees" => "git",
-                "context" => "browser",
-                "environment" | "schedules" => "workspace",
-                "general" | "appearance" | "providers" | "connectors" | "github" | "voice"
-                | "companion" | "extensions" | "shield" | "vault" | "git" | "browser"
-                | "workspace" | "hooks" | "parity" => section.as_str(),
-                _ => return Err("Unknown settings section. Use /settings to see the available sections.".into()),
-            };
+            let section =
+                match section.as_str() {
+                    "" => "general",
+                    "permissions" => "shield",
+                    "usage" => "providers",
+                    "diagnostics" => "parity",
+                    "automations" => "hooks",
+                    "worktrees" => "git",
+                    "context" => "browser",
+                    "environment" | "schedules" => "workspace",
+                    "general" | "appearance" | "providers" | "connectors" | "github" | "voice"
+                    | "companion" | "extensions" | "shield" | "vault" | "git" | "browser"
+                    | "workspace" | "hooks" | "parity" => section.as_str(),
+                    _ => return Err(
+                        "Unknown settings section. Use /settings to see the available sections."
+                            .into(),
+                    ),
+                };
             Ok(CommandExecutionResult {
                 ok: true,
                 command: "/settings".into(),
                 kind: "open_settings".into(),
                 message: format!("Opening Settings -> {section}."),
-                ui_action: Some(json!({ "type": "open_view", "view": "settings", "section": section })),
+                ui_action: Some(
+                    json!({ "type": "open_view", "view": "settings", "section": section }),
+                ),
                 data: json!({ "section": section, "provenanceCount": resolved.provenance.len() }),
             })
         }
@@ -1793,7 +2042,9 @@ pub async fn execute_command_with_shell_consent(
                 command: "/mcp".into(),
                 kind: "mcp_status".into(),
                 message: "Loaded MCP server registry and Layer 1 CLI inheritance status.".into(),
-                ui_action: Some(json!({ "type": "open_view", "view": "extensions", "section": "mcp" })),
+                ui_action: Some(
+                    json!({ "type": "open_view", "view": "extensions", "section": "mcp" }),
+                ),
                 data: serde_json::to_value(mcp).unwrap_or_default(),
             })
         }
@@ -1809,7 +2060,9 @@ pub async fn execute_command_with_shell_consent(
                 } else {
                     "Opening automation settings.".into()
                 },
-                ui_action: Some(json!({ "type": "open_view", "view": "settings", "section": "hooks" })),
+                ui_action: Some(
+                    json!({ "type": "open_view", "view": "settings", "section": "hooks" }),
+                ),
                 data: hooks,
             })
         }
@@ -1826,7 +2079,9 @@ pub async fn execute_command_with_shell_consent(
                     "{available} of {} prompt plugins available here. Review Workspace and This project in Extensions.",
                     plugins.len()
                 ),
-                ui_action: Some(json!({ "type": "open_view", "view": "extensions", "section": "plugins" })),
+                ui_action: Some(
+                    json!({ "type": "open_view", "view": "extensions", "section": "plugins" }),
+                ),
                 data: json!({ "skills": skills, "rules": rules, "availablePlugins": available, "pluginCount": plugins.len() }),
             })
         }
@@ -1842,19 +2097,28 @@ pub async fn execute_command_with_shell_consent(
                 ).optional()?)).map_err(|error| error.to_string())?;
                 if let Some(id) = latest
                     && let Some(run) = crate::orchestrator::list_thread_runs(ctx.db, tid)
-                        .map_err(|error| error.to_string())?.into_iter().find(|r| r.id == id) {
+                        .map_err(|error| error.to_string())?
+                        .into_iter()
+                        .find(|r| r.id == id)
+                {
                     let stage = if matches!(run.status.as_str(), "interrupted" | "running") {
                         run.checkpoint_stage.as_deref().unwrap_or("preparing")
-                    } else { "" };
+                    } else {
+                        ""
+                    };
                     message = format!("{} · {} {stage} · {}. ", run.id, run.status, run.model);
                     if let Some(route) = &run.routing {
                         if let Some(planner) = &route.planner {
                             roles.push(json!({"role":"planner", "provider":planner.target.provider, "model":planner.target.model}));
                         }
-                        roles.push(json!({"role":"builder","provider":run.provider,"model":run.model}));
+                        roles.push(
+                            json!({"role":"builder","provider":run.provider,"model":run.model}),
+                        );
                         message.push_str(&route.reason);
                     } else if run.provider != "multi" {
-                        roles.push(json!({"role":"agent","provider":run.provider,"model":run.model}));
+                        roles.push(
+                            json!({"role":"agent","provider":run.provider,"model":run.model}),
+                        );
                     }
                     for w in &run.worker_events {
                         if run.provider == "multi" || w.provider == "local-check" {
@@ -1863,16 +2127,27 @@ pub async fn execute_command_with_shell_consent(
                     }
                     if run.status == "interrupted" && run.provider != "multi" {
                         message.push_str(" Once the previous tools have stopped, use /agents resume RUN MODEL --stopped -- next step.");
-                    } else if run.git_evidence.is_some() || run.worker_events.iter().any(|w| w.git_evidence.is_some()) {
-                        message.push_str(&format!(" Check this version with /agents evidence {}.", run.id));
+                    } else if run.git_evidence.is_some()
+                        || run.worker_events.iter().any(|w| w.git_evidence.is_some())
+                    {
+                        message.push_str(&format!(
+                            " Check this version with /agents evidence {}.",
+                            run.id
+                        ));
                     }
                 }
             }
-            let choices: Vec<_> = list_providers().providers.into_iter()
+            let choices: Vec<_> = list_providers()
+                .providers
+                .into_iter()
                 .filter(|provider| provider.installed && provider.authenticated)
-                .flat_map(|provider| provider.models.into_iter().take(3)).collect();
+                .flat_map(|provider| provider.models.into_iter().take(3))
+                .collect();
             if !choices.is_empty() {
-                message.push_str(&format!(" Available models include {}.", choices.join(", ")));
+                message.push_str(&format!(
+                    " Available models include {}.",
+                    choices.join(", ")
+                ));
             }
             message.push_str(" Use /agents auto MODEL [MODEL] -- task or /agents plan MODEL build MODEL -- task.");
             Ok(CommandExecutionResult {
@@ -1887,15 +2162,21 @@ pub async fn execute_command_with_shell_consent(
 
         // Custom `.vectocode/commands/*.md` fallback
         other => {
-            let custom = list_commands(&ctx.db.data_dir, ctx.project_root).into_iter()
-                .find(|item| item.source.ends_with("_custom") && item.name.eq_ignore_ascii_case(other));
+            let custom = list_commands(&ctx.db.data_dir, ctx.project_root)
+                .into_iter()
+                .find(|item| {
+                    item.source.ends_with("_custom") && item.name.eq_ignore_ascii_case(other)
+                });
             let Some(registered) = custom else {
-                if let Some(result) = crate::plugins::expand(ctx.db, &norm_pid, other, arg_str, &masker)
-                    .map_err(|e| e.to_string())?
+                if let Some(result) =
+                    crate::plugins::expand(ctx.db, &norm_pid, other, arg_str, &masker)
+                        .map_err(|e| e.to_string())?
                 {
                     return Ok(result);
                 }
-                return Err(format!("Unknown slash command '{raw_cmd}'. Type / to browse available commands."));
+                return Err(format!(
+                    "Unknown slash command '{raw_cmd}'. Type / to browse available commands."
+                ));
             };
             let stem = registered.name.trim_start_matches('/');
             let mut candidates = Vec::new();
@@ -1909,7 +2190,8 @@ pub async fn execute_command_with_shell_consent(
                     .join(format!("{stem}.md")),
             );
             for path in candidates {
-                if path.is_file() && !path.is_symlink()
+                if path.is_file()
+                    && !path.is_symlink()
                     && let Ok(body) = std::fs::read_to_string(&path)
                 {
                     let rendered = masker.mask(&body.replace("$ARGUMENTS", arg_str));
@@ -1927,7 +2209,9 @@ pub async fn execute_command_with_shell_consent(
                     });
                 }
             }
-            Err(format!("Unknown slash command '{raw_cmd}'. Type / to browse available commands."))
+            Err(format!(
+                "Unknown slash command '{raw_cmd}'. Type / to browse available commands."
+            ))
         }
     }
 }
@@ -1942,14 +2226,24 @@ mod tests {
         let data_dir = dir.join("data");
         let repo_dir = dir.join("repo");
         std::fs::create_dir_all(repo_dir.join(".vectocode/commands")).unwrap();
-        assert!(std::process::Command::new("git").args(["init", "-q"])
-            .current_dir(&repo_dir).status().unwrap().success());
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&repo_dir)
+                .status()
+                .unwrap()
+                .success()
+        );
         std::fs::write(
             repo_dir.join(".vectocode/commands/hello-team.md"),
             "# Greet the team\nHello from custom command: $ARGUMENTS",
         )
         .unwrap();
-        std::fs::write(repo_dir.join("AGENTS.md"), "# Rules\n- Keep secrets masked\n").unwrap();
+        std::fs::write(
+            repo_dir.join("AGENTS.md"),
+            "# Rules\n- Keep secrets masked\n",
+        )
+        .unwrap();
 
         let db = Db::open_in_dir(&data_dir).unwrap();
         let settings = SettingsStore::new(data_dir.clone(), json!({}));
@@ -1972,7 +2266,11 @@ mod tests {
         })
         .unwrap();
 
-        std::fs::write(repo_dir.join(".vectocode/commands/orch.md"), "Shadowed by a project command").unwrap();
+        std::fs::write(
+            repo_dir.join(".vectocode/commands/orch.md"),
+            "Shadowed by a project command",
+        )
+        .unwrap();
         let cmds = list_commands(&data_dir, Some(&repo_dir));
         assert!(!cmds.iter().any(|command| command.name == "/orch"));
         let builtin_count = cmds.iter().filter(|c| c.source == "builtin").count();
@@ -1991,21 +2289,38 @@ mod tests {
             worktree: Some("main"),
         };
 
-        let mode = execute_command(&ctx, "/orch Check the layout").await.unwrap();
+        let mode = execute_command(&ctx, "/orch Check the layout")
+            .await
+            .unwrap();
         assert_eq!(mode.command, "/orchestrator");
         assert_eq!(mode.data["draft"], "Check the layout");
         assert_eq!(mode.ui_action.unwrap()["gear"], "Orchestrator");
-        assert_eq!(db.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM runs", [], |row| row.get::<_,i64>(0))?)).unwrap(), 0);
-        let browser = execute_command(&ctx, "/browser localhost:4177/docs").await.unwrap();
+        assert_eq!(
+            db.with(|c| Ok(
+                c.query_row("SELECT COUNT(*) FROM runs", [], |row| row.get::<_, i64>(0))?
+            ))
+            .unwrap(),
+            0
+        );
+        let browser = execute_command(&ctx, "/browser localhost:4177/docs")
+            .await
+            .unwrap();
         let action = browser.ui_action.unwrap();
         assert_eq!(action["address"], "http://localhost:4177/docs");
         assert_eq!(action["type"], "open_tab");
-        assert!(execute_command(&ctx, "/browser javascript:alert(0)").await.is_err());
+        assert!(
+            execute_command(&ctx, "/browser javascript:alert(0)")
+                .await
+                .is_err()
+        );
         let review = execute_command(&ctx, "/review").await.unwrap();
         assert_eq!(review.kind, "review_requested");
         let again = execute_command(&ctx, "/review").await.unwrap();
         assert_eq!(again.kind, "review_pending");
-        assert_eq!(again.data["triageItem"]["id"], review.data["triageItem"]["id"]);
+        assert_eq!(
+            again.data["triageItem"]["id"],
+            review.data["triageItem"]["id"]
+        );
         assert_eq!(list_triage_items(&db, Some("proj_1")).unwrap().len(), 1);
 
         // Test every single built-in command dispatches without error or stub
@@ -2036,7 +2351,9 @@ mod tests {
 
         // !cmd executes with secret masking after leaving /plan.
         execute_command(&ctx, "/shield Balanced").await.unwrap();
-        let shell = execute_command(&ctx, "!echo my-super-secret-999").await.unwrap();
+        let shell = execute_command(&ctx, "!echo my-super-secret-999")
+            .await
+            .unwrap();
         assert!(!shell.message.contains("my-super-secret-999"));
         assert!(shell.message.contains("***"));
 
@@ -2046,7 +2363,13 @@ mod tests {
 
         // Compaction preserved plan and wrote DB record
         let cmp_count: i64 = db
-            .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM compactions WHERE thread_id = 'thr_1'", [], |r| r.get(0))?))
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM compactions WHERE thread_id = 'thr_1'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
             .unwrap();
         assert!(cmp_count >= 1);
 
@@ -2073,16 +2396,34 @@ mod tests {
             Ok(())
         }).unwrap();
         let ctx = CommandContext {
-            db: &db, settings: &settings, vault: &vault, limiter: &limiter, voice: &voice,
-            project_id: Some("one"), project_root: None, thread_id: Some("a"), worktree: Some("copy"),
+            db: &db,
+            settings: &settings,
+            vault: &vault,
+            limiter: &limiter,
+            voice: &voice,
+            project_id: Some("one"),
+            project_root: None,
+            thread_id: Some("a"),
+            worktree: Some("copy"),
         };
         let defaults = settings.resolve(None, None).effective;
-        let no_chat = CommandContext { thread_id: None, project_id: None, worktree: None, ..ctx };
+        let no_chat = CommandContext {
+            thread_id: None,
+            project_id: None,
+            worktree: None,
+            ..ctx
+        };
         let boost = execute_command(&no_chat, "/boost").await.unwrap();
         assert_eq!(boost.ui_action.unwrap()["effort"], "max");
         assert!(execute_command(&no_chat, "/rename Unbound").await.is_err());
-        assert_eq!(execute_command(&ctx, "/shield Careful").await.unwrap().data["shieldMode"],"Guarded");
-        assert_eq!(shortcuts_payload()["shortcuts"][0]["action"],"Move focus to the previous control");
+        assert_eq!(
+            execute_command(&ctx, "/shield Careful").await.unwrap().data["shieldMode"],
+            "Guarded"
+        );
+        assert_eq!(
+            shortcuts_payload()["shortcuts"][0]["action"],
+            "Move focus to the previous control"
+        );
         for input in ["/boost", "/model local:fixture", "/shield Plan only"] {
             assert!(execute_command(&ctx, input).await.unwrap().ok);
         }
@@ -2090,18 +2431,45 @@ mod tests {
         assert_eq!(updated.effort, "max");
         assert_eq!(updated.model, "local:fixture");
         assert_eq!(updated.shield, "Plan");
-        assert!(execute_command_with_shell_consent(&ctx, "!echo read", true, Some("Full Auto")).await.is_err());
-        assert!(execute_command_with_shell_consent(&no_chat, "!echo read", true, Some("Plan")).await.is_err());
-        assert!(execute_command_with_shell_consent(&no_chat, "!cat .env", true, None).await.is_err());
-        let prompt = execute_command_with_shell_consent(&no_chat, "!echo ready", false, Some("Guarded")).await.unwrap();
+        assert!(
+            execute_command_with_shell_consent(&ctx, "!echo read", true, Some("Full Auto"))
+                .await
+                .is_err()
+        );
+        assert!(
+            execute_command_with_shell_consent(&no_chat, "!echo read", true, Some("Plan"))
+                .await
+                .is_err()
+        );
+        assert!(
+            execute_command_with_shell_consent(&no_chat, "!cat .env", true, None)
+                .await
+                .is_err()
+        );
+        let prompt =
+            execute_command_with_shell_consent(&no_chat, "!echo ready", false, Some("Guarded"))
+                .await
+                .unwrap();
         assert_eq!(prompt.kind, "shell_confirmation_required");
-        let ran = execute_command_with_shell_consent(&no_chat, "!echo ready", true, Some("Guarded")).await.unwrap();
+        let ran =
+            execute_command_with_shell_consent(&no_chat, "!echo ready", true, Some("Guarded"))
+                .await
+                .unwrap();
         assert!(ran.ok && ran.message.contains("ready"));
         assert_eq!(settings.resolve(None, None).effective, defaults);
         for stale in [
-            CommandContext { thread_id: Some("c"), ..ctx },
-            CommandContext { thread_id: Some("d"), ..ctx },
-            CommandContext { worktree: Some("main"), ..ctx },
+            CommandContext {
+                thread_id: Some("c"),
+                ..ctx
+            },
+            CommandContext {
+                thread_id: Some("d"),
+                ..ctx
+            },
+            CommandContext {
+                worktree: Some("main"),
+                ..ctx
+            },
         ] {
             assert!(execute_command(&stale, "/effort low").await.is_err());
             assert!(execute_command(&stale, "/clear").await.is_err());
@@ -2111,12 +2479,23 @@ mod tests {
         let choices = execute_command(&ctx, "/resume TEST").await.unwrap();
         assert_eq!(choices.kind, "thread_picker");
         assert_eq!(choices.data["threads"].as_array().unwrap().len(), 2);
-        let selected = execute_command(&ctx, "/resume b").await.unwrap().ui_action.unwrap();
+        let selected = execute_command(&ctx, "/resume b")
+            .await
+            .unwrap()
+            .ui_action
+            .unwrap();
         assert_eq!(selected["threadId"], "b");
         assert_eq!(selected["projectId"], "one");
-        let opened = execute_command(&ctx, "/clear").await.unwrap().ui_action.unwrap();
+        let opened = execute_command(&ctx, "/clear")
+            .await
+            .unwrap()
+            .ui_action
+            .unwrap();
         let new_id = opened["threadId"].as_str().unwrap();
-        assert_eq!(load_command_thread(&db, "one", new_id).unwrap().worktree, "copy");
+        assert_eq!(
+            load_command_thread(&db, "one", new_id).unwrap().worktree,
+            "copy"
+        );
         assert_eq!(load_command_thread(&db, "one", "a").unwrap().effort, "max");
 
         for input in ["/loop 5m", "/loop nonsense check", "/learn", "/goal"] {
@@ -2125,11 +2504,17 @@ mod tests {
         let form = execute_command(&ctx, "/loop").await.unwrap();
         assert_eq!(form.ui_action.unwrap()["section"], "loop");
         assert!(list_schedules(&db, None).unwrap().is_empty());
-        let saved = execute_command(&ctx, "/loop 30s check health").await.unwrap().data;
+        let saved = execute_command(&ctx, "/loop 30s check health")
+            .await
+            .unwrap()
+            .data;
         assert_eq!(saved["enabled"], false);
         assert_eq!(saved["worktree"], "copy");
         let resume = format!("/schedule resume {}", saved["id"].as_str().unwrap());
-        assert_eq!(execute_command(&ctx, &resume).await.unwrap().kind, "schedule_confirmation_required");
+        assert_eq!(
+            execute_command(&ctx, &resume).await.unwrap().kind,
+            "schedule_confirmation_required"
+        );
         assert!(execute_command(&no_chat, &resume).await.is_err());
         assert!(!list_schedules(&db, None).unwrap()[0].enabled);
 
@@ -2137,7 +2522,14 @@ mod tests {
         assert_eq!(status.ui_action.unwrap()["section"], "voice");
         assert!(!voice.is_active());
         execute_command(&ctx, "/voice off").await.unwrap();
-        assert_eq!(db.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM voice_sessions", [], |r| r.get::<_,i64>(0))?)).unwrap(), 0);
+        assert_eq!(
+            db.with(
+                |c| Ok(c.query_row("SELECT COUNT(*) FROM voice_sessions", [], |r| r
+                    .get::<_, i64>(0))?)
+            )
+            .unwrap(),
+            0
+        );
         assert!(queue_steer_message(&db, "a", "  \t\n ").is_err());
         assert!(list_queued_steers(&db, "a").is_empty());
         db.with(|c| {
@@ -2152,9 +2544,13 @@ mod tests {
             "SELECT content, worktree_label, checkout_key FROM steering_queue WHERE id = ?1", [queued.id],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
         )?)).unwrap();
-        assert_eq!(row, ("First".into(),"copy".into(),"checkout-copy".into()));
+        assert_eq!(row, ("First".into(), "copy".into(), "checkout-copy".into()));
         assert!(queue_steer_message(&db, "d", "Archived").is_err());
-        db.with(|c| { c.execute("UPDATE projects SET archived = 1 WHERE id = 'one'", [])?; Ok(()) }).unwrap();
+        db.with(|c| {
+            c.execute("UPDATE projects SET archived = 1 WHERE id = 'one'", [])?;
+            Ok(())
+        })
+        .unwrap();
         assert!(queue_steer_message(&db, "a", "Archived project").is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -2173,35 +2569,58 @@ mod tests {
                  INSERT INTO runs(id,thread_id,started_at,status,execution_owner,output_text)
                  VALUES ('one','t',1,'running',NULL,''),
                         ('finished','t',2,'completed',NULL,'keep'),
-                        ('other','t',3,'running','another-engine','');"
+                        ('other','t',3,'running','another-engine','');",
             )?;
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         let one = registry.register("one");
         let other = registry.register("other");
         let finished = registry.register("finished");
-        let cancel = |id| cancel_thread_run(&db,&registry,&events,"t",id);
-        assert_eq!(cancel("one").unwrap()["status"],"canceled");
+        let cancel = |id| cancel_thread_run(&db, &registry, &events, "t", id);
+        assert_eq!(cancel("one").unwrap()["status"], "canceled");
         assert!(*one.borrow());
         let event = stream.try_recv().unwrap();
-        assert_eq!(event["type"],"run.canceled");
-        assert_eq!(event["runId"],"one");
+        assert_eq!(event["type"], "run.canceled");
+        assert_eq!(event["runId"], "one");
         let duplicate = registry.register("one");
-        assert_eq!(cancel("one").unwrap()["status"],"canceled");
+        assert_eq!(cancel("one").unwrap()["status"], "canceled");
         assert!(!*duplicate.borrow());
-        assert!(cancel("other").unwrap_err().to_string().contains("another VectoCode process"));
-        assert!(cancel("finished").unwrap_err().to_string().contains("already ended"));
+        assert!(
+            cancel("other")
+                .unwrap_err()
+                .to_string()
+                .contains("another VectoCode process")
+        );
+        assert!(
+            cancel("finished")
+                .unwrap_err()
+                .to_string()
+                .contains("already ended")
+        );
         assert!(!*other.borrow() && !*finished.borrow());
         assert!(stream.try_recv().is_err());
         db.with(|c| {
-            for (id,status,text) in [("one","canceled",""),("finished","completed","keep"),("other","running","")] {
-                let row: (String,String)=c.query_row("SELECT status,output_text FROM runs WHERE id=?1",[id],
-                    |r| Ok((r.get(0)?,r.get(1)?)))?;
-                assert_eq!(row,(status.to_string(),text.to_string()));
+            for (id, status, text) in [
+                ("one", "canceled", ""),
+                ("finished", "completed", "keep"),
+                ("other", "running", ""),
+            ] {
+                let row: (String, String) = c.query_row(
+                    "SELECT status,output_text FROM runs WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                assert_eq!(row, (status.to_string(), text.to_string()));
             }
-            assert_eq!(c.query_row("SELECT status FROM threads WHERE id='t'",[],|r| r.get::<_,String>(0))?, "running");
+            assert_eq!(
+                c.query_row("SELECT status FROM threads WHERE id='t'", [], |r| r
+                    .get::<_, String>(0))?,
+                "running"
+            );
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -2232,6 +2651,16 @@ mod tests {
             .find(|c| c.name == "/orchestrator")
             .expect("/orchestrator should be registered");
         assert!(orch.aliases.iter().any(|a| a == "/orch"));
+        for (alias, canonical) in [
+            ("/spark", "/quick"),
+            ("/conduct", "/orchestrator"),
+            ("/conductor", "/orchestrator"),
+            ("/path", "/flow"),
+            ("/fleet", "/hive"),
+            ("/swarm", "/hive"),
+        ] {
+            assert_eq!(canonical_command_name(alias), canonical);
+        }
         assert_eq!(orch.category, "Execution Modes & Strategy");
         assert_eq!(cmds.iter().filter(|c| c.source == "builtin").count(), 36);
 
@@ -2247,6 +2676,16 @@ mod tests {
             worktree: Some("main"),
         };
 
+        let draft = execute_command(&ctx, "/fleet keep this private")
+            .await
+            .unwrap();
+        assert!(draft.data["createdPost"].is_null());
+        assert_eq!(draft.data["draft"], "keep this private");
+        let path = execute_command(&ctx, "/path outline a change")
+            .await
+            .unwrap();
+        assert_eq!(path.ui_action.unwrap()["requirePlanApproval"], true);
+        assert_eq!(path.data["gear"], "VectoFlow");
         let r1 = execute_command(&ctx, "/orchestrator").await.unwrap();
         assert!(r1.ok);
         assert_eq!(r1.command, "/orchestrator");
@@ -2257,7 +2696,13 @@ mod tests {
         );
 
         let saved_mode: String = db
-            .with(|c| Ok(c.query_row("SELECT mode FROM threads WHERE id = 'thr_orch'", [], |r| r.get(0))?))
+            .with(|c| {
+                Ok(
+                    c.query_row("SELECT mode FROM threads WHERE id = 'thr_orch'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
             .unwrap();
         assert_eq!(saved_mode, "Orchestrator");
 
@@ -2268,7 +2713,13 @@ mod tests {
         assert_eq!(r2.command, "/orchestrator");
         assert_eq!(r2.data["gear"], "Orchestrator");
         let saved_mode2: String = db
-            .with(|c| Ok(c.query_row("SELECT mode FROM threads WHERE id = 'thr_orch'", [], |r| r.get(0))?))
+            .with(|c| {
+                Ok(
+                    c.query_row("SELECT mode FROM threads WHERE id = 'thr_orch'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
             .unwrap();
         assert_eq!(saved_mode2, "Orchestrator");
 
@@ -2330,7 +2781,9 @@ mod tests {
             thread_id: Some("thr_gen"),
             worktree: Some(""),
         };
-        let mem = execute_command(&ctx, "/memory Remember general rule").await.unwrap();
+        let mem = execute_command(&ctx, "/memory Remember general rule")
+            .await
+            .unwrap();
         assert_eq!(mem.data["projectId"], "default");
         let res = execute_command(&ctx, "/resume").await.unwrap();
         let resumed = res.data["threads"].as_array().unwrap();

@@ -531,51 +531,51 @@
   "slashCommands": [
     {
       "name": "/quick",
-      "aliases": [],
+      "aliases": ["/spark", "/vectospark"],
       "category": "Execution Modes & Strategy",
       "args": "",
-      "description": "Choose Quick for a direct answer or edit",
-      "expectedBehavior": "Selects Quick and leaves any task as an unsent draft."
+      "description": "Choose VectoSpark for a direct answer or edit",
+      "expectedBehavior": "Selects Spark and leaves the task as an unsent draft."
     },
     {
       "name": "/flow",
-      "aliases": [],
+      "aliases": ["/path", "/vectoflow"],
       "category": "Execution Modes & Strategy",
       "args": "",
-      "description": "Choose VectoFlow to plan before building",
-      "expectedBehavior": "Selects VectoFlow and leaves any task as an unsent draft."
+      "description": "Choose VectoConduct to follow a plan",
+      "expectedBehavior": "Selects Follow my plan. The /path alias also requests a pause before execution in the composer."
     },
     {
       "name": "/orchestrator",
-      "aliases": ["/orch"],
+      "aliases": ["/orch", "/conduct", "/conductor", "/vectoconduct"],
       "category": "Execution Modes & Strategy",
       "args": "",
-      "description": "Choose Orchestrator to plan, build and check",
-      "expectedBehavior": "Selects Orchestrator and leaves any task as an unsent draft."
+      "description": "Choose VectoConduct to plan, build and adapt",
+      "expectedBehavior": "Selects Conduct for this chat. Sending a prompt starts the run."
     },
     {
       "name": "/hive",
-      "aliases": ["/swarm"],
+      "aliases": ["/swarm", "/fleet", "/vectofleet"],
       "category": "Execution Modes & Strategy",
       "args": "[brief]",
-      "description": "Choose VectoHive and optionally post a team brief",
-      "expectedBehavior": "Selects VectoHive and reports whether a brief was posted. No workers start."
+      "description": "Prepare VectoFleet assignments for review",
+      "expectedBehavior": "Selects Fleet. The legacy /hive and /swarm aliases also post a supplied team brief. No workers start."
     },
     {
       "name": "/plan",
       "aliases": [],
       "category": "Execution Modes & Strategy",
       "args": "[task]",
-      "description": "Select Plan permissions and prepare a checklist",
-      "expectedBehavior": "Selects Plan for this chat and saves a checklist on an open thread."
+      "description": "Select Plan only permissions and prepare a checklist",
+      "expectedBehavior": "Selects Plan only for this chat and saves a checklist on an open thread."
     },
     {
       "name": "/goal",
       "aliases": [],
       "category": "Execution Modes & Strategy",
       "args": "<objective>",
-      "description": "Prepare a goal checklist for VectoFlow",
-      "expectedBehavior": "Saves a checklist in the current thread. No run or verification starts."
+      "description": "Prepare a goal checklist in VectoConduct",
+      "expectedBehavior": "Saves a goal checklist in Follow my plan mode and leaves the objective as a draft."
     },
     {
       "name": "/boost",

@@ -137,6 +137,15 @@ function inspect(sf, file) {
   }
 
   function visit(node) {
+    // A new observer can activate a visible control without a user event.
+    if (ts.isNewExpression(node) && /^(Resize|Mutation|Intersection)Observer$/.test(node.expression.getText(sf))) {
+      add("callbacks", file + " new " + node.expression.getText(sf), pos(node));
+    }
+    if (file === "review-board.ts" && ts.isCallExpression(node) && node.expression.getText(sf) === "control") {
+      const name = node.arguments[0];
+      if (!name || !ts.isStringLiteral(name)) errors.push(file + ":" + pos(node) + " needs a literal comment action.");
+      else add("controls", file + " " + name.text, pos(node));
+    }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const left = node.left.getText(sf);
       if (/^acts(?:\.|\[)/.test(left)) {

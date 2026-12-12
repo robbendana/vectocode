@@ -147,8 +147,11 @@ export async function finishVoiceNote(): Promise<void> {
   try {
     const text = await localTranscript(item.chunks, source);
     if (capture !== item) return;
-    if (!valid(item) || !text || source !== runtime.source()) {
-      close(item, "No change applied. Check the current note and local speech setup."); return;
+    if (!valid(item)) {
+      close(item, "Target or text changed. Your edit was kept. Live microphone muted."); return;
+    }
+    if (!text || source !== runtime.source()) {
+      close(item, "No change applied. Check your local speech setup. Live microphone muted."); return;
     }
     const result = item.target.replace || !item.original ? text : item.original + (/\s$/.test(item.original) ? "" : " ") + text;
     if (item.target.field.maxLength >= 0 && result.length > item.target.field.maxLength) {
@@ -185,6 +188,7 @@ interface Review {
   target?: ReviewVoiceTarget;
 }
 let automatic: Review | undefined;
+let paused: { session: string; message: string } | undefined;
 let selected: () => ReviewVoiceTarget | null = () => null;
 export function bindVoiceReview(factory: typeof selected): void { selected = factory; }
 export function audioReviewActive(): boolean { return !!automatic; }
@@ -196,6 +200,9 @@ export function stopVoiceReview(reason = "Voice changes paused. The live microph
   item.chunks = [];
   stopPcmCapture();
   runtime.release(item.id, true);
+  // A fast pause acknowledgment may arrive while the board is loading.
+  // Keep the explanation available to this call once it can display it.
+  paused = { session:item.session, message:reason };
   selected()?.onStatus(reason);
 }
 
@@ -203,6 +210,7 @@ export function suspendVoiceReview(): void {
   if (automatic || capture || !runtime?.listening()) return;
   const session = runtime.session();
   if (!session) return;
+  paused = undefined;
   const item: Review = {id:"review-" + Date.now() + "-" + ++seq, session, phase:"arming", chunks:[], changed:false};
   automatic = item;
   item.timer = window.setTimeout(() => {
@@ -225,7 +233,12 @@ export function syncVoiceReview(): void {
   const target = selected();
   if (!automatic && target) suspendVoiceReview();
   const item = automatic;
-  if (!item || item.phase === "applying") return;
+  if (!item) {
+    if (target && !capture && runtime.session()) target.onStatus(paused?.session === runtime.session()
+      ? paused.message : "Live microphone muted. Unmute the call to speak changes.");
+    return;
+  }
+  if (item.phase === "applying") return;
   if (item.phase === "arming") { target?.onStatus("Pausing normal voice commands…"); return; }
   if (item.phase === "speaking" || item.phase === "transcribing") {
     if (!same(item, target)) { item.changed = true; target?.onStatus("Target changed. Finish this phrase, then repeat it."); }

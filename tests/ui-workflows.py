@@ -943,9 +943,11 @@ class Workbench(unittest.TestCase):
         p.evaluate("feedAudio(4800)")
         with p.expect_request("**/voice/transcribe?engine=whisper"):
             mic.click()
+        expect(mic).to_have_attribute("aria-busy","true")
         self.prompt.fill("Revised while waiting")
         with p.expect_response("**/voice/transcribe?engine=whisper"):
             self.pending_audio.pop().fulfill(json=dict(text="Do not append"))
+        expect(mic).not_to_have_attribute("aria-busy","true")
         expect(self.prompt).to_have_value("Revised while waiting")
         self.assertEqual([0,2],p.evaluate("[recStarts,trackStops]"))
 
@@ -974,14 +976,16 @@ class Workbench(unittest.TestCase):
         self.assertTrue(p.evaluate("document.documentElement.scrollWidth<=innerWidth"))
 
 
-    def start_voice_wireframe(self, requests, *, blank=False, ack=True):
+    def start_voice_wireframe(self, requests, *, blank=False, ack=True, fail_preview=False, local_ready=True):
         # The simulated server provides the final intent, local transcript and
         # rendered HTML. The call, PCM handoff, routing and board are production UI.
         p=self.page
         self.simulated_audio()
-        self.command_fixture(requests,voice_config=dict(
-            localWhisperReady=True,localVoiceSource="built_in",localTtsEngine="kokoro"))
-        self.voice_status["bridge"]["transport"]="local_whisper_kokoro_pack"
+        provider="local_whisper_piper" if local_ready else "openai_realtime"
+        self.command_fixture(requests,thread_provider="local",voice_config=dict(
+            provider=provider,keychainConfigured={provider:True},localWhisperReady=local_ready,
+            localVoiceSource="built_in",localTtsEngine="kokoro"))
+        self.voice_status["bridge"]["transport"]="local_whisper_kokoro_pack" if local_ready else "openai_realtime_ws"
         project,copy=("default","main") if blank else ("one","copy")
         model="claude-sonnet-4-6" if blank else "local:mock"  # Empty-provider fixture's new-chat default.
         if blank:
@@ -1016,7 +1020,8 @@ class Workbench(unittest.TestCase):
         }""", ack)
         thread="created" if blank else "first"
         if blank:
-            self.threads.append(dict(self.threads[0],id=thread,title="Landing page",projectId=project,worktree=copy,model=model))
+            self.threads.append(dict(self.threads[0],id=thread,title="Landing page",
+                                     projectId=project,worktree=copy,model=model,provider="claude"))
         self.revisions=[]
         versions=[]
         def revise(route):
@@ -1037,8 +1042,12 @@ class Workbench(unittest.TestCase):
         p.route("**/api/review/revise",revise)
         p.route("**/api/artifacts*",lambda r:r.fulfill(json={"artifacts":versions[:1]}))
         p.route("**/api/artifacts/landing/versions*",lambda r:r.fulfill(json={"versions":versions,"decisions":[]}))
-        p.route("**/api/artifacts/landing/versions/*/pages/1",lambda r:r.fulfill(json=next(
-            v for v in versions if v["version"]==int(urlsplit(r.request.url).path.split("/")[-3]))))
+        def render(route):
+            if fail_preview:
+                return route.fulfill(status=404,json={"error":"Preview unavailable"})
+            revision=int(urlsplit(route.request.url).path.split("/")[-3])
+            route.fulfill(json=next(v for v in versions if v["version"]==revision))
+        p.route("**/api/artifacts/landing/versions/*/pages/1",render)
         p.route("**/api/review/comments*",lambda r:r.fulfill(json={"comments":[]}))
         self.create_frame=dict(type="voice.dispatch",sessionId="fixture",threadId=thread,
             clientAction=dict(type="review_create",prompt="Create a wireframe for my landing page",
@@ -1054,9 +1063,10 @@ class Workbench(unittest.TestCase):
         expect(p.locator("#rb-body")).to_be_visible()
         self.assertEqual(len(self.revisions),1)
         self.assertEqual(self.revisions[0]["instruction"],"Create a wireframe for my landing page")
-        if ack:
+        if ack and not fail_preview and local_ready:
             expect(p.locator(".rb-voice-status")).to_contain_text("Listening locally")
-        self.assertEqual([0,0,0],p.evaluate("[grants.length,trackStops,recStarts]"))
+        if local_ready:
+            self.assertEqual([0,0,0],p.evaluate("[grants.length,trackStops,recStarts]"))
 
     def voice_change(self,text=None):
         self.page.evaluate("speakChange()")
@@ -1084,6 +1094,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(len({r["requestId"] for r in self.revisions}),3)
         note=p.evaluate("sent.find(x=>x.type==='review_note_start').requestId")
         for body in self.revisions[1:]:
+            self.assertEqual(body["provider"],"local")
             self.assertEqual((body["noteRequestId"],body["artifactId"],body["threadId"],
                               body["model"],body["worktree"],body["projectId"]),
                              (note,"landing","first","local:mock","copy","one"))
@@ -1097,6 +1108,32 @@ class Workbench(unittest.TestCase):
         self.assertEqual(3,len(self.revisions))
         self.assertFalse(p.evaluate("sent.some(x=>['audio_commit','pcm','dispatch'].includes(x.type))"))
         self.assertFalse(any(path.endswith(("/runs","/dispatch","/decisions")) for path,_ in requests))
+
+    def test_voice_review_no_whisper_mutes_without_cloud_fallback(self):
+        requests=[]
+        self.start_voice_wireframe(requests,local_ready=False)
+        p=self.page
+        expect(p.locator(".rb-voice-status")).to_contain_text("Set up Whisper")
+        p.evaluate("speakChange()")
+        expect(p.locator("#rb-body")).to_be_editable()
+        self.assertEqual([0,1,0],p.evaluate("[grants.length,trackStops,recStarts]"))
+        self.assertFalse(self.pending_audio)
+        self.assertFalse(p.evaluate("sent.some(x=>['pcm','audio_commit','audio_transcript'].includes(x.type))"))
+        self.assertEqual(len(self.revisions),1)
+
+    def test_voice_review_failed_preview_cannot_receive_speech(self):
+        requests=[]
+        self.start_voice_wireframe(requests,fail_preview=True)
+        p=self.page
+        expect(p.locator(".rb-voice-status")).to_contain_text("until the preview loads")
+        expect(p.locator(".rb-canvas iframe")).to_have_count(0)
+        p.evaluate("speakChange()")
+        self.action("board-voice-pause").click()
+        expect(p.locator(".rb-voice-status")).to_contain_text("paused")
+        self.assertEqual([0,1,0],p.evaluate("[grants.length,trackStops,recStarts]"))
+        self.assertFalse(self.pending_audio)
+        self.assertFalse(p.evaluate("sent.some(x=>x.type==='pcm')"))
+        self.assertEqual(len(self.revisions),1)
 
     def test_voice_review_rejects_stale_phrase_and_saves_no_draft(self):
         requests=[]
@@ -1132,11 +1169,17 @@ class Workbench(unittest.TestCase):
         self.assertFalse(p.evaluate("sent.some(x=>x.type==='pcm')"))
         p.evaluate("ack(pauseMsg)")
         expect(p.locator(".rb-voice-status")).to_contain_text("Listening locally")
+        self.voice_change("Move the headline above the photo.")
+        expect(p.locator(".rb-voice-status")).to_contain_text("v2")
+        revision=self.revisions[-1]
+        self.assertEqual((revision["threadId"],revision["projectId"],revision["worktree"],
+                          revision["model"],revision["provider"]),
+                         ("created","default","main","claude-sonnet-4-6","claude"))
         self.action("board-replace").click()
         expect(p.locator(".rb-voice-status")).to_contain_text("Listening locally for “")
-        self.voice_change("Move the headline above the photo.")
-        expect(p.locator("#rb-body")).to_have_value("Move the headline above the photo.")
-        self.assertEqual(1,len(self.revisions))
+        self.voice_change("Make this line thinner.")
+        expect(p.locator("#rb-body")).to_have_value("Make this line thinner.")
+        self.assertEqual(2,len(self.revisions))
         self.assertEqual([0,1,0],p.evaluate("[grants.length,trackStops,recStarts]"))
 
 
@@ -1156,12 +1199,15 @@ class Workbench(unittest.TestCase):
         expect(p.locator("#voice-dock")).to_be_hidden()
         self.assertEqual([0, 0], p.evaluate("[grants.length, recStarts]"))
 
-    def command_fixture(self, requests, *, voice_config=None):
+    def command_fixture(self, requests, *, voice_config=None, thread_provider=None):
         p = self.page
         self.mute_devices()
         self.threads = [dict(id=key, projectId="one", title=key, gear="Quick", model="local:mock",
                              shieldMode="Balanced", effort="medium", worktree="copy")
                         for key in ("first", "second")]
+        if thread_provider:
+            for thread in self.threads:
+                thread["provider"]=thread_provider
         self.pending_starts = []
         self.pending_audio = []
         self.command_messages = {}
@@ -3297,6 +3343,247 @@ class Workbench(unittest.TestCase):
         expect(p.locator("#env-chips")).to_be_empty()
         self.choose("a")
         expect(p.locator("#env-chips")).to_be_empty()
+        self.assertFalse(any(path.endswith("/runs") for path,_ in posts))
+
+    def reply_fixture(self, *, microphone=False):
+        p=self.page
+        p.set_default_timeout(18000)
+        expect.set_options(timeout=14000)
+        if microphone:
+            self.mute_devices()
+            p.add_init_script("""window.AudioContext=class{
+              constructor(){this.sampleRate=16000;this.state='running'}
+              createMediaStreamSource(){return {connect(){},disconnect(){}}}
+              createGain(){return {gain:{value:0},connect(){}}}
+              createScriptProcessor(){return window.replyPCM={connect(){},disconnect(){}}}
+              close(){}
+            };window.speakReply=()=>replyPCM.onaudioprocess({inputBuffer:{
+              getChannelData:()=>new Float32Array(4800).fill(.14)
+            }})""")
+        msgs = [dict(id="question",threadId="a",role="user",kind="chat",
+                     content="What did you find in the recovery flow?",
+                     createdAt="2026-10-10T12:00:00Z"),
+                dict(id="finding",threadId="a",role="assistant",kind="chat",
+                     content="The checkpoint is intact. The retry starts in the right working copy and reads the latest saved changes.\n\n"
+                             "I found one issue. The **retry counter** resets after reconnecting, so the next attempt appears to be the first.\n\n"
+                             "I can keep the original count and add a test that reconnects twice.",
+                     createdAt="2026-10-10T12:00:01Z")]
+        msgs.extend([dict(id="first",threadId="a",role="user",kind="chat",
+                          content="Can you check what happens after the desktop app reconnects?",
+                          createdAt="2026-10-10T11:57:00Z"),
+                     dict(id="context",threadId="a",role="assistant",kind="chat",
+                          content="I’ll follow the request from the saved checkpoint to the retry banner. I’ll also check that the same working copy stays selected.",
+                          createdAt="2026-10-10T11:57:01Z")])
+        threads=[dict(id=k,projectId="one",worktree="main",title=title,gear="Quick",
+                      model="claude-sonnet-4-6",provider="claude",shieldMode="Balanced")
+                 for k,title in (("a","Recover interrupted runs"),("b","Check the desktop layout"))]
+        routes={"/api/projects":{"projects":[dict(id="one",name="VectoCode")]},
+                "/api/projects/one/files":{"entries":[dict(kind=k,path=n,name=n) for k,n in [
+                    ("dir","crates"),("dir","docs"),("dir","tests"),("dir","ui"),("file","Cargo.toml"),("file","README.md")]]},
+                "/api/threads/a/messages":{"messages":msgs}, "/api/threads/b/messages":{"messages":[dict(msgs[1],threadId="b")]},
+                "/api/voice/status":dict(config=dict(provider="openai_realtime",localVoiceSource="built_in",
+                       localWhisperReady=True,localOnlyDictation=False,keychainConfigured={}),
+                       state=dict(active=False,sessionState="idle"))}
+        posts=self.fixture(routes,threads=threads)
+        self.choose("a")
+        expect(p.locator('[data-reply-source="finding"] strong')).to_have_text("retry counter")
+        self.prompt.fill("Keep my draft for the next step.")
+        return routes,posts,msgs
+
+    def select_reply(self, *, drag=False, source="finding"):
+        p=self.page
+        host=p.locator(f'[data-reply-source="{source}"]')
+        host.scroll_into_view_if_needed()
+        rect=host.evaluate("""(el,drag)=>{
+          const b=el.querySelector('strong'), r=document.createRange()
+          r.setStart(b.previousSibling,b.previousSibling.textContent.indexOf('The '))
+          r.setEnd(b.nextSibling, ' resets after reconnecting'.length)
+          if (!drag) {getSelection().removeAllRanges();getSelection().addRange(r)}
+          return r.getBoundingClientRect().toJSON()
+        }""",drag)
+        if drag:
+            x,y=rect["left"]+0.5,rect["top"]+rect["height"]/2
+            p.mouse.move(x,y)
+            p.mouse.down()
+            p.mouse.move(rect["right"]-0.5,y,steps=18)
+            p.mouse.up()
+        expect(self.action("reply-open")).to_be_visible()
+        self.assertEqual("The retry counter resets after reconnecting",p.evaluate("getSelection().toString()"))
+        return rect
+
+    def test_chat_reply_pointer_quote_retry_and_draft(self):
+        p=self.page
+        routes,posts,msgs=self.reply_fixture()
+        attempts=[]
+        def submit(route):
+            if route.request.method=="GET":
+                return route.fulfill(json={"runs":[]})
+            body=route.request.post_data_json
+            attempts.append(body)
+            if len(attempts)==1:
+                return route.fulfill(status=503,json={"error":"Offline, please retry."})
+            row=dict(id="reply",role="user",kind="chat",threadId="a",content=body["content"],
+                     createdAt="2026-10-10T12:00:03Z")
+            msgs.append(row)
+            route.fulfill(status=202,json={"userMessage":row,"run":dict(id="reply1",threadId="a",status="completed")})
+        routes["/api/threads/a/runs"]=submit
+        self.action("rp-tab",'[data-tab="files"]').click()
+        rect=self.select_reply(drag=True)
+        bubble=p.locator("#reply-pop")
+        self.assertLessEqual(bubble.bounding_box()["y"]+bubble.bounding_box()["height"],rect["top"])
+        self.assertEqual(1,p.locator('[data-testid="highlight-popover"]').count())
+        self.assertEqual([],attempts)
+        if directory := os.environ.get("VC_REPLY_SHOTS"):
+            p.mouse.move(650,500)
+            p.screenshot(path=os.path.join(directory,"reply-bubble.png"),animations="disabled")
+        self.action("reply-open").click()
+        note=p.locator("#reply-note")
+        expect(note).to_be_focused()
+        expect(self.action("reply-send")).to_be_disabled()
+        selected="The retry counter resets after reconnecting"
+        expect(bubble.locator("blockquote")).to_have_text(selected)
+        note.fill("Keep the original count and test two reconnects.")
+        if directory:
+            p.mouse.move(650,500)
+            p.screenshot(path=os.path.join(directory,"reply-editor.png"),animations="disabled")
+        self.action("reply-send").click()
+        expect(bubble.locator("[role=status]")).to_contain_text("Reply kept")
+        expect(note).to_have_value("Keep the original count and test two reconnects.")
+        expect(self.prompt).to_have_value("Keep my draft for the next step.")
+        self.action("reply-send").click()
+        expect(bubble).to_have_count(0)
+        expect(p.locator('[data-reply-source="reply"]')).to_contain_text(selected)
+        self.assertEqual(2,len(attempts))
+        self.assertEqual(attempts[0],attempts[1])
+        self.assertEqual("> "+selected+"\n\nKeep the original count and test two reconnects.",attempts[0]["content"])
+        self.assertEqual(dict(messageId="finding",projectId="one",worktree="main",threadId="a",
+                              expectedContent=msgs[1]["content"],selection=selected),attempts[0]["replyTo"])
+        self.assertFalse(any(path.endswith("/messages") for path,_ in posts))
+        expect(self.prompt).to_have_value("Keep my draft for the next step.")
+
+    def test_chat_reply_keyboard_and_scope(self):
+        p=self.page
+        routes,posts,msgs=self.reply_fixture()
+        user=p.locator('[data-reply-source="question"]')
+        user.focus()
+        p.keyboard.press("Shift+ArrowRight")
+        expect(self.action("reply-open")).to_be_visible()
+        p.keyboard.press("Enter")
+        expect(p.locator("#reply-note")).to_be_focused()
+        expect(p.locator("#reply-pop blockquote")).to_have_text("W")
+        p.keyboard.press("Escape")
+        expect(p.locator("#reply-pop")).to_have_count(0)
+        user.focus()
+        p.keyboard.press("Enter")
+        note=p.locator("#reply-note")
+        expect(note).to_be_focused()
+        expect(p.locator("#reply-pop blockquote")).to_have_text(msgs[0]["content"])
+        note.fill("Check the user message.")
+        p.keyboard.press("Shift+Enter")
+        self.assertFalse(posts)
+        self.action("reply-close").click()
+        self.select_reply()
+        self.action("reply-open").click()
+        note.fill("Scope A only")
+        self.choose("b")
+        expect(p.locator("#reply-pop")).to_have_count(0)
+        self.select_reply()
+        self.action("reply-open").click()
+        expect(note).to_have_value("")
+        self.choose("a")
+        self.select_reply()
+        self.action("reply-open").click()
+        expect(note).to_have_value("Scope A only")
+        p.set_viewport_size(dict(width=390,height=760))
+        p.wait_for_function("()=>{const r=document.querySelector('#reply-pop').getBoundingClientRect();return r.x>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}")
+        self.action("reply-quote").click()
+        expect(self.prompt).to_have_value("Keep my draft for the next step.\n\nScope A only")
+        expect(p.locator("#env-chips")).to_contain_text("The retry counter")
+        self.assertFalse(posts)
+
+    def test_chat_reply_mic_is_local_editable_and_bound(self):
+        p=self.page
+        routes,posts,msgs=self.reply_fixture(microphone=True)
+        pending=[]
+        routes["/api/voice/transcribe"]=pending.append
+        self.select_reply()
+        self.action("reply-mic").click()
+        p.wait_for_function("grants.length===1")
+        p.evaluate("grants[0]()")
+        expect(self.action("reply-mic")).to_have_attribute("aria-pressed","true")
+        note=p.locator("#reply-note")
+        note.fill("Start here.")
+        p.evaluate("speakReply()")
+        with p.expect_request("**/voice/transcribe?engine=whisper") as request:
+            self.action("reply-mic").click()
+        self.assertTrue(request.value.post_data_json["localOnly"])
+        expect(self.action("reply-mic")).to_have_attribute("aria-busy","true")
+        note.press("Enter")
+        expect(p.locator("#reply-pop [role=status]")).to_contain_text("Wait for transcription")
+        self.assertFalse(any(path.endswith("/runs") for path,_ in posts))
+        pending.pop().fulfill(json={"text":"Then check the count."})
+        expect(note).to_have_value("Start here. Then check the count.")
+        note.fill("Use only corrected words.")
+        saved=dict(id="draft",status="draft",threadId="a",projectId="one",worktree="main",targetKind="thread_quote")
+        routes["/api/review/comments"]=lambda r:r.fulfill(json={"comments":[saved]} if r.request.method=="GET" else {"comment":saved})
+        self.action("reply-batch").click()
+        expect(p.locator("#reply-pop")).to_have_count(0)
+        stored=[body for path,body in posts if path.endswith("/comments")][0]
+        self.assertEqual("Use only corrected words.",stored["body"])
+        self.assertNotIn("voiceTranscript",stored)
+        self.select_reply()
+        self.action("reply-mic").click()
+        p.wait_for_function("grants.length===2")
+        self.choose("b")
+        p.evaluate("grants[1]()")
+        p.wait_for_function("trackStops===2")
+        self.assertEqual(0,p.evaluate("recStarts"))
+        self.assertFalse(any(path.endswith("/runs") for path,_ in posts))
+        expect(p.locator("#reply-pop")).to_have_count(0)
+        expect(self.prompt).to_have_value("")
+
+    def test_chat_reply_stale_source_is_blocked(self):
+        p=self.page
+        routes,posts,msgs=self.reply_fixture()
+        self.select_reply()
+        self.action("reply-open").click()
+        note=p.locator("#reply-note")
+        note.fill("Save this draft during revalidation.")
+        def stale(route):
+            if route.request.method=="GET":
+                return route.fulfill(json={"runs":[]})
+            msgs[1]["content"]="A revised answer still mentions the **retry counter**."
+            route.fulfill(status=409,json={"error":"The source has changed."})
+        routes["/api/threads/a/runs"]=stale
+        with p.expect_response("**/threads/a/runs"):
+            note.press("Enter")
+        expect(p.locator("#reply-pop [role=status]")).to_contain_text("message or chat changed")
+        expect(note).to_have_value("Save this draft during revalidation.")
+        expect(self.action("reply-send")).to_be_disabled()
+        expect(self.action("reply-mic")).to_be_disabled()
+        note.press("Enter")
+        self.assertEqual(1,len(posts))
+        self.action("reply-close").click()
+        expect(self.prompt).to_have_value("Keep my draft for the next step.")
+
+    def test_chat_reply_scroll_and_existing_call(self):
+        p=self.page
+        routes,posts,msgs=self.reply_fixture(microphone=True)
+        routes["/api/voice/status"]["state"]=dict(active=True,sessionId="existing",sessionState="listening")
+        msgs.append(dict(id="block",role="assistant",threadId="a",kind="chat",
+                         content="Additional details. "*360,createdAt="2026-10-10T12:00:04Z"))
+        with p.expect_response("**/voice/status"):
+            p.reload()
+        self.choose("a")
+        p.locator('[data-reply-source="finding"]').evaluate('n=>n.scrollIntoView({block:"center"})')
+        self.select_reply()
+        before=p.locator("#reply-pop").bounding_box()["y"]
+        p.locator("#thread-scroll").evaluate("el=>el.scrollTop+=35")
+        p.wait_for_function("before=>Math.abs(document.querySelector('#reply-pop').getBoundingClientRect().top-before)>20",arg=before)
+        self.action("reply-mic").click()
+        expect(p.locator("#toasts")).to_contain_text("Finish voice")
+        expect(p.locator("#reply-note")).to_be_editable()
+        self.assertEqual([0,0],p.evaluate("[grants.length,recStarts]"))
         self.assertFalse(any(path.endswith("/runs") for path,_ in posts))
 
     def test_platinum_voice_dock(self):

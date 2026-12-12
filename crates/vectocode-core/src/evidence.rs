@@ -154,14 +154,21 @@ pub(crate) fn review_fingerprint(cwd: &Path) -> Option<String> {
         crate::git::visible_index(cwd).ok()?;
         let base = head_commit(cwd)?;
         hash.update(fingerprint(cwd, &base)?.as_bytes());
-        untracked(cwd)?.split_terminator('\0').map(str::to_owned).collect()
+        untracked(cwd)?
+            .split_terminator('\0')
+            .map(str::to_owned)
+            .collect()
     } else {
         // Local folders without a Git index can still host work requests.
-        if !cwd.is_dir() || cwd.join(".git").exists() { return None; }
+        if !cwd.is_dir() || cwd.join(".git").exists() {
+            return None;
+        }
         hash.update(checkout_key(cwd)?.as_bytes());
         crate::git::list_workspace_files_recursive(cwd, false, 4097)
     };
-    if files.len() > 4096 { return None; }
+    if files.len() > 4096 {
+        return None;
+    }
     let mut remaining = 32 * 1024 * 1024;
     for file in files {
         if file.contains('\u{fffd}') || is_forbidden_secret_path(&file) {
@@ -169,12 +176,20 @@ pub(crate) fn review_fingerprint(cwd: &Path) -> Option<String> {
         }
         let path = crate::git::workspace_child(cwd, &file).ok()?;
         let meta = std::fs::symlink_metadata(&path).ok()?;
-        if !meta.is_file() || meta.len() > remaining { return None; }
+        if !meta.is_file() || meta.len() > remaining {
+            return None;
+        }
         hash.update((file.len() as u64).to_le_bytes());
         hash.update(file.as_bytes());
         hash.update(meta.len().to_le_bytes());
-        let read = io::copy(&mut std::fs::File::open(path).ok()?.take(meta.len()+1), &mut hash).ok()?;
-        if read != meta.len() { return None; }
+        let read = io::copy(
+            &mut std::fs::File::open(path).ok()?.take(meta.len() + 1),
+            &mut hash,
+        )
+        .ok()?;
+        if read != meta.len() {
+            return None;
+        }
         remaining -= read;
     }
     Some(format!("{:x}", hash.finalize()))
@@ -412,7 +427,11 @@ mod tests {
         std::fs::write(&path, "# Sample\n\nA clean change.\n").unwrap();
         let check = inspect(&dir, base.as_deref(), &masker);
         assert_eq!(check.status, CheckStatus::Passed);
-        assert!(check.summary.contains("Project tests and independent review were not run"));
+        assert!(
+            check
+                .summary
+                .contains("Project tests and independent review were not run")
+        );
         assert_eq!(check.changed_files, ["README.md"]);
         assert_eq!(
             freshness(Some(dir.clone()), Some(&check)).await,
@@ -456,7 +475,11 @@ mod tests {
 
         // Write a text patch larger than the cap without allocating it in RAM.
         let mut output = std::fs::File::create(&file).unwrap();
-        io::copy(&mut io::repeat(b'x').take(32 * 1024 * 1024 + 1), &mut output).unwrap();
+        io::copy(
+            &mut io::repeat(b'x').take(32 * 1024 * 1024 + 1),
+            &mut output,
+        )
+        .unwrap();
         drop(output);
         let huge = inspect(&dir, Some(&base), &masker);
         assert_eq!(huge.status, CheckStatus::Unavailable);

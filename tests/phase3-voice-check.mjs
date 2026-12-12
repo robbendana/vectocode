@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -177,6 +178,70 @@ async function testVoiceWebSocket(baseUrl, projectId, threadId, secretVal) {
     events.some((e) => e.type === "voice.state" && (e.sessionState === "interrupted" || e.sessionState === "listening")),
     `Missing voice.state barge-in event: ${JSON.stringify(events)}`
   );
+}
+
+async function testStrictLocalSpeech(baseUrl, secretVal) {
+  logStep("Testing strict local Whisper and Kokoro with a disposable loopback transport...");
+  const wav = Buffer.alloc(364);
+  wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34); wav.write("data",36); wav.writeUInt32LE(wav.length - 44, 40);
+  const seen = [];
+  const mock = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const piece of req) chunks.push(piece);
+    const body = Buffer.concat(chunks);
+    seen.push({path:req.url, body});
+    if (req.url === "/v1/audio/speech") {
+      res.writeHead(200,{"Content-Type":"audio/wav"}); res.end(wav);
+    } else if (req.url === "/inference") {
+      res.writeHead(200,{"Content-Type":"application/json"}); res.end(JSON.stringify({text:"Local transcript"}));
+    } else if (req.url === "/unexpected") {
+      res.writeHead(200); res.end("Redirects must stay blocked");
+    } else {
+      res.writeHead(307,{Location:"/unexpected"}); res.end();
+    }
+  });
+  await new Promise((resolve,reject)=>mock.once("error",reject).listen(0,"127.0.0.1",resolve));
+  const address = `http://127.0.0.1:${mock.address().port}`;
+  const config = options=>apiJson(baseUrl,"PUT","/api/voice/config",options);
+  const speak = options=>apiJson(baseUrl,"POST","/api/voice/synthesize",options);
+  const record = (engine="local")=>apiJson(baseUrl,"POST",`/api/voice/transcribe?engine=${engine}`,
+     {wavBase64:wav.toString("base64"),localOnly:true});
+  try {
+    const first=await config({localVoiceSource:"http",localTtsEngine:"kokoro",localKokoroUrl:address,localWhisperUrl:address,
+      localKokoroSpeaker:"af_sky",localPackSpeaker:"af_bella",readRepliesAfterDictation:true,speed:1.35});
+    assert.equal(first.status,200,first.text);
+    assert.equal(first.json.config.localOnlyDictation,true);
+    assert.equal(first.json.config.readRepliesAfterDictation,true);
+    assert.equal(first.json.config.speaker,"af_sky");
+    const heard=await record();
+    assert.equal(heard.json.text,"Local transcript",heard.text);
+    assert.deepEqual(seen[0].body,wav);
+    const said=await speak({text:`Read the result ${secretVal}`});
+    assert.equal(said.status,200,said.text);
+    assert.equal(said.json.speaker,"af_sky");
+    assert.equal(said.json.engine,"kokoro");
+    assert.deepEqual(Buffer.from(said.json.wavBase64,"base64"),wav);
+    const payload=JSON.parse(seen[1].body);
+    assert.ok(!payload.input.includes(secretVal));
+    assert.equal(payload.voice,"af_sky");
+    assert.equal(payload.speed,1,"The player, not the server, applies playback speed");
+    assert.equal((await speak({text:"X".repeat(1201)})).status,400);
+    assert.equal((await speak({text:"test",engine:"http",builtIn:true})).status,400);
+    const installed=await config({localVoiceSource:"built_in"});
+    assert.equal(installed.json.config.speaker,"af_bella");
+    assert.equal(installed.json.config.localKokoroSpeaker,"af_sky");
+    assert.equal((await record("whisper")).status,503);
+    assert.equal((await speak({text:"test",engine:"built_in"})).status,503);
+    assert.equal(seen.length,2,"Missing packs must not send recordings or text to another service");
+    assert.equal((await config({localKokoroUrl:"https://not-a-loopback.invalid/"})).status,400);
+    await config({localVoiceSource:"http",localWhisperUrl:address+"/redirect",localKokoroUrl:address+"/redirect"});
+    assert.equal((await record()).status,503);
+    assert.equal((await speak({text:"test"})).status,503);
+    assert.ok(!seen.some(row=>row.path==="/unexpected"),"Never follow an unapproved redirect");
+  } finally {mock.closeAllConnections(); await new Promise(resolve=>mock.close(resolve));}
 }
 
 async function testWireframe(baseUrl, projectId, thread, sessionId) {
@@ -442,6 +507,7 @@ async function main() {
     assert.equal(stopRes.status, 200);
     assert.equal(stopRes.json.state.active, false);
     assert.equal(stopRes.json.state.sessionState, "idle");
+    await testStrictLocalSpeech(baseUrl, secretVal);
 
     // 6. POST /api/media/extract + 403 traversal/secret guards
     logStep("6/7 Testing POST /api/media/extract & 403 security guards...");

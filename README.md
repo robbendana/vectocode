@@ -42,12 +42,15 @@ Most AI coding tools trap your workflow inside one vendor app or run multiple ch
 
 ## How It Works
 
-### 1. Four execution modes
+### 1. Three work modes
 
-* **Quick** streams a single pass in the active folder or working copy.
-* **VectoFlow** runs a Planner and a Builder in sequence.
-* **Orchestrator** creates a checklist, executes the task and records verification results.
-* **VectoHive** assigns separate folders to workers in isolated Git worktrees. Each working copy gets its own tracked Git check. Integration, project tests and approval remain separate.
+* **VectoSpark** runs one model in the current working copy. Choose Spark with `/spark` or `/quick`.
+* **VectoConduct** coordinates a task in one working copy. Use `/conduct` or `/orchestrator` to adapt as needed. For a planner followed by a builder, use `/flow`. Choose `/path` to review the plan on screen before execution.
+* **VectoFleet** coordinates separate assignments. Use `/fleet` to prepare a goal, check the workers, models, folders and limits, then approve the team. Each worker has a separate working copy. Check the integrated result separately. The earlier `/hive` and `/swarm` commands can post a team brief. Posting a brief never starts workers.
+
+The saved mode IDs remain `Quick`, `Orchestrator`, `VectoFlow` and `VectoHive`. Conduct has two strategies, which is why three desktop choices use four saved IDs.
+
+**Checks** cover lint, build, tests, UI and UX in every mode. VectoCode records which checks apply to the current revision, whether they ran and what still needs attention. Review project scripts before running them. A UX assessment records a human decision. Optional **Independent review** uses a separately confirmed reviewer and can require additional model usage.
 
 **Plan only** is a permission setting available alongside Careful, Balanced and Full Auto. Choose it with `/shield Plan only`. The configuration stores Plan only as `Plan` and Careful as `Guarded`.
 
@@ -55,7 +58,7 @@ Most AI coding tools trap your workflow inside one vendor app or run multiple ch
 
 | Capability | What It Gives You |
 | :--- | :--- |
-| **5-Tier Settings &amp; 36 Slash Commands** | Managed defaults, global user config, project config, local overrides, and CLI flags with live precedence badges plus all `36` commands (`/quick`, `/flow`, `/hive`, `/plan`, `/compact`, `/autocompact`, `/shield`, `/usage`, `/doctor`, `/voice`, and more). |
+| **5-Tier Settings &amp; 36 Slash Commands** | Managed defaults, global user config, project config, local overrides, and CLI flags with live precedence badges plus all `36` commands (`/spark`, `/conduct`, `/fleet`, `/plan`, `/compact`, `/autocompact`, `/shield`, `/usage`, `/doctor`, `/voice`, and more). |
 | **Safe Local Checkpoints** | Plain-English Git isolation with `.worktreeinclude`, shared dependency links, setup/cleanup hooks, hunk-level staging/reverting, and clean undo checkpoints. |
 | **Interactive Visual Review** | In **Review**, choose **Add a review copy** for a file, or **Open review board** for an existing item. Jump to a page, pin a comment, compare versions and send selected notes to the active chat. HTML previews, images, local video and audio also support review. |
 | **Live Voice** | Ask for a workspace briefing, address specific projects or tasks, and review a plan before applying it. Keep the call and transcript in the original chat. Connect Gemini Live, OpenAI Realtime, xAI Realtime or local Whisper with Kokoro or Piper. |

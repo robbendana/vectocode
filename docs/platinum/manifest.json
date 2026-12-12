@@ -1,0 +1,325 @@
+{
+  "format": 1,
+  "files": [
+    {
+      "path": "app/changes.png",
+      "sha256": "b7c538d57cd8002b021aa0dfc35d9a42963c8fc63e9c997b62bf60eefbe9ac47",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "app/conversation.png",
+      "sha256": "942737af0ac1d16bd007280c0fe9c054ce2a73940ccbdfb15e3039bc75ae4c47",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "app/mode-layout.png",
+      "sha256": "1258ab30a54aaa4aa1f3b2ec2572ac3e8835b71cd4794555603b1cb328738e8c",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "app/permissions.png",
+      "sha256": "51b35ce0850372a52f2dfc60faf374975c31eac17b139f4c513028d1d7cd24e4",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "app/voice-picker.png",
+      "sha256": "340d7f40fb47ca00633e6fbee66ea2275f8432625ae7c6fec0eb29f25234c24a",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "app/voice-settings.png",
+      "sha256": "02c6c9df2f06e025f809e06c31a1eeaa6a6fc2d5ab978b4ca33903ea6d4aaafa",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "design/approved.html",
+      "sha256": "052c5423df033c5513b2d72aebce623117cb614558f554d6634ef55011049be1"
+    },
+    {
+      "path": "design/briefing.png",
+      "sha256": "50a867c6aa1b31e2ea8c995c43bf62b08bc6922daac60b5bbc9dbec678dfee2c",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "design/checked.png",
+      "sha256": "b91b32a5d33be405d9cd409c2c00e6b61fd225b5f4cdd33cb6db68611659cb39",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "design/permissions.html",
+      "sha256": "d64339716b3c21e4a1f012c98ae52c5a255a7a264a0d02005f5e646008ad3363"
+    },
+    {
+      "path": "design/plan.png",
+      "sha256": "e4625826e7c09b3c2f49af5d2e2e69bcee1bd67f2b7cc524c4c46ffccb4bbfb5",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "design/revision.png",
+      "sha256": "4521b4af8be8e6871e3cd0b312db560df788558b7230d5237d5307e80f950d24",
+      "pixels": [
+        1536,
+        972
+      ]
+    },
+    {
+      "path": "examples/comments.png",
+      "sha256": "e2cf02e9fedf5830d4a4d0188e9df1a575f0e554137820fc7a39435e1301431f",
+      "pixels": [
+        1490,
+        920
+      ]
+    },
+    {
+      "path": "examples/compare.png",
+      "sha256": "9803ecfd5b91434b0650f7192d188c89c576199c4cf884c562cf078ed36d4e35",
+      "pixels": [
+        1536,
+        1024
+      ]
+    },
+    {
+      "path": "examples/comparison.png",
+      "sha256": "3a802b84bd728c4f416b05ea3a92b1bc3054a644ec7d5682d31e6351be6da2de",
+      "pixels": [
+        1920,
+        1200
+      ]
+    },
+    {
+      "path": "examples/expanded.png",
+      "sha256": "7fa3366520294ded441be74528a3653105ebed4a4cac81a24743e09cb1604cf3",
+      "pixels": [
+        1920,
+        1200
+      ]
+    },
+    {
+      "path": "examples/narrow.png",
+      "sha256": "8285664f7efecce3a99e0b430d69a9146d88172d56dfd8c2027db3e879d7877c",
+      "pixels": [
+        1050,
+        810
+      ]
+    },
+    {
+      "path": "examples/point.png",
+      "sha256": "baf339c1b370caeecbc6c4f375d1cefe38a90af43c11794700b80fac0fdb6b6a",
+      "pixels": [
+        1490,
+        920
+      ]
+    },
+    {
+      "path": "examples/popover.png",
+      "sha256": "5e0fa397136459a2ede6e0acdc3e692baeae90ea41683e6b7b4a77a0d4128b62",
+      "pixels": [
+        1490,
+        920
+      ]
+    },
+    {
+      "path": "examples/reply-editor.png",
+      "sha256": "9b875b7b92ef285021e9b3963ab6511541c9f1423af564f40529b350579d254f",
+      "pixels": [
+        1440,
+        900
+      ]
+    },
+    {
+      "path": "examples/reply.png",
+      "sha256": "dd4bdd2f2db53d83474d8c06eb32bb210551bb43dc8d969ca5956b2203f747b0",
+      "pixels": [
+        1440,
+        900
+      ]
+    },
+    {
+      "path": "examples/slide.png",
+      "sha256": "0179ef0b1a4d534840166aa92bf48eb2efbcdd5be1f7c7bf19bc1f353e3a1a19",
+      "pixels": [
+        1490,
+        920
+      ]
+    },
+    {
+      "path": "examples/thread.png",
+      "sha256": "414fae4ac11fb6c07f64e2d60e0f695959ee020d5ce93787083ed868d7a3b2c3",
+      "pixels": [
+        1490,
+        920
+      ]
+    },
+    {
+      "path": "examples/voice-pin.png",
+      "sha256": "683ed487f2c4e12e71a4d31f7eab7e64f71b62839ab78b9ba436562e9cd7027e",
+      "pixels": [
+        1536,
+        1024
+      ]
+    },
+    {
+      "path": "examples/voice-region.png",
+      "sha256": "97ecf31682b5311a08e196499baa28ae2161200edf7ee5885d22998921ab0c47",
+      "pixels": [
+        1536,
+        1024
+      ]
+    },
+    {
+      "path": "licenses/geist-mono.txt",
+      "sha256": "cc815ed4fc045f0e991abb10395b7932bd028c6a067deb13316d6002105074e6"
+    },
+    {
+      "path": "licenses/inter.txt",
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+    },
+    {
+      "path": "settings/appearance.png",
+      "sha256": "4c11604f3237ce8378bbeb2a0327dd96e1bbd586a7ff226d1377d1f12cea494b",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/browser.png",
+      "sha256": "e706471a412d084df01588fdd974618e3f506995af6b1bb3752b81bfbad2e1c9",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/companion.png",
+      "sha256": "aae7edd6cd20d3efdeaea0425b0c9ec55f613259d8b34bc98d73327d7f919e96",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/connectors.png",
+      "sha256": "43ea15238bf4a84df0042f96df56c54633e2108b5269d5148248e66ca1898884",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/extensions.png",
+      "sha256": "155d91ff5cde1ae6b2af5a1c9b246d7b8a3680a6d5e7beefdc5a9907e2289168",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/general.png",
+      "sha256": "51228c5c483991aba6b0063aaeca8832228cdcb451b0353ba9f0f60a757ffc93",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/git.png",
+      "sha256": "e676a11797a5da48141e3573a1215d0b880d1ac8e83babc85ef472deab726f03",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/github.png",
+      "sha256": "d73373dab627da425f5c2a35300078cd0248bd1f3936da845ac2f371982109d5",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/hooks.png",
+      "sha256": "ac464c417d97cf30bcae469db434db4ead9cd4f797e211616809d5c32f36cac2",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/parity.png",
+      "sha256": "13d2eff48f3d9d6cb1f84a2d8194219e6fa5eba4d5bb4807bf6725aa604e8534",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/providers.png",
+      "sha256": "1cf78ae16fb96136f615b304f466a234e476cf06617e2c814811e8df1627f7ff",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/shield.png",
+      "sha256": "2ce88145c66f3a3dd62a0954962b5d39f7e1c33b14674028f8c02d6b8be50a9d",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/vault.png",
+      "sha256": "61f747aec3759f6365fb28f433ccd90e888ec4551e3a73da927548ea66ae7e23",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/voice.png",
+      "sha256": "76b9d9797f713a680bc77b7c3403cdc0d9c11d28263585d6d670a16d376fa6d1",
+      "pixels": [
+        1550,
+        1010
+      ]
+    },
+    {
+      "path": "settings/workspace.png",
+      "sha256": "7487178c621e16ebb2911fc76a07cc679a60f1b6e22a6ae56b4a2ea7d69b9c15",
+      "pixels": [
+        1550,
+        1010
+      ]
+    }
+  ]
+}
