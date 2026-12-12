@@ -227,7 +227,7 @@ function mergeRun(local: ThreadRun | undefined, server: ThreadRun): ThreadRun {
   if (local.status === "running" && server.status === "running") {
     const out = (local.outputText?.length ?? 0) > (server.outputText?.length ?? 0) ? local.outputText : server.outputText;
     const tools = (local.toolEvents?.length ?? 0) > (server.toolEvents?.length ?? 0) ? local.toolEvents : server.toolEvents;
-    const workers = (local.workerEvents?.length ?? 0) > (server.workerEvents?.length ?? 0) ? local.workerEvents : server.workerEvents;
+    const workers = latestWorkers(local).length > latestWorkers(server).length ? local.workerEvents : server.workerEvents;
     return { ...server, outputText: out, toolEvents: tools, workerEvents: workers };
   }
   return server;
@@ -424,7 +424,7 @@ function handleRunEvent(m: any): void {
     emit("thread");
   } else if (m.type === "run.worker") {
     r.workerEvents ??= [];
-    const cur = r.workerEvents.find((w) => w.worker === m.worker);
+    const cur = [...r.workerEvents].reverse().find((w) => w.worker === m.worker);
     if (cur) { cur.status = m.status; cur.summary = m.summary ?? cur.summary; cur.worktree = m.worktree ?? cur.worktree; cur.provider = m.provider ?? cur.provider; }
     else r.workerEvents.push({ worker: m.worker, provider: m.provider, worktree: m.worktree, status: m.status, summary: m.summary });
     emit("thread"); void loadWork();
@@ -448,9 +448,15 @@ function handleRunEvent(m: any): void {
   }
 }
 
+// Saved runs can include several progress events per worker. Keep the first
+// display order and the last reported state, matching a live run.worker update.
+export function latestWorkers(r: ThreadRun) {
+  return Array.from(new Map(r.workerEvents?.map(w => [w.worker, w])).values());
+}
+
 export function runSummaryText(r: ThreadRun): string {
   const tools = r.toolEvents?.length ?? 0;
-  const workers = r.workerEvents?.length ?? 0;
+  const workers = latestWorkers(r).length;
   const chars = r.outputText?.length ?? 0;
   const toolLabel = tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : workers ? `${workers} ${workers === 1 ? "helper" : "helpers"}` : "working";
   const open = !!state.runExpanded[r.id];

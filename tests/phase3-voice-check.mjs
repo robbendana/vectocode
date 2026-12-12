@@ -122,53 +122,61 @@ function createTempRepo(tempRoot, name) {
   return repoDir;
 }
 
-async function testVoiceWebSocket(baseUrl, projectId, threadId, secretVal) {
+async function testVoiceWebSocket(baseUrl, projectId, threadId, secretVal, sessionId) {
   logStep("5/7 Testing WS /ws/voice full-duplex frames, barge-in, and masking...");
   const wsUrl = baseUrl.replace(/^http/, "ws") + "/ws/voice";
   const events = [];
   await new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);
-    const timeout = setTimeout(() => {
-      try { ws.close(); } catch {}
-      reject(new Error(`WS /ws/voice timed out; received=${JSON.stringify(events)}`));
-    }, 6000);
+    let opening, transcript, interrupted;
+    let finished = false;
+    const finish = (error) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      ws.close();
+      if (error) reject(error);
+      else resolve();
+    };
+    const timeout = setTimeout(() => finish(new Error(
+      "WS /ws/voice timed out. Received " + events.map(e => e.sessionState || e.type).join(", ")
+    )), 15000);
+    const send = frame => ws.send(JSON.stringify(frame));
 
-    ws.addEventListener("open", () => {
-      ws.send(JSON.stringify({ type: "ping" }));
-      ws.send(JSON.stringify({ type: "speak_summary" }));
-      ws.send(
-        JSON.stringify({
-          type: "audio_transcript",
-          text: `Check status with token ${secretVal}`,
-          projectId,
-          threadId,
-          gear: "Quick",
-        })
-      );
-      setTimeout(() => {
-        ws.send(JSON.stringify({ type: "barge_in" }));
-      }, 200);
-      setTimeout(() => {
-        clearTimeout(timeout);
-        try { ws.close(); } catch {}
-        resolve();
-      }, 700);
-    });
-
-    ws.addEventListener("message", (ev) => {
-      const str = typeof ev.data === "string" ? ev.data : "";
-      assert.ok(!str.includes(secretVal), "WS /ws/voice leaked secret value!");
+    ws.addEventListener("message", ({ data }) => {
+      if (finished || typeof data !== "string") return;
       try {
-        events.push(JSON.parse(str));
-      } catch {
-        // ignore
+        assert.ok(!data.includes(secretVal), "WS /ws/voice leaked secret value!");
+        const event = JSON.parse(data);
+        events.push(event);
+        if (!opening && event.type === "voice.state" && event.active && event.sessionId === sessionId) {
+          opening = event;
+          send({ type: "ping" });
+          send({ type: "speak_summary" });
+          send({ type: "audio_transcript", text: `Check status with token ${secretVal}`, projectId, threadId, gear: "Quick" });
+        }
+        // Interrupt the actual turn. An initial "listening" event cannot
+        // prove the server received the barge-in or returned to listening.
+        if (opening && !transcript && event.type === "voice.transcript" && event.sessionId === sessionId) {
+          assert.match(event.text, /^Check status with token/);
+          assert.ok(event.turnId);
+          transcript = event;
+          send({ type: "barge_in" });
+        }
+        if (transcript && event.type === "voice.state" && event.sessionState === "interrupted"
+            && event.bargeInCount > opening.bargeInCount) interrupted = event;
+        // The direct dispatch reply and broadcast transcript can arrive in
+        // either order. Check both before releasing this socket.
+        if (interrupted &&
+            events.some(e => e.type === "voice.state" && e.sessionState === "listening" && e.bargeInCount === interrupted.bargeInCount) &&
+            events.some(e => e.type === "voice.dispatch" && e.userTurnId === transcript.turnId) &&
+            events.some(e => e.type === "voice.reply") && events.some(e => e.type === "pong")) finish();
+      } catch (error) {
+        finish(error);
       }
     });
-
-    ws.addEventListener("error", (err) => {
-      clearTimeout(timeout);
-      reject(new Error(`WS /ws/voice error: ${err.message || "unknown"}`));
-    });
+    ws.addEventListener("error", err => finish(new Error(`WS /ws/voice error: ${err.message || "unknown"}`)));
+    ws.addEventListener("close", () => finish(new Error("WS /ws/voice closed before the expected events")));
   });
 
   assert.ok(events.some((e) => e.type === "pong"), `Missing pong event: ${JSON.stringify(events)}`);
@@ -499,7 +507,7 @@ async function main() {
     assert.ok(Array.isArray(snapRes.json.quotas?.plans) && snapRes.json.quotas.plans.length >= 3);
 
     // 5. WS /ws/voice
-    await testVoiceWebSocket(baseUrl, p1.id, thr1.id, secretVal);
+    await testVoiceWebSocket(baseUrl, p1.id, thr1.id, secretVal, startRes.json.state.sessionId);
     await testWireframe(baseUrl, p1.id, thr1, startRes.json.state.sessionId);
 
     // Stop session

@@ -98,6 +98,30 @@
       ]
     },
     {
+      "path": "examples/compact-410.png",
+      "sha256": "871293f9ae6849ca29a2405808c409d5598c7ea493868713d85404f58a66f3f2",
+      "pixels": [
+        1920,
+        1154
+      ]
+    },
+    {
+      "path": "examples/compact-529.png",
+      "sha256": "61e203894b5089d690c6c2e60db9b2fcbbdee574d1c73f1588ecc2e4e91bfdd2",
+      "pixels": [
+        1920,
+        1154
+      ]
+    },
+    {
+      "path": "examples/compact-restored.png",
+      "sha256": "7e553ba94b686f604c6b267c07ae5d02b5fb3fe3fc61322f732c31280ed307f6",
+      "pixels": [
+        1920,
+        1154
+      ]
+    },
+    {
       "path": "examples/compare.png",
       "sha256": "9803ecfd5b91434b0650f7192d188c89c576199c4cf884c562cf078ed36d4e35",
       "pixels": [
@@ -191,6 +215,38 @@
       "pixels": [
         1536,
         1024
+      ]
+    },
+    {
+      "path": "examples/workspace-summary-changes.png",
+      "sha256": "8c32ba5c717e4bed7f4adebd2817308a6d323981ac39a7105f25eb5e56463cc7",
+      "pixels": [
+        1490,
+        920
+      ]
+    },
+    {
+      "path": "examples/workspace-summary-compact.png",
+      "sha256": "607afa651906e8dcec869d92455e21fb508d25db23d2306695dcd1ae7ef0cfbb",
+      "pixels": [
+        1120,
+        760
+      ]
+    },
+    {
+      "path": "examples/workspace-summary-mobile.png",
+      "sha256": "dfe389b5354e382e698403edc47ec375f44ab20c770c3629485e19c48d60819f",
+      "pixels": [
+        390,
+        844
+      ]
+    },
+    {
+      "path": "examples/workspace-summary.png",
+      "sha256": "15f32946a64adfab6f1ecb578de3b41d00c8233ad9978dbec021417c950ff3f2",
+      "pixels": [
+        1490,
+        920
       ]
     },
     {

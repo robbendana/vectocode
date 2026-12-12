@@ -53,6 +53,22 @@ On Windows activate the virtual environment with `.venv\Scripts\Activate.ps1`. S
 - **Context and extensions.** Show per-chat usage and compaction honestly, including estimates and unknowns. Check what an adapter actually receives. Separate inherited CLI tools, custom MCP servers and plugins. Keep model selection, workspace availability, project exclusions, consent for changed configurations and revocation. Usage and Voice must stay visually distinct.
 - **Data safety.** Preserve unsaved work, staged edits and unrelated files on restore. Keep scoped recovery, Git branch checks, shell permissions and schedule consent. Preserve images and timed speech when reviewing local video. Work in seekable windows, disclose sampling limits and show what reaches the model.
 
+## Latest split view and summary
+
+The [compact chat and summary captures](platinum/README.md#split-view-and-workspace-summary) show the current implementation with synthetic content. Keep these interactions as part of the desktop baseline.
+
+- The conversation shrinks with its pane. At 699 CSS pixels and below, use icon controls with accessible names. At 700 pixels and above, labels return. Keep the message body readable and preserve permission warnings. At widths below 400 pixels, the location controls have their own line. Long tool output scrolls inside the conversation. Expanding and restoring a browser must preserve the draft and panel sizes.
+- The two-line icon in the conversation header opens **Workspace summary**. Show changes for the selected working copy and let the user open the other copies. Show relevant outputs, agents, pending decisions, configured sources and the actual environment. A source listed by a CLI can still require authorization. Preserve the current working copy on a saved Review revision. Never reuse another chat's data while a request is pending or unavailable.
+- In a chat, show work for its current project, conversation and copy. A fresh chat may show project information for that copy. Count each worker once using its latest reported status. Recheck the same project with a different working copy, delayed responses, keyboard navigation, empty projects, a failed read and a narrow split.
+
+Run these after building the UI. The commands use local browser fixtures.
+
+```sh
+python3 tests/ui-workflows.py -v -k compact
+python3 tests/ui-workflows.py -v -k draft_handoff
+python3 tests/workspace-summary.py -v
+```
+
 ## Evidence and next work
 
 The initial code checkpoint is `02f2202`. Read the [verification record](DESKTOP-VERIFICATION.md) for the latest combined checks. The [queue](DESKTOP-QUEUE.md) also records pending functionality and the conditions for closing it. The earlier Linux record includes 425 original cases, 133 additional verified scenarios and other tracked scenarios. See the historical register for their individual status. A mapped path or an earlier test does not certify a newer build.

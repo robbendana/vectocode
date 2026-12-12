@@ -4,7 +4,7 @@ import { esc, icon, markSvg } from "./dom";
 import { state, emit, on, activeThread, activeProject, toast, needsAttention } from "./state";
 import { buildComposer, composerEl, renderComposer, setDraft, focusPrompt } from "./composer";
 import { acts } from "./actions";
-import { openThread, patchThread, deleteThread, refreshThread, loadWork, loadThreads, runSummaryText } from "./data";
+import { openThread, patchThread, deleteThread, refreshThread, loadWork, loadThreads, runSummaryText, latestWorkers } from "./data";
 import { post } from "./api";
 import { askText, confirmBox, openAddProject, openRegisteredFolder, openRunHandoff, handoffModels } from "./overlays";
 import { canBrowse, pickFolder } from "./native";
@@ -130,7 +130,7 @@ function runMetaHtml(r: ThreadRun): string {
 
 function runBodyHtml(r: ThreadRun): string {
   const tools = r.toolEvents ?? [];
-  const workers = r.workerEvents ?? [];
+  const workers = latestWorkers(r);
   return `${workers.length ? `<div class="live-workers">${workers.map((w) => {
       const meta = [cleanTag(w.provider), cleanTag(w.worktree)].filter(Boolean).join(" · ");
       return `<div class="live-wk" tabindex="0" title="${esc([w.worker,meta,w.summary || w.status].filter(Boolean).join(' · '))}" data-status="${esc(w.status)}"><span class="live-wk-name">${esc(w.worker)}</span>${meta ? `<span class="live-wk-meta">${esc(meta)}</span>` : ""}<span class="ell wk-sum">${esc(w.summary || w.status)}</span></div>`;

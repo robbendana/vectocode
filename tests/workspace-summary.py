@@ -69,7 +69,8 @@ class Summary(app.Workbench):
             "/api/projects/one/diff": diff,
             "/api/projects/one/checkpoints": dict(checkpoints=[]),
             "/api/desktop/capabilities": dict(mode="desktop", nativeDialog=False, version="0.1.0"),
-            "/api/system/info": dict(os="Linux", totalRamGb=16, availableRamGb=8, cpuCount=8),
+            "/api/system/info": dict(os="Linux", totalRamGb=16, availableRamGb=8, cpuCount=8,
+                                     ramHeavyBuildCap=2, activeHeavyBuilds=1),
             "/api/threads/recover/messages": dict(messages=[
                 message("m1", "user", "What happens to queued edits when the desktop restarts?"),
                 message("m2", "assistant", "The chat reopens at the last saved step. A queued edit still needs a decision before it can run again.\n\n"
@@ -78,6 +79,8 @@ class Summary(app.Workbench):
                 message("m4", "assistant", "The recovery checklist and a short walkthrough are ready. I’m checking the last restart case now.")]),
             "/api/threads/recover/runs": dict(runs=[self.worker]),
             "/api/work/triage": dict(items=[
+                dict(id="worker", title="Check restart recovery", threadId="recover", projectId="one",
+                     worktree="recovery", status="running", bucket="Active"),
                 dict(id="choice", title="Resume queued edit", threadId="recover", projectId="one",
                      worktree="recovery", status="pending", bucket="Needs OK"),
                 dict(id="wrong", title="Check keyboard focus", threadId="recover", projectId="one",
@@ -91,6 +94,9 @@ class Summary(app.Workbench):
         self.choose("recover")
         expect(self.page.locator("#th-title")).to_have_attribute("title", "VectoCode / Recover interrupted runs")
         expect(self.page.locator(".live-run-card")).to_be_visible()
+        expect(self.page.locator(".live-run-toggle")).to_contain_text("2 helpers")
+        expect(self.page.locator(".live-wk")).to_have_count(2)
+        expect(self.page.locator(".live-wk").filter(has_text="Accessibility")).to_have_attribute("data-status", "completed")
         self.page.evaluate("document.fonts.ready")
 
     @staticmethod
@@ -137,8 +143,12 @@ class Summary(app.Workbench):
         self.assertEqual(before, self.prompt.bounding_box())
         self.assertEqual([], [r for r in self.observed if r[0] != "GET" or r[1] not in {
             "/api/work/triage", "/api/artifacts", "/api/projects/one/diff", "/api/extensions/access",
-            # A visible Work pane refreshes its local assignments along with triage.
+            # The running conversation polls its own state, and triage refreshes local assignments.
+            "/api/threads/recover/messages", "/api/threads/recover/runs", "/api/threads/recover/context",
             "/api/hive/leases", "/api/hive/posts"}])
+        p.keyboard.press("Escape")
+        expect(self.trigger).to_be_focused()
+        self.populated()
         for width, height, label in [(1490, 920, ""), (1120, 760, "-Compact"), (390, 844, "-Mobile"),
                                      (320, 520, ""), (1490, 920, None)]:
             p.set_viewport_size(dict(width=width, height=height))

@@ -167,6 +167,9 @@ pub struct VoiceConfigView {
 pub struct VoiceRuntimeState {
     #[serde(skip)]
     note_request: Option<String>,
+    // Only this turn may resume playback and update the live session.
+    #[serde(skip)]
+    pending_reply: Option<String>,
     pub active: bool,
     /// Current provider voice. A new realtime speaker is saved for the next call.
     #[serde(default)]
@@ -186,6 +189,7 @@ impl Default for VoiceRuntimeState {
             active: false,
             active_speaker: None,
             note_request: None,
+            pending_reply: None,
             session_id: None,
             session_state: "idle".to_string(),
             active_project_id: None,
@@ -774,6 +778,11 @@ impl VoiceEngine {
         match action {
             "review_note_start" if st.note_request.as_deref().is_none_or(|v| v == id) => {
                 st.note_request = Some(id.into());
+                // A review may finish before an old async answer arrives.
+                // Releasing the pause must never re-arm that answer.
+                if st.pending_reply.take().is_some() {
+                    st.session_state = "listening".into();
+                }
                 Ok("ready")
             }
             "review_note_end" | "review_note_cancel" if st.note_request.as_deref() == Some(id) => {
@@ -1277,6 +1286,7 @@ impl VoiceEngine {
         let barge_count = {
             st.active = true;
             st.barge_in_count = 0;
+            st.pending_reply = None;
             st.note_request = None;
             *self.workspace.lock().unwrap_or_else(|e| e.into_inner()) = workspace::Desk::default();
             st.active_speaker = Some(cfg.speaker.clone());
@@ -1378,6 +1388,7 @@ impl VoiceEngine {
             st.active = false;
             *self.workspace.lock().unwrap_or_else(|e| e.into_inner()) = workspace::Desk::default();
             st.active_speaker = None;
+            st.pending_reply = None;
             st.note_request = None;
             st.session_state = "idle".to_string();
             st.updated_at = ts_to_iso(now);
@@ -1640,21 +1651,17 @@ impl VoiceEngine {
 
     fn barge_in_inner(&self, db: &Db) -> VoiceResult<()> {
         let now = now_ms();
-        let (sid, active, barge_count) = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if !st.active || st.session_id.is_none() {
-                return Err(VoiceError::Invalid("This voice call has ended.".into()));
-            }
-            st.barge_in_count += 1;
-            st.session_state = "listening".to_string();
-            st.updated_at = ts_to_iso(now);
-            (
-                st.session_id.clone().unwrap_or_default(),
-                st.active,
-                st.barge_in_count,
-            )
-        };
-
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.active || st.session_id.is_none() {
+            return Err(VoiceError::Invalid("This voice call has ended.".into()));
+        }
+        st.pending_reply = None;
+        st.barge_in_count += 1;
+        st.session_state = "listening".into();
+        st.updated_at = ts_to_iso(now);
+        let sid = st.session_id.as_deref().unwrap_or_default();
+        let active = st.active;
+        let barge_count = st.barge_in_count;
         let _ = db.with(|c| {
             c.execute(
                 "UPDATE voice_sessions SET barge_in_count = ?1, status = 'listening' WHERE id = ?2",
@@ -1672,12 +1679,14 @@ impl VoiceEngine {
             "type": "voice.state",
             "sessionState": "interrupted",
             "active": active,
+            "sessionId": sid,
             "bargeInCount": barge_count
         }));
         self.emit(json!({
             "type": "voice.state",
             "sessionState": "listening",
             "active": active,
+            "sessionId": sid,
             "bargeInCount": barge_count
         }));
 
@@ -1785,7 +1794,7 @@ impl VoiceEngine {
         let norm = normalize_voice_text(&transcript);
 
         let now = now_ms();
-        let (sid, active, barge_count) = {
+        let (sid, active, user_turn_id) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.note_request.is_some() {
                 return Err(VoiceError::Invalid(
@@ -1824,31 +1833,8 @@ impl VoiceEngine {
                     return Err(VoiceError::Invalid("The call or its target changed. Return to the original chat and try again.".into()));
                 }
             }
-            st.last_transcript = transcript.clone();
-            if st.active {
-                st.session_state = "thinking".to_string();
-            }
-            st.updated_at = ts_to_iso(now);
-            (
-                st.session_id.clone().unwrap_or_default(),
-                st.active,
-                st.barge_in_count,
-            )
+            self.begin_dispatch(&mut st, &transcript, now)
         };
-
-        let user_turn_id = uuid::Uuid::new_v4().to_string();
-        self.emit(
-            json!({ "type": "voice.transcript", "text": transcript, "sessionId":sid,
-            "turnId":user_turn_id,"createdAt":ts_to_iso(now) }),
-        );
-        if active {
-            self.emit(json!({
-                "type": "voice.state",
-                "sessionState": "thinking",
-                "active": true,
-                "bargeInCount": barge_count
-            }));
-        }
 
         let pid = req
             .project_id
@@ -2261,21 +2247,64 @@ impl VoiceEngine {
         };
 
         let finish_ms = now_ms();
-        response.transcript = transcript.clone();
+        response.transcript = transcript;
         response.user_turn_id = user_turn_id;
         response.user_created_at = ts_to_iso(now);
         response.reply_turn_id = uuid::Uuid::new_v4().to_string();
         response.reply_created_at = ts_to_iso(finish_ms);
-        {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if st.active != active || st.session_id.as_deref().unwrap_or_default() != sid {
-                return Err(VoiceError::Invalid(
-                    "The call changed before the reply arrived. Check the original task.".into(),
-                ));
-            }
+        self.finish_dispatch(db, &sid, active, pid.as_deref(), response, finish_ms)
+    }
+
+    fn begin_dispatch(
+        &self,
+        st: &mut VoiceRuntimeState,
+        transcript: &str,
+        now: i64,
+    ) -> (String, bool, String) {
+        let user_turn_id = uuid::Uuid::new_v4().to_string();
+        let sid = st.session_id.clone().unwrap_or_default();
+        st.last_transcript = transcript.to_string();
+        st.updated_at = ts_to_iso(now);
+        self.emit(json!({
+            "type": "voice.transcript", "text": transcript, "sessionId": sid,
+            "turnId": user_turn_id, "createdAt": st.updated_at
+        }));
+        if st.active {
+            st.pending_reply = Some(user_turn_id.clone());
+            st.session_state = "thinking".into();
+            self.emit(json!({
+                "type": "voice.state", "sessionState": "thinking", "active": true,
+                "sessionId": sid, "bargeInCount": st.barge_in_count
+            }));
+        }
+        (sid, st.active, user_turn_id)
+    }
+
+    fn finish_dispatch(
+        &self,
+        db: &Db,
+        sid: &str,
+        active: bool,
+        pid: Option<&str>,
+        response: VoiceDispatchResponse,
+        finish_ms: i64,
+    ) -> VoiceResult<VoiceDispatchResponse> {
+        // Serialize the final check and publication with interruption, review,
+        // session changes and the beginning of another turn. No await here.
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.active != active || st.session_id.as_deref().unwrap_or_default() != sid {
+            return Err(VoiceError::Invalid(
+                "The call changed before the reply arrived. Check the original task.".into(),
+            ));
+        }
+        let current = !active
+            || (st.note_request.is_none()
+                && st.pending_reply.as_deref() == Some(response.user_turn_id.as_str()));
+        if current {
+            st.pending_reply = None;
             st.last_reply = response.spoken_response.clone();
             if st.active {
-                st.session_state = "listening".to_string();
+                st.session_state = "listening".into();
             }
             st.updated_at = ts_to_iso(finish_ms);
         }
@@ -2286,13 +2315,13 @@ impl VoiceEngine {
                  VALUES (?1, ?2, 'dispatch', ?3, ?4)",
                 params![
                     sid,
-                    pid.as_deref().unwrap_or(""),
+                    pid.unwrap_or(""),
                     json!({
                         "action": response.action,
                         "userTurnId":response.user_turn_id,
                         "replyTurnId":response.reply_turn_id,
                         "userCreatedAt":response.user_created_at,
-                        "transcript": transcript,
+                        "transcript": response.transcript,
                         "spokenResponse": response.spoken_response,
                         "steered": response.steered
                     })
@@ -2313,12 +2342,18 @@ impl VoiceEngine {
             "threadId": response.thread_id,
             "steered": response.steered
         });
-        if !matches!(response.action.as_str(), "workspace" | "review_create")
+        if current
+            && !matches!(response.action.as_str(), "workspace" | "review_create")
             && let Some(ref ca) = response.client_action
         {
             reply_ev["clientAction"] = ca.clone();
         }
         self.emit(reply_ev);
+        // Keep both sides in the transcript. An interrupted reply may no
+        // longer speak, restart a listening indicator or replace a newer turn.
+        if !current {
+            return Ok(response);
+        }
         self.emit(json!({
             "type": "voice.tts_audio",
             "sessionId": sid,
@@ -2333,7 +2368,8 @@ impl VoiceEngine {
                 "type": "voice.state",
                 "sessionState": "listening",
                 "active": true,
-                "bargeInCount": barge_count
+                "sessionId": sid,
+                "bargeInCount": st.barge_in_count
             }));
         }
 
@@ -4294,6 +4330,124 @@ mod tests {
                 "text":"Test only", "voice":"en_US-ryan-medium", "speed":1.0
             })
         );
+    }
+
+    #[test]
+    fn late_replies_keep_the_transcript_without_resuming_audio_or_call_state() {
+        let _mode = crate::adapters::override_test_adapter_mode(true);
+        let dir = std::env::temp_dir().join(format!("vc-voice-order-{}", uuid::Uuid::new_v4()));
+        let db = Db::open_in_dir(&dir).unwrap();
+        let vault = SecretVault::new(dir.clone(), true);
+        let engine = VoiceEngine::new();
+        let start = || {
+            engine
+                .start_session(&db, &vault, None, None, Some("local_whisper_piper"))
+                .unwrap()
+                .state
+                .session_id
+                .unwrap()
+        };
+        let sid = start();
+        let mut rx = engine.subscribe();
+        let mut drain = || std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+        // Split each turn at the same boundary as the async coordinator.
+        // Complete it on demand, without real audio, network requests or sleeps.
+        let begin = |text: &str| {
+            let mut st = engine.state.lock().unwrap();
+            let (_, active, user_turn_id) = engine.begin_dispatch(&mut st, text, now_ms());
+            assert!(active);
+            VoiceDispatchResponse {
+                action: "status_reply".into(),
+                transcript: text.into(),
+                spoken_response: format!("Answer to {text}"),
+                user_turn_id,
+                reply_turn_id: uuid::Uuid::new_v4().to_string(),
+                user_created_at: ts_to_iso(now_ms()),
+                reply_created_at: ts_to_iso(now_ms()),
+                ..Default::default()
+            }
+        };
+        let finish = |session: &str, reply| {
+            engine.finish_dispatch(&db, session, true, None, reply, now_ms())
+        };
+        let transcript_only = |events: Vec<Value>| {
+            assert_eq!(events.len(), 1, "Unexpected audio or state: {events:?}");
+            assert_eq!(events[0]["type"], "voice.reply");
+        };
+
+        let old = begin("interrupted");
+        engine.barge_in_inner(&db).unwrap();
+        let counts: Vec<_> = drain()
+            .into_iter()
+            .filter_map(|frame| frame["bargeInCount"].as_u64())
+            .collect();
+        assert_eq!(counts, [0, 1, 1]);
+        finish(&sid, old).unwrap();
+        transcript_only(drain());
+        let saved: String = db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT payload_json FROM voice_events WHERE session_id=?1 AND kind='dispatch'",
+                    [&sid],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["transcript"], "interrupted");
+        assert_eq!(saved["spokenResponse"], "Answer to interrupted");
+
+        for still_paused in [true, false] {
+            let before_review = begin("before review");
+            drain();
+            engine
+                .review_note(&sid, "note-1", "review_note_start")
+                .unwrap();
+            if !still_paused {
+                engine
+                    .review_note(&sid, "note-1", "review_note_end")
+                    .unwrap();
+            }
+            finish(&sid, before_review).unwrap();
+            transcript_only(drain());
+            if still_paused {
+                engine
+                    .review_note(&sid, "note-1", "review_note_cancel")
+                    .unwrap();
+            }
+        }
+
+        let older = begin("older");
+        let latest = begin("latest");
+        drain();
+        finish(&sid, older).unwrap();
+        transcript_only(drain());
+        assert_eq!(engine.state.lock().unwrap().session_state, "thinking");
+        finish(&sid, latest).unwrap();
+        let events = drain();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[1]["type"], "voice.tts_audio");
+        assert_eq!(events[1]["text"], "Answer to latest");
+        assert_eq!(events[2]["sessionState"], "listening");
+        assert_eq!(events[2]["bargeInCount"], 1);
+
+        let pending = begin("old call");
+        engine.stop_session(&db, &vault, None).unwrap();
+        drain();
+        assert!(finish(&sid, pending.clone()).is_err());
+        assert!(drain().is_empty());
+        let replacement = start();
+        let fresh = begin("new call");
+        drain();
+        assert!(finish(&sid, pending).is_err());
+        assert!(drain().is_empty());
+        finish(&replacement, fresh).unwrap();
+        let events = drain();
+        assert_eq!(events[1]["text"], "Answer to new call");
+        assert_eq!(events[2]["bargeInCount"], 0);
+        engine.stop_session(&db, &vault, None).unwrap();
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

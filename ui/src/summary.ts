@@ -4,7 +4,7 @@ import { acts } from "./actions";
 import { q, tryGet } from "./api";
 import { readAccess, selectedProvider } from "./chat-context";
 import type { ConnectorReport } from "./connector-access";
-import { artifactAvailability, loadArtifacts, loadWork, workAvailable } from "./data";
+import { artifactAvailability, latestWorkers, loadArtifacts, loadWork, workAvailable } from "./data";
 import { $, esc, icon } from "./dom";
 import { getLang } from "./i18n";
 import { isDesktop, native } from "./native";
@@ -111,11 +111,10 @@ function attention() {
   return workAvailable ? visibleTriage().filter(t => needsAttention(t) && relevant(t.threadId, t.projectId, t.worktree)) : [];
 }
 function teamRows(run: ThreadRun) {
-  const workers = new Map(run.workerEvents?.map(w => [w.worker, w]));
   // Only a direct worker event proves completion. A finished parent can
   // contain a worker whose last available event was still running.
   const buckets = new Map<string, string[]>();
-  for (const w of workers.values()) {
+  for (const w of latestWorkers(run)) {
     const stateLabel = w.status === "completed" ? say("complete", "completos") :
       w.status === "failed" ? say("failed", "con fallos") :
       w.status === "running" && run.status === "running" ? say("running", "en curso") :
