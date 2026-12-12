@@ -107,19 +107,24 @@ export async function loadCommands(): Promise<void> {
   emit("commands");
 }
 let workRequest = 0;
+export let workAvailable: boolean | undefined;
 export async function loadWork(): Promise<void> {
   const request = ++workRequest;
-  const r = await tryGet<{ items: TriageItem[] }>("/api/work/triage", { items: state.triage });
+  const r = await tryGet<{ items: TriageItem[] } | null>("/api/work/triage", null);
   if (request !== workRequest) return;
-  state.triage = r.items;
+  workAvailable = Array.isArray(r?.items);
+  if (workAvailable) state.triage = r!.items;
   emit("work", "threads");
 }
 let artifactRequest = 0;
+let artifactResult: { project: string | null; available: boolean } | undefined;
+export const artifactAvailability = () => artifactResult?.project === state.projectId ? artifactResult.available : undefined;
 export async function loadArtifacts(): Promise<void> {
   const project = state.projectId, request = ++artifactRequest;
-  const r = await tryGet<{ artifacts: typeof state.artifacts }>(`/api/artifacts${q({ project_id: project })}`, { artifacts: state.artifacts });
+  const r = await tryGet<{ artifacts: typeof state.artifacts } | null>(`/api/artifacts${q({ project_id: project })}`, null);
   if (project !== state.projectId || request !== artifactRequest) return;
-  state.artifacts = r.artifacts.filter((a) => inProject(a.projectId));
+  artifactResult = { project, available: Array.isArray(r?.artifacts) };
+  if (artifactResult.available) state.artifacts = r!.artifacts.filter((a) => inProject(a.projectId));
   emit("outputs");
 }
 

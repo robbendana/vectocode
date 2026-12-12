@@ -1,3 +1,4 @@
+import { initSummary, summaryButton } from "./summary";
 import { showDetailedSteps } from "./appearance";
 import { esc, icon, markSvg } from "./dom";
 import { state, emit, on, activeThread, activeProject, toast, needsAttention } from "./state";
@@ -16,7 +17,7 @@ import { showPanel } from "./panels";
 import { renderMarkdownHtml } from "./markdown";
 import { fmtMinSec, liveVoiceMessages } from "./voice";
 import { translated } from "./i18n";
-import { modeLabel } from "./modes";
+import { modeFor, modeLabel } from "./modes";
 
 const root = () => document.getElementById("center")!;
 let windowFocusedAt = 0;
@@ -119,11 +120,12 @@ function reviewCard(m: Message): string {
 function runMetaHtml(r: ThreadRun): string {
   const prov = cleanTag(r.provider);
   const label = [modeLabel(r.gear), prov].filter(Boolean).join(" · ");
-  return `${r.handoffSourceId ? '<span class="run-meta-txt" title="Uses the result of an earlier run in this conversation">Follow-up</span>' : ""}<span class="run-meta-txt mono">${esc(label)}</span>` +
-    (r.id.startsWith("run_fleet_") ? `<button class="btn-sec btn-sm" data-act="fleet-run" data-id="${esc(r.id)}">${translated("Map")}</button>` : "") +
-    (r.gear === "VectoFlow" && r.status === "running" ? `<button class="btn-sec btn-sm" data-act="run-plan" data-id="${esc(r.id)}">${translated("Plan")}</button>` : "") +
-    (r.status !== "running" ? `<button class="btn-sec btn-sm" data-act="run-checks" data-id="${esc(r.id)}">${translated("Checks")}</button>` : "") +
-    (r.status === "running" ? `<button class="btn-sec btn-sm run-cancel" data-testid="run-cancel" data-act="run-cancel" data-id="${esc(r.id)}">Stop</button>` : "");
+  const tooltip = esc([label, r.model].filter(Boolean).join(" · "));
+  return `<span class="run-route" title="${tooltip}" aria-label="${tooltip}" tabindex="0">${icon(modeFor(r.gear)?.glyph ?? "quick", 16, "compact-glyph")}${r.handoffSourceId ? '<span class="run-meta-txt" title="Uses the result of an earlier run in this conversation">Follow-up</span>' : ""}<span class="run-meta-txt mono">${esc(label)}</span></span>` +
+    (r.id.startsWith("run_fleet_") ? `<button class="compact-action btn-sec btn-sm" data-act="fleet-run" data-id="${esc(r.id)}" title="Map" aria-label="Map">${icon("team",16,"compact-glyph")}<span>${translated("Map")}</span></button>` : "") +
+    (r.gear === "VectoFlow" && r.status === "running" ? `<button class="compact-action btn-sec btn-sm" data-act="run-plan" data-id="${esc(r.id)}" title="Plan" aria-label="Plan">${icon("plan",16,"compact-glyph")}<span>${translated("Plan")}</span></button>` : "") +
+    (r.status !== "running" ? `<button class="compact-action btn-sec btn-sm" data-act="run-checks" data-id="${esc(r.id)}" title="Checks" aria-label="Checks">${icon("checkc",16,"compact-glyph")}<span>${translated("Checks")}</span></button>` : "") +
+    (r.status === "running" ? `<button class="compact-action btn-sec btn-sm run-cancel" data-testid="run-cancel" data-act="run-cancel" data-id="${esc(r.id)}" title="Stop" aria-label="Stop">${icon("stop",16,"compact-glyph")}<span>Stop</span></button>` : "");
 }
 
 function runBodyHtml(r: ThreadRun): string {
@@ -131,12 +133,12 @@ function runBodyHtml(r: ThreadRun): string {
   const workers = r.workerEvents ?? [];
   return `${workers.length ? `<div class="live-workers">${workers.map((w) => {
       const meta = [cleanTag(w.provider), cleanTag(w.worktree)].filter(Boolean).join(" · ");
-      return `<div class="live-wk" data-status="${esc(w.status)}"><span class="live-wk-name">${esc(w.worker)}</span>${meta ? `<span class="live-wk-meta">${esc(meta)}</span>` : ""}<span class="ell wk-sum">${esc(w.summary || w.status)}</span></div>`;
+      return `<div class="live-wk" tabindex="0" title="${esc([w.worker,meta,w.summary || w.status].filter(Boolean).join(' · '))}" data-status="${esc(w.status)}"><span class="live-wk-name">${esc(w.worker)}</span>${meta ? `<span class="live-wk-meta">${esc(meta)}</span>` : ""}<span class="ell wk-sum">${esc(w.summary || w.status)}</span></div>`;
     }).join("")}</div>` : ""}` +
-    `${tools.length ? `<div class="live-tools">${tools.map((t) => `<div class="live-tool-row" data-testid="live-tool-row" data-status="${esc(t.status)}"><span class="lt-dot" aria-hidden="true"></span><span class="mono lt-name">${esc(t.name)}</span><span class="lt-detail ell">${esc(t.detail)}</span><span class="lt-st">${esc(t.status)}</span></div>`).join("")}</div>` : ""}` +
+    `${tools.length ? `<div class="live-tools">${tools.map((t) => `<div class="live-tool-row" tabindex="0" title="${esc([t.name,t.detail,t.status].filter(Boolean).join(' · '))}" data-testid="live-tool-row" data-status="${esc(t.status)}"><span class="lt-dot" aria-hidden="true"></span><span class="mono lt-name">${esc(t.name)}</span><span class="lt-detail ell">${esc(t.detail)}</span><span class="lt-st">${esc(t.status)}</span></div>`).join("")}</div>` : ""}` +
     `<div class="live-run-delta" data-run-delta="${esc(r.id)}">${esc(r.outputText || (r.status === "running" ? "Working on your reply..." : r.error || "No details recorded yet."))}</div>` +
     `${r.error ? `<div class="live-run-err">${esc(r.error)}</div>` : ""}` +
-    `${r.status === "completed" && r.outputText?.trim() && handoffModels(r).length ? `<button class="btn-sec btn-sm run-handoff" type="button" data-act="run-handoff" data-id="${esc(r.id)}">Continue with another model</button>` : ""}`;
+    `${r.status === "completed" && r.outputText?.trim() && handoffModels(r).length ? `<button class="compact-action btn-sec btn-sm run-handoff" type="button" data-act="run-handoff" data-id="${esc(r.id)}" title="Continue with another model" aria-label="Continue with another model">${icon("arrowr",16,"compact-glyph")}<span>Continue with another model</span></button>` : ""}`;
 }
 
 function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: boolean): HTMLElement {
@@ -167,6 +169,7 @@ function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: b
   }
   const tog = card.querySelector<HTMLElement>('[data-act="toggle-run"]');
   if (tog) {
+    tog.title = runSummaryText(r);
     tog.setAttribute("aria-expanded", String(open));
     if (isPrimary) tog.setAttribute("data-testid", "live-stream-toggle");
     else tog.removeAttribute("data-testid");
@@ -287,7 +290,7 @@ export function renderThread(): void {
   const t = activeThread();
   if (t) {
     const head = document.getElementById("th-title");
-    if (head) head.innerHTML = headTitle();
+    if (head) { head.title = headLabel(); head.innerHTML = headTitle(); }
     const pinBtn = document.querySelector<HTMLElement>('.thread-head [data-act="pin-thread"]');
     if (pinBtn) {
       const pinLbl = `${t.pinned ? "Unpin" : "Pin"} this chat`;
@@ -336,26 +339,30 @@ function arrows(): string {
   }).join("")}</div>`;
 }
 
+function headLabel(): string {
+  return [activeProject()?.name, activeThread()?.title || "New Chat"].filter(Boolean).join(" / ");
+}
+
 function headTitle(): string {
   const t = activeThread(); const p = activeProject();
   return `${p ? `<span class="th-sub ell" title="${esc(p.name)}">${esc(p.name)}</span><span class="th-slash" aria-hidden="true">/</span>` : ""}
-    <span class="ell" title="${esc(t?.title || "New Chat")}">${esc(t?.title || "New Chat")}</span>`;
+    <span class="ell" title="${esc(headLabel())}">${esc(t?.title || "New Chat")}</span>`;
 }
 
 function quickPillsHtml(): string {
   if (!activeProject()) {
     return `<div class="quick-pills" data-testid="quick-pills" role="group" aria-label="Quick start">
-      <button type="button" class="quick-pill" data-act="quick-pick-folder">${icon("folder", 13)}<span>Pick a folder on my PC</span></button>
-      <button type="button" class="quick-pill" data-act="open-set-sec" data-sec="github">${icon("github", 13)}<span>Connect GitHub</span></button>
-      <button type="button" class="quick-pill" data-act="voice-toggle">${icon("wave", 13)}<span>Start a voice check-in</span></button>
-      <button type="button" class="quick-pill" data-act="open-set-sec" data-sec="connectors">${icon("plug", 13)}<span>Explore connectors</span></button>
+      <button type="button" class="quick-pill" data-act="quick-pick-folder" title="Pick a folder on my PC" aria-label="Pick a folder on my PC">${icon("folder", 13)}<span>Pick a folder on my PC</span></button>
+      <button type="button" class="quick-pill" data-act="open-set-sec" data-sec="github" title="Connect GitHub" aria-label="Connect GitHub">${icon("github", 13)}<span>Connect GitHub</span></button>
+      <button type="button" class="quick-pill" data-act="voice-toggle" title="Start a voice check-in" aria-label="Start a voice check-in">${icon("wave", 13)}<span>Start a voice check-in</span></button>
+      <button type="button" class="quick-pill" data-act="open-set-sec" data-sec="connectors" title="Explore connectors" aria-label="Explore connectors">${icon("plug", 13)}<span>Explore connectors</span></button>
     </div>`;
   }
   return `<div class="quick-pills" data-testid="quick-pills" role="group" aria-label="Quick start">
-    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Review my recent changes and explain what was updated in plain English.">${icon("checkc", 13)}<span>Review my recent changes</span></button>
-    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Explain what this project does and how it is organized in plain everyday English.">${icon("help", 13)}<span>Explain this project plainly</span></button>
-    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Help me plan a new feature step by step. Start by asking me what I want to build.">${icon("layers", 13)}<span>Plan a new feature</span></button>
-    <button type="button" class="quick-pill" data-act="voice-toggle">${icon("wave", 13)}<span>Start a voice check-in</span></button>
+    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Review my recent changes and explain what was updated in plain English." title="Review my recent changes" aria-label="Review my recent changes">${icon("checkc", 13)}<span>Review my recent changes</span></button>
+    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Explain what this project does and how it is organized in plain everyday English." title="Explain this project plainly" aria-label="Explain this project plainly">${icon("help", 13)}<span>Explain this project plainly</span></button>
+    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Help me plan a new feature step by step. Start by asking me what I want to build." title="Plan a new feature" aria-label="Plan a new feature">${icon("layers", 13)}<span>Plan a new feature</span></button>
+    <button type="button" class="quick-pill" data-act="voice-toggle" title="Start a voice check-in" aria-label="Start a voice check-in">${icon("wave", 13)}<span>Start a voice check-in</span></button>
   </div>`;
 }
 
@@ -395,7 +402,7 @@ export function renderCenter(): void {
   if (bigArt) { comp.remove(); r.innerHTML = bigHtml(bigArt); requestAnimationFrame(() => fitAll(r)); return; }
   const t = activeThread();
   if (!t) {
-    r.innerHTML = `<div class="thread-head">${arrows()}<div class="th-title" id="th-title">${headTitle()}</div></div><div class="center-void"><div class="hero-lockup">${markSvg(32, "hero-glyph")}
+    r.innerHTML = `<div class="thread-head">${arrows()}<div class="th-title" id="th-title" title="${esc(headLabel())}">${headTitle()}</div>${summaryButton()}</div><div class="center-void"><div class="hero-lockup">${markSvg(32, "hero-glyph")}
       <h1 class="hero-title">What should we build today?</h1>
       <div class="hero-hint">${icon("monitor", 14)}<span>Choose a project or start a chat without one.</span></div></div>
       <div id="comp-host" class="comp-host" style="width:100%;display:flex;justify-content:center"></div>
@@ -404,7 +411,7 @@ export function renderCenter(): void {
     document.getElementById("comp-host")!.appendChild(comp);
   } else {
     recordVisit(t.id);
-    r.innerHTML = `<div class="thread-head">${arrows()}<div class="th-title" id="th-title">${headTitle()}</div>
+    r.innerHTML = `<div class="thread-head">${arrows()}<div class="th-title" id="th-title" title="${esc(headLabel())}">${headTitle()}</div>
       <details class="chat-options">
         <summary class="wb-btn" aria-label="Conversation options" title="Conversation options">${icon("more", 17)}</summary>
         <div class="chat-actions">
@@ -414,7 +421,8 @@ export function renderCenter(): void {
           <button class="wb-btn danger" data-act="delete-thread" aria-label="Delete conversation">${icon("trash", 16)}<span>Delete</span></button>
         </div>
       </details>
-      ${t.projectId && t.projectId !== "default" ? `<span class="thread-branch" title="${esc(t.worktree && t.worktree !== "main" ? "Safe copy · " + t.worktree : "Main folder")}">${icon("branch", 16)}<span class="ell">${esc(t.worktree || "main")}</span></span>` : ""}
+      ${t.projectId && t.projectId !== "default" ? `<span class="thread-branch" title="${esc(t.worktree && t.worktree !== "main" ? "Safe copy · " + t.worktree : "Main folder · main")}">${icon("branch", 16)}<span class="ell">${esc(t.worktree || "main")}</span></span>` : ""}
+      ${summaryButton()}
     </div>
       <div class="thread-scroll" id="thread-scroll"><div class="thread-col" id="thread-col"></div></div>
       <div class="thread-dock" id="comp-host"></div>`;
@@ -429,6 +437,7 @@ export function initCenter(): void {
   const comp = buildComposer();
   void comp;
   on("nav", renderCenter);
+  initSummary();
   acts["chat-history"] = async (button) => {
     const index = historyIndex(button.dataset.direction === "-1" ? -1 : 1);
     if (index < 0) return;
@@ -459,7 +468,7 @@ export function initCenter(): void {
     if (host && state.view === "chat" && !activeThread()) {
       host.innerHTML = quickPillsHtml();
       const title = document.getElementById("th-title");
-      if (title) title.innerHTML = headTitle();
+      if (title) { title.title = headLabel(); title.innerHTML = headTitle(); }
     }
   });
   on("outputs", () => { if (ox.big) renderCenter(); });

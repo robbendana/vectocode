@@ -105,9 +105,13 @@ export function stageHtml(a: Artifact): string {
   let body: string;
   if (pinnable) {
     const r = rawSrc(a);
+    // A review copy has a passive thumbnail. Chromium can otherwise deliver
+    // the first click after a panel scroll to the frame's previous position.
+    // Keep live app previews interactive and all annotation tools outside it.
+    const still = a.reviewCopy && !a.previewUrl;
     const media = a.kind === "image"
       ? `<img class="stage-img" alt="${esc(a.title)}" src="${esc(a.content && /^(data:image\/|https?:)/.test(a.content) ? a.content : `/api/artifacts/${encodeURIComponent(a.id)}/raw`)}" draggable="false">`
-      : `<iframe class="stage-frame" title="${esc(a.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" ${r.src ? `src="${esc(r.src)}"` : `srcdoc="${esc(r.srcdoc ?? "")}"`} style="width:${L.w}px;height:${L.h}px" scrolling="no"></iframe>`;
+      : `<iframe class="stage-frame" ${still?`inert tabindex="-1"`:""} title="${esc(a.title)}" sandbox="${still?"":SANDBOX}" referrerpolicy="no-referrer" ${r.src ? `src="${esc(r.src)}"` : `srcdoc="${esc(r.srcdoc ?? "")}"`} style="width:${L.w}px;height:${L.h}px${still?";pointer-events:none":""}" scrolling="no"></iframe>`;
     const pins = pinsFor(a).map((c) => `<button class="pin ${c.status}" data-pin-number="${c.pinNumber ?? ""}" data-act="pin-open" data-id="${esc(c.id)}" style="left:${c.xPct}%;top:${c.yPct}%" aria-label="Pin ${c.pinNumber}">${c.pinNumber ?? ""}</button>`).join("");
     const tmpPin = ox.pop && ox.pop.artifact === a.id && !ox.pop.id && ox.pop.version === currentVersion(a) ? `<span class="pin draft" data-pin-number="${ox.pop.number}" style="left:${ox.pop.x}%;top:${ox.pop.y}%">${ox.pop.number}</span>` : "";
     body = `<div class="stage-scroll" data-stage="${esc(a.id)}"><div class="stage-box" data-logical="${L.w}x${L.h}">${media}<div class="pin-layer ${ox.pin ? "on" : ""}" data-act="${ox.pin ? "pin-drop" : ""}" ${ox.pin ? 'role="button" tabindex="0" aria-label="Place a pin. Use arrow keys to move, Enter to drop."' : ""}>${pins}${tmpPin}</div>${popHtml(a)}</div></div>
@@ -165,6 +169,9 @@ function artifactNotesHtml(a: Artifact): string {
   </section>`;
 }
 
+// Replacing a loaded preview during a click can route the pointer to a new
+// iframe or detach a pending artifact button. Keep unchanged panes mounted.
+const renderedOutputs = new WeakMap<HTMLElement, { owner:string; first:Element; html:string }>();
 export function paneOutputs(b: HTMLElement): void {
   const arts = state.artifacts;
   const counts: Record<string, number> = { all: arts.length };
@@ -172,7 +179,7 @@ export function paneOutputs(b: HTMLElement): void {
   const shown = arts.filter((a) => ox.filter === "all" || statusOf(a) === ox.filter);
   const a = selected();
   const scrollTop = b.querySelector(".review-workspace")?.scrollTop ?? 0;
-  b.innerHTML = `<div class="rp-scroll review-workspace" data-testid="review-workspace">
+  const html = `<div class="rp-scroll review-workspace" data-testid="review-workspace">
     ${a ? `<section class="review-current">
       <div class="review-heading"><div><span class="review-version-label">Version ${currentVersion(a)}</span><h2 title="${esc(a.title)}">${esc(a.title)}</h2></div><span class="badge ${BADGE[statusOf(a)]}">${LABEL[statusOf(a)]}</span></div>
       ${a.threadId && a.threadId !== state.threadId ? `<button class="btn-ghost btn-sm" data-act="review-owner" data-id="${esc(a.threadId)}">Open original chat</button>` : ""}
@@ -189,8 +196,18 @@ export function paneOutputs(b: HTMLElement): void {
     <div class="review-open-preview"><input class="field" id="prev-url" placeholder="http://localhost:3000" aria-label="Preview address"><button class="btn-sec btn-sm" data-act="open-url">Open preview</button></div>
     ${sessionsHtml()}
   </div>${footHtml()}`;
+  const owner = JSON.stringify([state.projectId,state.threadId,state.worktree,ox.selId]);
+  const previous = renderedOutputs.get(b);
+  if (previous?.first === b.firstElementChild && previous?.owner === owner && previous?.html === html) {
+    fitAll(b);
+    return;
+  }
+  b.innerHTML = html;
+  if (b.firstElementChild) renderedOutputs.set(b,{owner,first:b.firstElementChild,html});
+  // Size the logical frame before restoring scroll. Waiting until the next
+  // paint moved the artifact list by hundreds of pixels on narrow panels.
+  fitAll(b);
   b.querySelector(".review-workspace")?.scrollTo({ top: scrollTop });
-  requestAnimationFrame(() => fitAll(b));
 }
 
 function sessionsHtml(): string {

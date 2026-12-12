@@ -350,7 +350,7 @@ fn save_inner(
         }
         Ok(
             json!({"artifact":{"id":id,"projectId":pid,"threadId":tid,"title":title,"kind":input.kind,
-            "content":content,"status":"pending","version":next,"createdAt":ts_to_iso(now),"worktree":input.worktree}}),
+            "content":content,"status":"pending","reviewCopy":true,"version":next,"createdAt":ts_to_iso(now),"worktree":input.worktree}}),
         )
     })
 }

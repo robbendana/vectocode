@@ -27,6 +27,7 @@ import { initAttention } from "./attention";
 import "./platinum.css";
 import "./changes.css";
 import "./fleet.css";
+import "./compact-chat.css";
 
 function startShell(): void {
 const app = document.getElementById("app")!;

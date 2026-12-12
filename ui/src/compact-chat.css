@@ -1,0 +1,142 @@
+/* The center track can be narrow even on a large monitor. Let the panes
+   set the available width without tying the composer to a window breakpoint. */
+#center { container: chat / inline-size; }
+#center .thread-col > *, #center .thread-dock > *, #center .live-run-body,
+#center :is(.live-tools, .live-workers, .live-tool-row, .live-wk, .live-run-meta, .rev-head, .rf-row, .rf-path) {
+  min-inline-size: 0;
+}
+#center .thread-col { min-width: 0; }
+#center .thread-col :is(pre, .md-table-wrap, .live-run-delta, .viewer, .live-run-body) { max-width: 100%; overflow-x: auto; }
+#center .thread-col :is(.live-run-err, .rev-note, .worker-line .detail, .vt-body, .review-note, .md-inline-code) { overflow-wrap: anywhere; }
+#center .thread-col :is(.live-wk-name, .live-wk-meta, .lt-name) {
+  min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#center .thread-col .live-wk-name { max-width: 28%; }
+#center .thread-col .live-wk-meta { max-width: 34%; }
+#center .thread-col .lt-name { max-width: 40%; }
+#center .thread-col :is(.live-wk, .live-tool-row):focus-visible { outline: 1px solid var(--line-2); outline-offset: 1px; }
+#center .thread-col :is(.live-wk, .live-tool-row):focus-visible > :not(.lt-dot) {
+  white-space: normal; overflow-wrap: anywhere; overflow: visible;
+}
+#center .thread-col .live-run-delta { scrollbar-width: thin; }
+#center .live-run-meta { max-width: 62%; }
+#center .run-route { display: flex; min-width: 0; gap: 6px; align-items: center; }
+#center .run-route .run-meta-txt { overflow: hidden; text-overflow: ellipsis; }
+#center .thread-col .run-meta-txt + .run-meta-txt { min-width: 0; }
+#center .compact-glyph, #center .compact-warning { display: none; }
+#center .prompt-foot .pf-left { flex: 1 1 0; }
+#center .prompt-foot .pf-right { flex-shrink: 0; }
+#center .prompt-foot #model-btn .ell { min-width: 0; }
+#center #composer .menu.pop-up .mi :is(.nm,.ds) { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+#center #composer :is(.menu.pop-up,.menu.pop-up.env-menu) { max-width: min(380px, calc(100cqi - 20px)); }
+#center .env-local:focus-visible { outline: 1px solid var(--vc-accent-ink); outline-offset: 3px; }
+
+@container chat (max-width: 699px) {
+  .thread-head { padding-inline: 10px 13px; gap: 6px; }
+  .thread-head .th-title { min-width: 0; }
+  .thread-head :is(.th-title .th-sub, .th-title .th-slash, .thread-branch .ell) { display: none; }
+  .thread-head .chat-options { flex-shrink: 0; }
+  .thread-head .chat-actions { left: auto; right: 0; transform: none; }
+  .thread-head .thread-branch { flex: none; }
+  #center .thread-scroll { padding-inline: clamp(14px, 4cqi, 23px); padding-block: 23px 18px; }
+  #center .thread-dock { padding-inline: clamp(10px, 2.8cqi, 16px); }
+  #center .center-void { padding-inline: clamp(10px, 2.8cqi, 16px); }
+  #center .thread-col { gap: 19px; }
+  #center .user-bubble { max-width: 90%; }
+  #center .thread-col .live-run-body { padding: 10px; }
+  #center .thread-col .live-run-meta { gap: 4px; }
+  #center .thread-col .live-run-meta .run-meta-txt,
+  #center .thread-col .compact-action > span,
+  #center .quick-pill > span,
+  #center #duet-stop > span { display: none; }
+  #center .compact-glyph { display: inline-flex; }
+  #center .run-route { color: var(--text-3); }
+  #center .thread-col .compact-action, #center .quick-pill, #center #duet-stop:not([hidden]) {
+    display: inline-flex; justify-content: center; align-items: center;
+    min-width: 32px; width: 32px; min-height: 32px; padding: 0; gap: 0; border-radius: 7px;
+  }
+  #center .thread-col .run-handoff { align-self: flex-start; }
+  #center .thread-col .run-cancel { color: var(--red); }
+  #center .quick-pills { display: flex; justify-content: center; align-items: center; gap: 10px; }
+  #center .quick-pill svg.i { width: 17px !important; height: 17px !important; }
+  #center .quick-pill:focus-visible, #center .compact-action:focus-visible { outline: 2px solid var(--vc-accent-ink); }
+  #center .thread-col .review-box .btn-row, #center .draft-bar.on { flex-wrap: wrap; }
+  #center .mode-pill { height: auto; min-height: 21px; white-space: normal; }
+
+  /* Keep the same controls, input and popup nodes while a divider moves.
+     The wide tray folds into the action row below the draft. */
+  #center .composer-box {
+    --slot: clamp(25px, 7.4cqi, 34px);
+    --slot-gap: clamp(1px, .5cqi, 4px);
+    display: grid; align-items: center; padding: 10px 8px 8px;
+    grid-template-columns: repeat(5,var(--slot)) minmax(0,1fr) repeat(6,var(--slot));
+    grid-template-rows: repeat(5,auto); column-gap: var(--slot-gap);
+    reading-flow: grid-rows;
+  }
+  #center #composer :is(.prompt-box, .env-tray, .prompt-foot, .pf-left, .pf-right) { display: contents; }
+  #center #composer .pf-menu-host { position: static; min-width: 0; display: flex; }
+  #center #composer :is(.env-tray .lbl, .env-sep, #project-label, #worktree-label, .car, #gear-label, #model-btn .ell,
+      #shield-label, #ctx-ring span) { display: none; }
+  #center #composer :is(.env-item, .quiet-ctrl, #ctx-ring, .circle-send) {
+    width: var(--slot); min-width: 0; height: var(--slot); min-height: 0; margin: 0;
+    align-items: center; justify-content: center; padding: 0; gap: 0; flex-shrink: 0;
+  }
+  #center #composer :is(.env-item,.quiet-ctrl,#ctx-ring) { border-radius: 7px; }
+  #center #composer :is(.env-item, .quiet-ctrl, #ctx-ring):hover,
+  #center #composer [aria-expanded=true]:is(.env-item, .quiet-ctrl, #ctx-ring) { background: var(--hover); color: var(--text); }
+  #center #composer :is(.env-item, .quiet-ctrl, #ctx-ring, .circle-send) > svg { width: 17px !important; height: 17px !important; }
+  #center #composer #prompt { grid-area: 3 / 1 / 4 / -1; margin: 2px 0 10px; padding-inline: 6px; min-width: 0; }
+  #center #composer #env-chips { grid-area: 1 / 1 / 2 / -1; display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+  #center #composer #env-chips:not(:empty) { padding: 0 4px 8px; }
+  #center #composer #env-chips .chip { min-width: 0; max-width: min(100%,260px); }
+  #center #composer #mode-pill { grid-area: 2 / 1 / 3 / -2; justify-self: start; margin-bottom: 5px; }
+  #center #composer #duet-stop { grid-area: 2 / -2 / 3 / -1; }
+  #center #composer .pf-left > .pf-menu-host:first-child { grid-area: 5 / 1; }
+  #center #composer .pf-left > :has(> #gear-btn) { grid-area: 5 / 2; }
+  #center #composer .env-local { grid-area: 5 / 3; }
+  #center #composer .env-tray > :has(> #project-btn) { grid-area: 5 / 4; }
+  #center #composer .env-tray > :has(> #worktree-btn) { grid-area: 5 / 5; }
+  #center #composer .pf-left > :has(> #model-btn) { grid-area: 5 / -7; }
+  #center #composer .pf-right > :has(> #shield-btn) { grid-area: 5 / -6; }
+  #center #composer #ctx-ring { grid-area: 5 / -5; }
+  #center #composer #dictate-btn { grid-area: 5 / -4; }
+  #center #composer #mic-btn { grid-area: 5 / -3; }
+  #center #composer #send-btn { grid-area: 5 / -2; }
+  #center #composer .menu.pop-up {
+    bottom: calc(var(--slot) + 14px) !important; left: 6px; right: auto; width: max-content;
+    min-width: min(238px,100% - 12px) !important; max-width: calc(100% - 12px);
+    max-height: min(46dvh,390px); overflow-y: auto; overflow-x: hidden; z-index: 9;
+  }
+  #center #composer :is(#menu-shield,#menu-model) { left: auto; right: 6px; }
+  #center #composer #menu-shield { width: min(344px,100% - 12px); }
+  #center #composer .menu.pop-up .seg { display: flex; flex-wrap: wrap; }
+  #center #composer .menu.pop-up .mi { height: auto; }
+  #center #composer .status-line[data-default=true] { display: none; }
+  #center #composer .compact-warning:not(:empty) {
+    display: flex; align-items: center; gap: 6px; padding: 5px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere;
+  }
+  #center #composer :is(.env-item,.quiet-ctrl,#ctx-ring,.circle-send):focus-visible {
+    outline: 2px solid var(--vc-accent-ink); outline-offset: -1px;
+  }
+  #center #composer:not(:has(.menu.open)) :is(.env-item,.quiet-ctrl,#ctx-ring,.circle-send)[title]:focus-visible::after {
+    content: attr(title); position: absolute; bottom: calc(var(--slot) + 16px); left: 7px; width: max-content;
+    max-width: calc(100% - 14px); background: var(--card); color: var(--text); padding: 7px 10px; border: 1px solid var(--line-2);
+    border-radius: 8px; pointer-events: none; overflow-wrap: anywhere; white-space: normal; text-align: left;
+    font: 450 13px/1.45 var(--font); z-index: 8;
+  }
+  #center #composer:not(:has(.menu.open)) :is(.pf-right [title],#model-btn):focus-visible::after { right: 7px; left: auto; }
+}
+
+@container chat (max-width: 399px) {
+  #center #composer .composer-box {
+    --slot: clamp(27px,10cqi,40px);
+    grid-template-columns: repeat(2,var(--slot)) minmax(0,1fr) repeat(6,var(--slot));
+  }
+  #center #composer .env-local { grid-area: 1 / 1; }
+  #center #composer .env-tray > :has(> #project-btn) { grid-area: 1 / 2; }
+  #center #composer .env-tray > :has(> #worktree-btn) { grid-area: 1 / 3 / 2 / 5; width: var(--slot); justify-self: start; }
+  #center #composer #env-chips { grid-area: 2 / 1 / 3 / -1; }
+  #center #composer #mode-pill { grid-area: 3 / 1 / 4 / -2; }
+  #center #composer #duet-stop { grid-area: 3 / -2 / 4 / -1; }
+  #center #composer #prompt { grid-area: 4 / 1 / 5 / -1; }
+}

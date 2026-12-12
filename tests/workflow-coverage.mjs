@@ -65,6 +65,7 @@ try {
     "fetch('/api/review/revise', { method:'PUT' });",
     "acts[dynamic] = () => {};",
     "window.ononline = () => {};",
+    "new ResizeObserver(() => {});",
     "document.createElement('textarea');",
     "const link = '<a href=\"/fixture\">Review</a>';",
   ].join("\n"));
@@ -79,7 +80,8 @@ try {
   for (const message of ["Unmapped actions unmapped-probe", "unknown action unknown-probe",
     "Unmapped fields probe.ts input", "Unmapped fields probe.ts creates textarea",
     "Unmapped fields probe.ts a", "Unmapped events probe.ts document probe-event",
-    "Unmapped callbacks probe.ts window.ononline", "Unmapped settings probe.setting",
+    "Unmapped callbacks probe.ts window.ononline", "Unmapped callbacks probe.ts new ResizeObserver",
+    "Unmapped settings probe.setting",
     "Unmapped commands", "Missing or renamed settings", "Missing or renamed commands",
     "Duplicate command or alias /probe", "needs a literal action identifier",
     "Unmapped requests probe.ts POST /api/fleet/probe", "has no matching server route for PUT /api/review/revise",

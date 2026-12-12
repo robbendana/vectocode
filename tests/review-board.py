@@ -184,6 +184,10 @@ def run(home, url, options):
         with urlopen(url+f"/api/artifacts/{mockup['id']}/raw") as response:
             csp=response.headers["Content-Security-Policy"]
             assert "allow-scripts" not in csp and "default-src 'none'" in csp and "sandbox" in csp
+        assert mockup.get("reviewCopy") is True
+        selected_copy=next(a for a in api("artifacts?project_id="+pid)["artifacts"] if a["id"]==mockup["id"])
+        assert selected_copy.get("reviewCopy") is True
+        assert selected_copy["worktree"] == "main"
         open_item(mockup)
         click("board-region")
         surface=p.locator(".rb-hit")
@@ -348,6 +352,11 @@ def run(home, url, options):
         expect(p.locator("#prompt")).to_have_value(draft)
         assert not api(f"threads/{tid}/runs")["runs"]
         print("PASS · Explicit preparation leaves an unsent request and protects existing drafts.",flush=True)
+        # A quick scroll from the web thumbnail to the next asset used to
+        # deliver the click to the old iframe location in Chromium.
+        thumbnail=p.locator(".review-current .stage-frame")
+        expect(thumbnail).to_have_css("pointer-events","none")
+        expect(thumbnail).to_have_attribute("sandbox","")
         if rendered:
             open_item(rendered[-1])
             expect(p.locator(".rb-asset")).to_be_visible()

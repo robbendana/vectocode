@@ -3251,5 +3251,41 @@
     "fields": [
       "reply-editor.ts textarea id=\"reply-note\""
     ]
+  },
+  "project-summary": {
+    "title": "Check what the active project needs",
+    "check": "Open the current project summary. Verify the project and computer, checkout, open work, saved outputs, attached sources and environment. Navigate from a relevant entry, then switch conversations or clear the project. The previous scope must not follow. Check Escape and keyboard focus.",
+    "actions": [
+      "summary-open",
+      "workspace-summary"
+    ],
+    "controls": [
+      "summary.ts summary-open",
+      "summary.ts workspace-summary"
+    ],
+    "events": [
+      "summary.ts document focusin",
+      "summary.ts document keydown",
+      "summary.ts document pointerdown",
+      "summary.ts on changes",
+      "summary.ts on connector-access",
+      "summary.ts on event",
+      "summary.ts on nav",
+      "summary.ts window focus",
+      "summary.ts window resize"
+    ],
+    "callbacks": [
+      "summary.ts new ResizeObserver"
+    ],
+    "requests": [
+      "summary.ts GET /api/projects/{}/diff"
+    ]
+  },
+  "compact-center": {
+    "title": "Use chat alongside expanded tools",
+    "check": "Open a long answer. Resize the center pane with Browser or Review visible. Check the current project, working copy, mode, model, permissions and context remain readable or discoverable by keyboard. Expand Browser, restore the center pane and confirm the same draft, selection, menus and run controls.",
+    "callbacks": [
+      "composer.ts new ResizeObserver"
+    ]
   }
 }

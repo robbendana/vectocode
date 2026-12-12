@@ -1,0 +1,58 @@
+/* This popover sits outside the scrolling and resizable panes. */
+.thread-head button.thread-summary {
+  display: inline-flex; justify-content: center; align-items: center;
+  flex: none; width: 32px; height: 32px; padding: 0; border-radius: 7px;
+}
+.thread-head:not(:has(.thread-branch)) .thread-summary { margin-left: auto; }
+.thread-head button.thread-summary[aria-expanded="true"] {
+  color: var(--text); background: var(--rail-active);
+}
+#workspace-summary {
+  position: fixed; z-index: 78; box-sizing: border-box;
+  width: min(352px, 100vw - 16px); padding: 3px 15px;
+  overflow: auto; overscroll-behavior: contain;
+  color: var(--text); background: var(--composer);
+  border: 1px solid var(--line-2); border-radius: 12px;
+  box-shadow: 0 14px 42px #0004, 0 2px 8px #0002;
+  font-size: var(--workspace-size); line-height: 1.32;
+  letter-spacing: -.012em; font-variant-numeric: tabular-nums;
+  scrollbar-width: thin; scrollbar-color: var(--line-3) transparent;
+}
+#workspace-summary section { padding-block: 9px; }
+#workspace-summary section + section { border-top: 1px solid var(--rail-rule); }
+#workspace-summary header {
+  min-height: 26px; display: flex; align-items: center;
+  justify-content: space-between; gap: 8px; margin-bottom: 2px;
+}
+#workspace-summary h3 {
+  display: flex; align-items: baseline; gap: 7px; margin: 0;
+  font-size: inherit; line-height: 1.35; font-weight: 570; color: var(--text);
+}
+#workspace-summary button {
+  border: 0; background: transparent; border-radius: 6px; box-shadow: none;
+  font: inherit; color: var(--text-2); text-align: left; letter-spacing: inherit;
+  display: flex; gap: 10px; align-items: center; cursor: pointer;
+}
+#workspace-summary .ws-row {
+  min-height: 32px; width: calc(100% + 14px); padding: 5px 7px; margin-inline: -7px;
+}
+#workspace-summary header button {
+  min-height: 26px; gap: 4px; padding: 3px 6px; margin-right: -6px;
+  color: var(--text-2); font-size: calc(1em - 1px);
+}
+#workspace-summary button:is(:hover, :focus-visible) { color: var(--text); background: var(--interaction); }
+#workspace-summary button:focus-visible { outline: 2px solid var(--vc-accent-ink, var(--vecto)); outline-offset: -2px; }
+#workspace-summary svg { color: var(--text-3); flex: none; }
+#workspace-summary .ell { min-width: 0; }
+#workspace-summary .ws-row .ell { flex: 1; }
+#workspace-summary :is(small, .ws-empty) { font-size: calc(1em - 1px); font-weight: 400; color: var(--text-3); }
+#workspace-summary .ws-row small { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+#workspace-summary .ws-empty { padding-block: 5px; }
+#workspace-summary .ws-pos { color: var(--green); }
+#workspace-summary .ws-neg { color: var(--red); }
+#workspace-summary .ws-focus { color: var(--amber, var(--text)); }
+@media (max-width: 860px), (pointer: coarse) {
+  .thread-head button.thread-summary { width: 38px; height: 38px; }
+  #workspace-summary .ws-row { min-height: 40px; }
+  #workspace-summary header button { min-height: 36px; }
+}

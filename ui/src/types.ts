@@ -27,7 +27,7 @@ export interface Quota {
   inference?: { asOf: string; lastDay: ProviderUsage[]; all: ProviderUsage[] } | null;
 }
 export interface CommandItem { name: string; aliases: string[]; category: string; args: string; description: string; source?: string; filePath?: string }
-export interface Artifact { id: string; title: string; kind: string; path?: string; content?: string; createdAt?: string; threadId?: string; projectId?: string; status?: "pending" | "approved" | "changes_requested" | "rejected"; version?: number; previewUrl?: string | null }
+export interface Artifact { id: string; title: string; kind: string; reviewCopy?: boolean; worktree?: string | null; path?: string; content?: string; createdAt?: string; threadId?: string; projectId?: string; status?: "pending" | "approved" | "changes_requested" | "rejected"; version?: number; previewUrl?: string | null }
 export type CommentKind = "thread_quote" | "file_selection" | "diff_hunk" | "artifact_pin" | "artifact_note";
 export interface ReviewAnchor { page?: number; paragraph?: number; startMs?: number; endMs?: number; durationMs?: number; region?: number[] }
 export interface ReviewComment {

@@ -39,6 +39,19 @@ async function refreshUsage(force: boolean): Promise<void> {
   emit("chat-context");
 }
 
+// Read the engine's assignment policy only. Opening a summary or Context
+// must never start a connector, ask a provider or infer a live connection.
+export async function readAccess(): Promise<ConnectorReport | null> {
+  const query = q({ project_id: state.projectId, thread_id: state.threadId, provider: provider(), model: state.model });
+  const report = await tryGet<ConnectorReport | null>(`/api/extensions/access${query}`, null);
+  if (!Array.isArray(report?.entries)) return null;
+  // Unsaved chats have no persisted Shield for the engine to check yet.
+  const entries = report.entries.map((entry) => state.shield === "Plan" && entry.kind !== "builtin" &&
+    (entry.state === "allowed" || entry.state === "configured")
+    ? { ...entry, state: "blocked" as const, detail: "Plan mode blocks external tools." } : entry);
+  return { ...report, entries };
+}
+
 async function refreshAccess(force: boolean): Promise<void> {
   if (state.view !== "chat" || state.rpTab !== "context" || !state.rpOpen) { access = undefined; return; }
   const key = accessScope();
@@ -46,10 +59,9 @@ async function refreshAccess(force: boolean): Promise<void> {
   const request: NonNullable<typeof access> = { scope: key };
   access = request;
   emit("chat-context");
-  const query = q({ project_id: state.projectId, thread_id: state.threadId, provider: provider(), model: state.model });
-  const report = await tryGet<ConnectorReport | null>(`/api/extensions/access${query}`, null);
+  const report = await readAccess();
   if (access !== request || accessScope() !== key) return;
-  request.data = Array.isArray(report?.entries) ? report : null;
+  request.data = report;
   emit("chat-context");
 }
 
@@ -144,10 +156,7 @@ const stateLabels = { allowed: "Allowed", configured: "Configured", blocked: "Bl
 export function connectorHtml(): string {
   const report = access?.scope === accessScope() ? access.data : undefined;
   const route = [report?.provider || provider(), report?.model || state.model].filter(Boolean).join(" · ");
-  // Unsaved chats have no persisted Shield for the engine to check yet.
-  const entries = (report?.entries ?? []).map((entry) => state.shield === "Plan" && entry.kind !== "builtin" &&
-    (entry.state === "allowed" || entry.state === "configured")
-    ? { ...entry, state: "blocked" as const, detail: "Plan mode blocks external tools." } : entry);
+  const entries = report?.entries ?? [];
   const empty = report === undefined ? "Checking connector access…" : !report ? "Access unavailable. Refresh to check again." : "No connectors found for this model.";
   return `<section class="rp-sec ctx-connectors" data-testid="context-connectors">
     <div class="ctx-h"><span>Connectors</span><button class="btn-ghost btn-sm" data-act="open-ext" data-tab="access" aria-label="Manage model access">Manage</button></div>

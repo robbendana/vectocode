@@ -589,6 +589,7 @@ const ES: Record<string, string> = {
   "Panel": "Panel",
   "View": "Vista",
   "Open Settings": "Abrir ajustes",
+  "Files and commands use this computer. The model may run elsewhere.": "Los archivos y comandos usan este equipo. El modelo puede ejecutarse en otro lugar.",
   "Start voice with microphone": "Iniciar voz con el micrófono",
   "The engine did not confirm the chat change.": "El motor no confirmó el cambio del chat.",
   "The engine did not return the saved comment.": "El motor no devolvió el comentario guardado.",

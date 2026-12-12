@@ -3219,8 +3219,10 @@ async fn get_artifacts(
         .db
         .with(|c| {
             let mut stmt = c.prepare(
-                "SELECT id, project_id, thread_id, title, kind, path, content, preview_url, status, version, created_at
-                 FROM artifacts ORDER BY created_at DESC",
+                "SELECT id, project_id, thread_id, title, kind, path, content, preview_url, status, version, created_at,
+                        EXISTS(SELECT 1 FROM review_versions r WHERE r.artifact_id = a.id AND r.version = a.version),
+                        (SELECT r.worktree FROM review_versions r WHERE r.artifact_id = a.id AND r.version = a.version)
+                 FROM artifacts a ORDER BY created_at DESC",
             )?;
             let mut rows = stmt
                 .query_map([], |r| {
@@ -3236,7 +3238,9 @@ async fn get_artifacts(
                         "previewUrl": if preview_url.is_empty() { Value::Null } else { Value::String(preview_url) },
                         "status": r.get::<_, String>(8)?,
                         "version": r.get::<_, i64>(9)?,
-                        "createdAt": ts_to_iso(r.get::<_, i64>(10)?)
+                        "createdAt": ts_to_iso(r.get::<_, i64>(10)?),
+                        "reviewCopy": r.get::<_, bool>(11)?,
+                        "worktree": r.get::<_, Option<String>>(12)?
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

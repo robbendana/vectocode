@@ -1672,9 +1672,22 @@ class Workbench(unittest.TestCase):
         expect(self.prompt).to_have_value("First private note")
         self.assertEqual(self.prompt.evaluate("el => [el.selectionStart, el.selectionEnd]"), [2, 7])
         expect(p.locator("#env-chips")).to_be_empty()
+        # The first sample chat uses Fleet. A blocked launch must keep its
+        # draft, and switching to a mode that accepts demo turns must keep it too.
+        expect(p.locator("#gear-btn")).to_contain_text("VectoFleet")
         self.action("send").click()
+        expect(p.locator("#toasts")).to_contain_text("Demo mode cannot start a team")
+        expect(self.prompt).to_have_value("First private note")
+        p.locator("#gear-btn").click()
+        p.locator('#menu-gear [data-act="pick-gear"][data-id="Quick"]').click()
+        expect(p.locator("#gear-btn")).to_contain_text("VectoSpark")
+        expect(self.prompt).to_have_value("First private note")
+        self.action("send").click()
+        expect(p.get_by_text("Got it. Finished in demo streaming mode.", exact=True)).to_be_visible()
         expect(self.prompt).to_have_value("")
         self.choose("thr_d2")
+        expect(self.prompt).to_have_value("Second private note")
+        expect(p.locator("#env-chips")).to_contain_text("README")
         self.choose("thr_d1")
         expect(self.prompt).to_have_value("")
 
@@ -3585,6 +3598,192 @@ class Workbench(unittest.TestCase):
         expect(p.locator("#reply-note")).to_be_editable()
         self.assertEqual([0,0],p.evaluate("[grants.length,recStarts]"))
         self.assertFalse(any(path.endswith("/runs") for path,_ in posts))
+
+    def compact_fixture(self, *, long_labels=False):
+        p=self.page
+        p.set_default_timeout(18000)
+        expect.set_options(timeout=16000)
+        p.set_viewport_size(dict(width=1920,height=1154))
+        p.add_init_script("""localStorage.setItem("vc.sbWidth","479")
+        localStorage.setItem("vc.rpWidth","912")
+        localStorage.setItem("vc.rpTab",JSON.stringify("browser"))
+        localStorage.setItem("vc.rpManual","1")""")
+        branch="recovery/restore-previous-checkpoint-after-reconnecting"
+        model="claude-sonnet-4-6"
+        messages=[dict(id="question",role="user",threadId="a",kind="chat",
+                       content="What happens when the desktop app reconnects midway through a task?",
+                       createdAt="2026-12-01T18:00:00Z"),
+                  dict(id="answer",role="assistant",threadId="a",kind="chat",
+                       content="The saved checkpoint is intact. The app opens the same working copy, but **the retry count resets** after reconnecting.\n\n"
+                               "I’ll keep the original count and test two consecutive reconnects.",
+                       createdAt="2026-12-01T18:00:02Z"),
+                  dict(id="again",role="user",threadId="a",kind="chat",
+                       content="Check that keyboard focus also returns to the interrupted task.",
+                       createdAt="2026-12-01T18:00:04Z")]
+        runs=[dict(id="run-checkpoints",threadId="a",gear="Quick",provider="claude",model=model,
+                   status="completed",finalMessageId="answer",elapsedMs=4200,workerEvents=[],
+                   toolEvents=[dict(name="Read",status="done",detail="desktop/recovery/Checkpoint.ts")],
+                   outputText="The checkpoint file is readable.",startedAt="2026-12-01T18:00:01Z"),
+              dict(id="run-reconnect",threadId="a",gear="Quick",provider="claude",model=model,
+                   status="running",startedAt="2026-12-01T18:00:05Z",
+                   workerEvents=[dict(worker="Recovery",provider="claude",worktree=branch,
+                                      summary="Reading the interrupted task",status="running")],
+                   toolEvents=[dict(name="Read",detail="desktop/recovery/components/ResumeInterruptedRun.tsx",status="done"),
+                               dict(name="Find",detail="restoreKeyboardFocus in desktop/recovery/handlers",status="done"),
+                               dict(name="Test",detail="recovery/desktop/specs/restores-the-previous-task-after-reconnecting.spec.ts",status="running")],
+                   outputText="Checking which element regains focus after the second reconnect.")]
+        threads=[dict(id="a",title="Recover interrupted runs",projectId="one",worktree="safe-copy",
+                      provider="claude",model=model,gear="Quick",shieldMode="Balanced",status="running"),
+                 dict(id="b",title="Test the desktop layout",projectId="one",worktree="main",gear="Quick")]
+        routes={"/api/projects":{"projects":[dict(id="one",name="VectoCode Desktop")]},
+                "/api/projects/one/worktrees":{"worktrees":[dict(name="main",branch="main",isMain=True),
+                      dict(name="safe-copy",branch=branch,isMain=False)]},
+                "/api/threads/a/messages":{"messages":messages},
+                "/api/threads/a/runs":{"runs":runs},
+                "/api/threads/a/context":dict(tokenCount=32000,tokenBudget=128000,
+                    budgetSource="model_option",usageSource="estimated",activeWorktree="safe-copy"),
+                "/api/browser/live/status":dict(running=False,chromiumAvailable=True,url="http://localhost:3000",
+                                              width=1000,height=840,title="",visible=False)}
+        if long_labels:
+            long="interrupted-recovery-"*14
+            threads[0].update(title=long,model="local:"+long,shieldMode="Full Auto")
+            routes["/api/projects"]["projects"][0]["name"]=long
+            routes["/api/projects/one/worktrees"]["worktrees"][1]["branch"]=long
+            runs[1]["workerEvents"][0].update(worker=long,provider=long,summary=long)
+            runs[1]["toolEvents"][0].update(name=long,detail=long)
+            runs[1]["outputText"]="checkpoint-"+long*24
+            messages[1]["content"]+="\n\n```text\n"+long+"\n```"
+        posts=self.fixture(routes,threads=threads)
+        self.choose("a")
+        self.action("rp-tab",'[data-tab="browser"]').click()
+        expect(p.locator("#brw-url")).to_be_visible()
+        expect(p.locator(".live-tool-row:visible")).to_have_count(3)
+        self.prompt.fill("Keep the working copy unchanged while you check the retry.")
+        p.mouse.move(40,1100)
+        p.wait_for_timeout(300)
+        return routes,posts
+
+    def split_widths(self):
+        return self.page.evaluate("['sidebar','center','rp'].map(id=>document.getElementById(id).offsetWidth)")
+
+    def compact_shot(self,name):
+        if directory:=os.environ.get("VC_SPLIT_SHOTS"):
+            self.page.mouse.move(330,690)
+            self.page.wait_for_timeout(250)
+            self.page.screenshot(path=os.path.join(directory,name+".png"),animations="disabled")
+
+    def drag_separator(self, selector, x):
+        p=self.page
+        r=p.locator(selector).bounding_box()
+        p.mouse.move(r["x"]+r["width"]/2,r["y"]+100)
+        p.mouse.down()
+        p.mouse.move(x,r["y"]+100,steps=6)
+        p.mouse.up()
+
+    def assert_compact_bounds(self):
+        p=self.page
+        expect(p.locator("#gear-label")).to_be_hidden()
+        expect(p.locator("#selected-model")).to_be_hidden()
+        expect(p.locator("#shield-label")).to_be_hidden()
+        # All actions retain focusable real controls. Menus and long output
+        # scroll inside their own viewports, never widening the chat.
+        failures=p.evaluate("""()=>{
+          const parent=document.getElementById('center').getBoundingClientRect()
+          const issues=[]
+          for (const selector of ['.thread-head','.thread-scroll','.composer-box','.live-run-body','.live-wk','.live-tool-row']) {
+            for (const n of document.querySelectorAll('#center '+selector)) {
+              if(n.scrollWidth>n.clientWidth+1) issues.push([selector,n.scrollWidth,n.clientWidth])
+            }
+          }
+          const summary=document.querySelector('.thread-head .thread-summary')
+          const box=summary?.getBoundingClientRect()
+          if(!box||box.width<28||box.left<parent.left||box.right>parent.right||!summary.getAttribute('aria-label'))issues.push('summary button')
+          const labels=['#menu-attach','#gear-btn','.env-local','#project-btn','#worktree-btn','#model-btn','#shield-btn','#ctx-ring','#dictate-btn','#mic-btn','#send-btn']
+          const rects=labels.map(sel=>{
+            const control=document.querySelector(sel)
+            const n=sel==='#menu-attach'?control.previousElementSibling:control
+            const r=n.getBoundingClientRect()
+            if(r.left<parent.left-1||r.right>parent.right+1||r.width<24||r.height<24||
+              !n.getAttribute('aria-label')||!n.title||!n.querySelector('svg')?.getBoundingClientRect().width) issues.push([sel,parent.width,r.width,r.height,r.x,r.y,n.title])
+            return r
+          })
+          for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){
+            const a=rects[i],b=rects[j]
+            if(a.right>b.left+.5&&b.right>a.left+.5&&a.top<b.bottom-.5&&b.top<a.bottom-.5)issues.push([labels[i],labels[j]])
+          }
+          if(parent.width>=400 && new Set(rects.map(r=>Math.round(r.y))).size!==1)issues.push('wrapped toolbar')
+          return issues
+        }""")
+        self.assertEqual([],failures)
+
+    def test_compact_split_composer_and_full_browser_restore(self):
+        p=self.page
+        routes,posts=self.compact_fixture()
+        draft=self.prompt.input_value()
+        self.assertEqual([479,529,912],self.split_widths())
+        self.assert_compact_bounds()
+        self.assertLess(p.locator(".composer-box").bounding_box()["height"],130)
+        font=p.locator(".lead-text").first.evaluate("el=>getComputedStyle(el).fontSize")
+        self.compact_shot("after-529")
+        self.drag_separator("#rp-resizer",450)
+        narrow=self.split_widths()
+        self.assertEqual([479,410,1031],narrow)
+        self.assert_compact_bounds()
+        expect(self.prompt).to_have_value(draft)
+        self.assertLess(p.locator(".composer-box").bounding_box()["height"],140)
+        self.compact_shot("after-max")
+        self.action("toggle-rp-expand").click()
+        self.assertEqual([0,0,1920],self.split_widths())
+        expect(p.locator("#brw-url")).to_have_value("http://localhost:3000")
+        self.compact_shot("after-full")
+        p.keyboard.press("Escape")
+        self.assertEqual(narrow,self.split_widths())
+        expect(self.prompt).to_have_value(draft)
+        self.assert_compact_bounds()
+        self.compact_shot("after-return")
+        p.locator("#rp-resizer").dblclick()
+        self.assertEqual([479,881,560],self.split_widths())
+        expect(p.locator("#gear-label")).to_be_visible()
+        expect(p.locator("#selected-model")).to_be_visible()
+        self.assertEqual(font,p.locator(".lead-text").first.evaluate("el=>getComputedStyle(el).fontSize"))
+        expect(self.prompt).to_have_value(draft)
+        self.compact_shot("after-reset")
+        self.drag_separator("#rp-resizer",1916)
+        self.assertEqual([479,1141,300],self.split_widths())
+        self.drag_separator("#sb-resizer",25)
+        self.assertEqual([208,1412,300],self.split_widths())
+        self.drag_separator("#sb-resizer",785)
+        self.assertEqual([500,1120,300],self.split_widths())
+        self.drag_separator("#rp-resizer",500)
+        self.assertEqual([500,410,1010],self.split_widths())
+        self.assert_compact_bounds()
+        self.assertEqual([],posts)
+
+    def test_compact_long_output_keyboard_and_menus(self):
+        p=self.page
+        routes,posts=self.compact_fixture(long_labels=True)
+        expect(p.locator(".compact-warning")).to_contain_text("Full Auto")
+        expect(p.locator("#shield-btn")).to_have_attribute("data-shield","Full Auto")
+        draft=self.prompt.input_value()
+        for width in (1920,1120,910,861,390,320):
+            p.set_viewport_size(dict(width=width,height=824))
+            p.wait_for_timeout(100)
+            self.assert_compact_bounds()
+            for mode in ("project","worktree","model","shield"):
+                trigger=p.locator("#"+mode+"-btn")
+                trigger.focus()
+                p.keyboard.press("Enter")
+                menu=p.locator("#menu-"+mode)
+                expect(menu).to_be_visible()
+                self.assertTrue(menu.evaluate("""m=>{
+                    const b=m.getBoundingClientRect(), c=document.querySelector('#center').getBoundingClientRect()
+                    return b.x>=c.x-1&&b.right<=c.right+1&&b.y>=0&&b.bottom<=innerHeight+1&&m.scrollWidth<=m.clientWidth+1
+                }"""),(width,mode,menu.bounding_box()))
+                p.keyboard.press("Escape")
+                expect(trigger).to_be_focused()
+            expect(self.prompt).to_have_value(draft)
+            expect(p.locator("#shield-btn")).to_have_attribute("data-shield","Full Auto")
+        self.assertEqual([],posts)
 
     def test_platinum_voice_dock(self):
         p = self.page

@@ -109,6 +109,13 @@ One row per request. **Active** means a requirement under implementation or veri
 
 | ID | State | Requirement | Check before closing |
 | --- | --- | --- | --- |
-| B05 | Checkpoint | Preserve the complete Platinum UI, source, assets, screenshots, interaction examples and reconstruction steps in Git. | Compare the verified Git tree and its UI inventory with the committed checkpoint. Check the reference manifest and replay both examples. |
-| B06 | Approved | The numbered pin editor, compact comments rail and before/after voice revision are the approved Review direction. | Check visibility, pin offset, draft recovery, screen edges, and voice destination on the current build. |
-| Q06 | Checkpoint | Preserve progress on a separate GitHub checkpoint branch. Leave the default branch unchanged. | Verify the remote commit, source tree, queue and reference files. Keep evidence from different builds separate. |
+| B05 | Checkpoint | Preserve the complete Platinum UI, assets, source, screenshots, interaction examples and reconstruction steps in Git. | Recheck the Git tree, source inventory and both examples after every change. |
+| B06 | Approved | Retain numbered point and region pins, compact comments, voice corrections, version comparison and inline typed or spoken replies with batch feedback. | Test narrow views, approvals, stale notes, focus, keyboard and privacy. |
+| Q06 | Checkpoint | Keep important progress on an isolated GitHub branch for continuation in another editor. Preserve main. | Pull back the exact commit and verify its tree before making claims about the backup. |
+
+## Layout
+
+| ID | State | Requirement | Check before closing |
+| --- | --- | --- | --- |
+| B07 | Active | As the right pane widens, keep the chat readable. At the tightest split, show compact icons around the central composer with room for typing. Keep conversation text readable and long activity content inside the center. | Check the 529-pixel center reference, both extremes, full-screen and return with the draft, the controls, keyboard names and normal widths intact. |
+| B08 | Active | Offer a contextual summary dropdown in the header. Group working copies and changes, outputs, agents, sources and available environments. Use real state and clearly identify the active scope. | Test the right chat, nested projects, stale responses, keyboard dismissal, navigation to each section, empty data and the maximum split. Keep private data and credentials out of the menu. |

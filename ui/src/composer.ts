@@ -22,6 +22,7 @@ import { consumeOptions, modeFor, modeOptions, validGear } from "./modes";
 import { previewFleet, showWorkingModes } from "./fleet";
 import { openRunPlan } from "./verification";
 import { prepareMediaSend } from "./media-share";
+import { translated as tr } from "./i18n";
 
 type ModeOption<T> = { id: T; label: string; glyph: string; d: string; note?: string };
 const SHIELDS: ModeOption<Shield>[] = [
@@ -191,13 +192,13 @@ export function buildComposer(): HTMLElement {
     <div class="steer-banner" id="steer-banner" role="status"></div>
     <div class="composer-box">
       <div class="env-tray" id="env-tray">
-        <span class="env-item env-local" title="Everything runs on your own computer. Nothing is hosted for you.">${icon("monitor", 13)}<span class="lbl">This Computer (Local)</span></span>
+        <span class="env-item env-local" tabindex="0" aria-label="This Computer (Local)" title="Files and commands use this computer. The model may run elsewhere.">${icon("monitor", 13)}<span class="lbl">This Computer (Local)</span></span>
         <span class="env-sep" aria-hidden="true"></span>
-        <span class="pf-menu-host"><button class="env-item" id="project-btn" data-act="menu" data-menu="project" aria-haspopup="menu" aria-expanded="false" aria-label="Choose project folder">${icon("folder", 13)}<span class="ell" id="project-label" style="max-width:140px">No project</span> ${icon("chev", 10, "car")}</button><div class="menu pop-up env-menu" id="menu-project" role="menu" style="bottom:30px;left:0"></div></span>
-        <span class="pf-menu-host"><button class="env-item env-wt mono" id="worktree-btn" data-act="menu" data-menu="worktree" aria-haspopup="menu" aria-expanded="false" aria-label="Choose main folder or safe copy" title="Work in your main folder or a safe copy">${icon("branch", 13)}<span class="ell" id="worktree-label" style="max-width:140px">main</span> ${icon("chev", 10, "car")}</button><div class="menu pop-up env-menu" id="menu-worktree" role="menu" style="bottom:30px;left:0"></div></span>
+        <span class="pf-menu-host"><button class="env-item" id="project-btn" data-act="menu" data-menu="project" aria-haspopup="menu" aria-expanded="false" aria-label="Choose project folder" aria-describedby="project-label">${icon("folder", 13)}<span class="ell" id="project-label" style="max-width:140px">No project</span> ${icon("chev", 10, "car")}</button><div class="menu pop-up env-menu" id="menu-project" role="menu" style="bottom:30px;left:0"></div></span>
+        <span class="pf-menu-host"><button class="env-item env-wt mono" id="worktree-btn" data-act="menu" data-menu="worktree" aria-haspopup="menu" aria-expanded="false" aria-label="Choose main folder or safe copy" aria-describedby="worktree-label" title="Work in your main folder or a safe copy">${icon("branch", 13)}<span class="ell" id="worktree-label" style="max-width:140px">main</span> ${icon("chev", 10, "car")}</button><div class="menu pop-up env-menu" id="menu-worktree" role="menu" style="bottom:30px;left:0"></div></span>
         <span id="env-chips" class="env-chips"></span>
       </div>
-      <button id="duet-stop" type="button" class="btn-sec btn-sm" data-act="duet-stop" hidden>${icon("speakerOff", 14)} Stop reading</button>
+      <button id="duet-stop" type="button" class="btn-sec btn-sm" data-act="duet-stop" aria-label="Stop reading" title="Stop reading" hidden>${icon("speakerOff", 14)} <span>Stop reading</span></button>
       <div class="prompt-box">
         <div class="mode-pill" id="mode-pill">${icon("term", 12)}<span>! Terminal command · runs in your project folder</span></div>
         <label class="sr" for="prompt">Message</label>
@@ -206,7 +207,7 @@ export function buildComposer(): HTMLElement {
           <div class="pf-left">
             <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="attach" aria-haspopup="menu" aria-expanded="false" title="Attach files or insert actions" aria-label="Attach or insert">${icon("plus", 14)}</button><div class="menu pop-up" id="menu-attach" role="menu"></div></span>
             <span class="pf-menu-host"><button class="quiet-ctrl" data-act="working-modes" id="gear-btn" aria-controls="rp-body" aria-expanded="false" aria-label="Choose working mode" aria-describedby="gear-label"></button></span>
-            <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="model" id="model-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Choose AI model and effort"></button><div class="menu pop-up" id="menu-model" role="menu" style="min-width:236px"></div></span>
+            <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="model" id="model-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Choose AI model and effort" aria-describedby="selected-model"></button><div class="menu pop-up" id="menu-model" role="menu" style="min-width:236px"></div></span>
           </div>
           <div class="pf-right">
             <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="shield" id="shield-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Choose Safety Shield"></button><div class="menu pop-up" id="menu-shield" role="menu"></div></span>
@@ -219,6 +220,7 @@ export function buildComposer(): HTMLElement {
         <div class="menu up" id="slash-menu" role="listbox" aria-label="Quick actions"></div>
       </div>
     </div>
+    <div class="compact-warning" role="status"></div>
     <div class="status-line mono" id="status-line" aria-live="off"></div>`;
   ta = $<HTMLTextAreaElement>("#prompt", el)!;
   ta.addEventListener("beforeinput", () => {
@@ -226,6 +228,12 @@ export function buildComposer(): HTMLElement {
   });
   previousDrafts = draftReload(draftSnapshot);
   ta.addEventListener("input", onInput);
+  // Divider changes can wrap or unwrap a draft without an input event.
+  let promptWidth = 0;
+  new ResizeObserver(([entry]) => {
+    const width = entry.contentRect.width;
+    if (width && width !== promptWidth) { promptWidth = width; autosize(); }
+  }).observe(ta);
   ta.addEventListener("keydown", onKey);
   const box = $(".composer-box", el)!;
   box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("drag"); });
@@ -289,6 +297,15 @@ export function renderComposer(): void {
   const rawWt = wt?.branch ?? state.worktree ?? "main";
   if (wtLabel) wtLabel.textContent = missingWorktree() ? `Unavailable · ${rawWt}` : wt?.isMain || rawWt === "main" ? rawWt : `Safe copy · ${rawWt}`;
 
+  $("#project-btn", el)!.title = tr("Choose project folder") + " · " + (projLabel?.textContent ?? "");
+  $("#worktree-btn", el)!.title = tr("Choose main folder or safe copy") + " · " + (wtLabel?.textContent ?? "");
+  const critical = [
+    state.projectId && !proj ? tr("Project unavailable") : "",
+    missingWorktree() ? wtLabel?.textContent : "",
+    state.shield === "Full Auto" ? tr("Full Auto") + " · " + tr("Run tools and make changes without asking.") : ""
+  ].filter(Boolean);
+  $(".compact-warning", el)!.textContent = critical.join(" · ");
+
   const chipsHtml = state.chips.map((c, i) => `<span class="chip ${c.kind === "quote" ? "quote" : ""}" data-chip="${esc(c.value)}" ${c.kind === "quote" ? `title="${esc(c.text ?? "")}"` : ""}><span class="ell">${c.kind === "quote" ? "&ldquo;" + esc(c.label) + "&rdquo;" : esc(c.value)}</span><button data-act="rm-chip" data-i="${i}" aria-label="Remove ${esc(c.value)}">&times;</button></span>`).join("");
   if (chipsHtml !== lastChipsHtml) {
     lastChipsHtml = chipsHtml;
@@ -314,14 +331,19 @@ export function renderComposer(): void {
   const mode = modeFor(state.gear);
   const gearButton = $("#gear-btn", el)!;
   gearButton.dataset.gear = state.gear;
+  gearButton.title = tr("Choose working mode") + " · " + (mode?.label ?? state.gear);
   gearButton.setAttribute("aria-expanded", String(state.rpOpen && state.rpTab === "work" && state.workPage === "modes"));
   gearButton.innerHTML = `${icon(mode?.glyph ?? "quick", 16, "mode-icon")}<span id="gear-label">${esc(mode?.label ?? state.gear)}</span> ${icon("chev", 11, "car")}`;
   const effRaw = state.effort || "medium";
   const eff = effRaw[0].toUpperCase() + effRaw.slice(1);
   const modelLabel = modelDisplayLabel(state.model);
-  $("#model-btn", el)!.innerHTML = `<span class="ell" style="max-width:170px" title="${esc(state.model)}">${esc(modelLabel)} · ${esc(eff)}</span> ${icon("chev", 10, "car")}`;
+  const modelButton = $("#model-btn", el)!;
+  modelButton.title = tr("Choose AI model and effort") + " · " + modelLabel + " · " + eff + (state.model === modelLabel ? "" : " · " + state.model);
+  modelButton.innerHTML = `${icon("model", 16, "compact-glyph")}<span class="ell" id="selected-model" style="max-width:170px" title="${esc(state.model)}">${esc(modelLabel)} · ${esc(eff)}</span> ${icon("chev", 10, "car")}`;
   $("#menu-model", el)!.innerHTML = modelGroupsHtml();
   renderModeMenu("shield", SHIELDS, state.shield);
+  const shield = SHIELDS.find(s => s.id === state.shield);
+  $("#shield-btn", el)!.title = [tr("Safety Shield"), tr(shield?.label ?? state.shield), tr(shield?.d ?? "")].filter(Boolean).join(" · ");
   $("#menu-attach", el)!.innerHTML = `<button class="mi" data-act="attach-files"><span class="nm">+ Attach files or images...</span><span class="ds">Browse PC</span></button><button class="mi" data-act="ins" data-ch="@"><span class="nm">@ Pick a project file or helper</span><span class="ds">Mention</span></button><button class="mi" data-act="ins" data-ch="/"><span class="nm">/ Quick actions</span><span class="ds">Commands</span></button>`;
 
   renderContextButton($("#ctx-ring", el)!);
@@ -343,6 +365,8 @@ export function renderComposer(): void {
     const raw = String(effectiveByKey("statusLine") ?? "").trim();
     sl.hidden = !raw;
     sl.textContent = raw ? expandStatusLine(raw) : "";
+    sl.title = sl.textContent;
+    sl.dataset.default = String(raw === "{branch} | {gear} | {shield} | {contextPct}%");
   }
 }
 
