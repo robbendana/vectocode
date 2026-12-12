@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="VectoCode Pulse Monolith emblem on obsidian tile">
+  <defs>
+    <radialGradient id="pmBg" cx="50%" cy="46%" r="72%">
+      <stop offset="0%" stop-color="#221D16" />
+      <stop offset="48%" stop-color="#141720" />
+      <stop offset="100%" stop-color="#090A0D" />
+    </radialGradient>
+    <radialGradient id="pmGlow" cx="50%" cy="52%" r="48%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.32" />
+      <stop offset="65%" stop-color="#F59E0B" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="pmRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#94A3B8" stop-opacity="0.7" />
+      <stop offset="50%" stop-color="#475569" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.55" />
+    </linearGradient>
+    <linearGradient id="pmLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="52%" stop-color="#CBD5E1" />
+      <stop offset="100%" stop-color="#64748B" />
+    </linearGradient>
+    <linearGradient id="pmRight" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E2E8F0" />
+      <stop offset="55%" stop-color="#94A3B8" />
+      <stop offset="100%" stop-color="#475569" />
+    </linearGradient>
+    <linearGradient id="pmPulse" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0" />
+      <stop offset="18%" stop-color="#F59E0B" stop-opacity="0.85" />
+      <stop offset="50%" stop-color="#FEF3C7" stop-opacity="1" />
+      <stop offset="82%" stop-color="#F59E0B" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Obsidian tile & ambient glow -->
+  <rect width="512" height="512" rx="96" fill="url(#pmBg)" />
+  <rect width="512" height="512" rx="96" fill="url(#pmGlow)" />
+  <rect x="8" y="8" width="496" height="496" rx="90" fill="none" stroke="url(#pmRim)" stroke-width="6" />
+
+  <!-- Sculpted brushed-platinum V monolith -->
+  <polygon points="108,128 194,128 256,282 256,396" fill="url(#pmLeft)" />
+  <polygon points="404,128 318,128 256,282 256,396" fill="url(#pmRight)" />
+  <!-- Crisp center spine highlight on left edge of apex -->
+  <polygon points="194,128 256,282 246,294 184,128" fill="#64748B" opacity="0.35" />
+
+  <!-- Thin dark cut across center for laser-pulse contrast -->
+  <rect x="148" y="256" width="216" height="18" fill="#0B0E14" opacity="0.68" />
+
+  <!-- Glowing Signal Amber pulse beam slicing across center -->
+  <path d="M 52 266 H 212 L 232 224 L 256 306 L 280 236 L 298 266 H 460" fill="none" stroke="#F59E0B" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" opacity="0.38" />
+  <path d="M 52 266 H 212 L 232 224 L 256 306 L 280 236 L 298 266 H 460" fill="none" stroke="url(#pmPulse)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

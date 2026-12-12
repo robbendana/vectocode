@@ -1,0 +1,846 @@
+{
+  "version": "1.0.0",
+  "schemaId": "vectocode.parity.v1",
+  "description": "Machine-readable settings and slash-command parity specification for VectoCode Phase 1 across Antigravity, Claude Code, and Codex.",
+  "precedenceOrder": [
+    "managed",
+    "cli",
+    "local",
+    "project",
+    "global",
+    "default"
+  ],
+  "settings": [
+    {
+      "key": "model",
+      "scopes": ["global", "project", "local"],
+      "type": "string",
+      "default": "claude-sonnet-4-6",
+      "uiSection": "general",
+      "testId": "setting-model",
+      "mergeStrategy": "override",
+      "description": "Default AI model identifier (e.g. provider:model or model ID)."
+    },
+    {
+      "key": "effort",
+      "scopes": ["global", "project", "local"],
+      "type": "enum",
+      "options": ["low", "medium", "high", "max"],
+      "default": "medium",
+      "uiSection": "general",
+      "testId": "setting-effort",
+      "mergeStrategy": "override",
+      "description": "Reasoning depth for supported providers."
+    },
+    {
+      "key": "shieldMode",
+      "scopes": ["global", "project", "local"],
+      "type": "enum",
+      "options": ["Guarded", "Balanced", "Full Auto", "Plan"],
+      "default": "Balanced",
+      "uiSection": "shield",
+      "testId": "setting-shieldMode",
+      "mergeStrategy": "override",
+      "description": "Safety Shield execution policy."
+    },
+    {
+      "key": "permissions.allow",
+      "scopes": ["global", "project", "local"],
+      "type": "string_array",
+      "default": [],
+      "uiSection": "shield",
+      "testId": "setting-permissions-allow",
+      "mergeStrategy": "concat_dedup",
+      "description": "Explicitly allowed tool or command rules; concatenated and deduplicated across layers."
+    },
+    {
+      "key": "permissions.ask",
+      "scopes": ["global", "project", "local"],
+      "type": "string_array",
+      "default": [],
+      "uiSection": "shield",
+      "testId": "setting-permissions-ask",
+      "mergeStrategy": "concat_dedup",
+      "description": "Tool or command rules that always prompt for confirmation; concatenated and deduplicated across layers."
+    },
+    {
+      "key": "permissions.deny",
+      "scopes": ["global", "project", "local"],
+      "type": "string_array",
+      "default": ["Read(**/.env)", "Read(**/.env.*)", "Bash(rm -rf /*)"],
+      "uiSection": "shield",
+      "testId": "setting-permissions-deny",
+      "mergeStrategy": "concat_dedup",
+      "description": "Explicitly blocked tool or command rules; concatenated and deduplicated across layers."
+    },
+    {
+      "key": "sandbox.enabled",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "shield",
+      "testId": "setting-sandbox-enabled",
+      "mergeStrategy": "override",
+      "description": "Enable OS/worktree boundary sandbox enforcement."
+    },
+    {
+      "key": "sandbox.allowWrite",
+      "scopes": ["global", "project", "local"],
+      "type": "string_array",
+      "default": [],
+      "uiSection": "shield",
+      "testId": "setting-sandbox-allowWrite",
+      "mergeStrategy": "concat_dedup",
+      "description": "Additional writable paths permitted inside sandbox."
+    },
+    {
+      "key": "sandbox.allowedDomains",
+      "scopes": ["global", "project", "local"],
+      "type": "string_array",
+      "default": [],
+      "uiSection": "shield",
+      "testId": "setting-sandbox-allowedDomains",
+      "mergeStrategy": "concat_dedup",
+      "description": "Allowed outbound hostnames inside sandboxed execution."
+    },
+    {
+      "key": "nonWorkspaceFileAccess",
+      "scopes": ["global", "project", "local"],
+      "type": "enum",
+      "options": ["allow", "ask", "deny"],
+      "default": "ask",
+      "uiSection": "shield",
+      "testId": "setting-nonWorkspaceFileAccess",
+      "mergeStrategy": "override",
+      "description": "Policy for reading or writing files outside the active project directory."
+    },
+    {
+      "key": "internetAccess",
+      "scopes": ["global", "project", "local"],
+      "type": "enum",
+      "options": ["allow", "ask", "deny"],
+      "default": "ask",
+      "uiSection": "shield",
+      "testId": "setting-internetAccess",
+      "mergeStrategy": "override",
+      "description": "Outbound HTTP and network policy."
+    },
+    {
+      "key": "browser.allowlist",
+      "scopes": ["global", "project", "local"],
+      "type": "string_array",
+      "default": ["localhost", "127.0.0.1"],
+      "uiSection": "browser",
+      "testId": "setting-browser-allowlist",
+      "mergeStrategy": "concat_dedup",
+      "description": "Allowed domains for automated /browser sessions."
+    },
+    {
+      "key": "browser.downloadsPath",
+      "scopes": ["global", "project", "local"],
+      "type": "string",
+      "default": "",
+      "uiSection": "browser",
+      "testId": "setting-browser-downloadsPath",
+      "mergeStrategy": "override",
+      "description": "Relative or configured download folder for isolated browser sessions."
+    },
+    {
+      "key": "browser.linkHandling",
+      "scopes": ["global", "project", "local"],
+      "type": "enum",
+      "options": ["ask", "internal", "external", "blocked"],
+      "default": "internal",
+      "uiSection": "browser",
+      "testId": "setting-browser-linkHandling",
+      "mergeStrategy": "override",
+      "description": "How clicked links behave in previews and browser tasks."
+    },
+    {
+      "key": "browser.saveHistory",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "browser",
+      "testId": "setting-browser-saveHistory",
+      "mergeStrategy": "override",
+      "description": "Persist isolated browser session history locally."
+    },
+    {
+      "key": "env",
+      "scopes": ["global", "project", "local"],
+      "type": "key_value_map",
+      "default": {},
+      "uiSection": "environment",
+      "testId": "setting-env",
+      "mergeStrategy": "map_merge",
+      "description": "Non-secret runtime environment variables injected into worktree shells and hooks."
+    },
+    {
+      "key": "worktreeInclude",
+      "scopes": ["global", "project", "local"],
+      "type": "string_array",
+      "default": [".env.example", ".nvmrc", ".node-version", ".tool-versions"],
+      "uiSection": "worktrees",
+      "testId": "setting-worktreeInclude",
+      "mergeStrategy": "concat_dedup",
+      "description": "Gitignored safe relative paths copied automatically into newly created worktrees (secret files rejected unless safe example)."
+    },
+    {
+      "key": "sharedCachePaths",
+      "scopes": ["global", "project", "local"],
+      "type": "string_array",
+      "default": [],
+      "uiSection": "worktrees",
+      "testId": "setting-sharedCachePaths",
+      "mergeStrategy": "concat_dedup",
+      "description": "Relative dependency/cache paths shared across worktrees via directory junction or safe copy."
+    },
+    {
+      "key": "hooks.WorktreeCreate",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-WorktreeCreate",
+      "mergeStrategy": "concat_dedup",
+      "description": "Lifecycle commands executed when a new worktree is created."
+    },
+    {
+      "key": "hooks.WorktreeRemove",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-WorktreeRemove",
+      "mergeStrategy": "concat_dedup",
+      "description": "Lifecycle commands executed before a worktree is removed."
+    },
+    {
+      "key": "hooks.Setup",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-Setup",
+      "mergeStrategy": "concat_dedup",
+      "description": "Worktree setup script hooks executed after worktree creation or manual trigger."
+    },
+    {
+      "key": "hooks.SessionStart",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-SessionStart",
+      "mergeStrategy": "concat_dedup",
+      "description": "Lifecycle hooks run when a thread session starts."
+    },
+    {
+      "key": "hooks.PreToolUse",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-PreToolUse",
+      "mergeStrategy": "concat_dedup",
+      "description": "Deterministic hooks executed before tool calls (exit 2 blocks action)."
+    },
+    {
+      "key": "hooks.PostToolUse",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-PostToolUse",
+      "mergeStrategy": "concat_dedup",
+      "description": "Lifecycle hooks executed after tool calls."
+    },
+    {
+      "key": "hooks.PreInvocation",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-PreInvocation",
+      "mergeStrategy": "concat_dedup",
+      "description": "Lifecycle hooks executed before invoking a model adapter."
+    },
+    {
+      "key": "hooks.PostInvocation",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-PostInvocation",
+      "mergeStrategy": "concat_dedup",
+      "description": "Lifecycle hooks executed after a model adapter returns."
+    },
+    {
+      "key": "hooks.Stop",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-Stop",
+      "mergeStrategy": "concat_dedup",
+      "description": "Lifecycle hooks run when an agent run finishes or stops."
+    },
+    {
+      "key": "hooks.CwdChanged",
+      "scopes": ["global", "project", "local"],
+      "type": "hook_array",
+      "default": [],
+      "uiSection": "hooks",
+      "testId": "setting-hooks-CwdChanged",
+      "mergeStrategy": "concat_dedup",
+      "description": "Lifecycle hooks run when active working directory or worktree changes."
+    },
+    {
+      "key": "hooks.disableAllHooks",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": false,
+      "uiSection": "hooks",
+      "testId": "setting-hooks-disableAllHooks",
+      "mergeStrategy": "override",
+      "description": "Emergency switch disabling all lifecycle hooks."
+    },
+    {
+      "key": "autoCompact.enabled",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "context",
+      "testId": "setting-autoCompact-enabled",
+      "mergeStrategy": "override",
+      "description": "Enable automatic context compaction before reaching the window threshold."
+    },
+    {
+      "key": "autoCompact.windowPercent",
+      "scopes": ["global", "project", "local"],
+      "type": "integer",
+      "min": 10,
+      "max": 98,
+      "default": 80,
+      "envVar": "VECTOCODE_AUTO_COMPACT_WINDOW",
+      "uiSection": "context",
+      "testId": "setting-autoCompact-windowPercent",
+      "mergeStrategy": "override",
+      "description": "Percentage of context window that triggers auto-compacting (default 80%)."
+    },
+    {
+      "key": "autoCompact.windowTokens",
+      "scopes": ["global", "project", "local"],
+      "type": "integer_nullable",
+      "min": 4000,
+      "default": null,
+      "envVar": "VECTOCODE_AUTO_COMPACT_WINDOW",
+      "uiSection": "context",
+      "testId": "setting-autoCompact-windowTokens",
+      "mergeStrategy": "override",
+      "description": "Explicit token ceiling for auto-compacting; overrides percentage when set."
+    },
+    {
+      "key": "gitAttribution.enabled",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "git",
+      "testId": "setting-gitAttribution-enabled",
+      "mergeStrategy": "override",
+      "description": "Include AI attribution trailers/footers on commits and PR drafts."
+    },
+    {
+      "key": "gitAttribution.commitTrailer",
+      "scopes": ["global", "project", "local"],
+      "type": "string",
+      "default": "Generated-by: VectoCode",
+      "uiSection": "git",
+      "testId": "setting-gitAttribution-commitTrailer",
+      "mergeStrategy": "override",
+      "description": "Custom trailer appended to commits when git attribution is enabled."
+    },
+    {
+      "key": "gitAttribution.prFooter",
+      "scopes": ["global", "project", "local"],
+      "type": "string",
+      "default": "Prepared locally with VectoCode",
+      "uiSection": "git",
+      "testId": "setting-gitAttribution-prFooter",
+      "mergeStrategy": "override",
+      "description": "Custom footer appended to pull request descriptions."
+    },
+    {
+      "key": "respectGitignore",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "workspace",
+      "testId": "setting-respectGitignore",
+      "mergeStrategy": "override",
+      "description": "Filter @file mentions and file scans using .gitignore rules."
+    },
+    {
+      "key": "autoMemoryEnabled",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "context",
+      "testId": "setting-autoMemoryEnabled",
+      "mergeStrategy": "override",
+      "description": "Automatically extract and recall cross-thread project memory notes."
+    },
+    {
+      "key": "includeGitInstructions",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "git",
+      "testId": "setting-includeGitInstructions",
+      "mergeStrategy": "override",
+      "description": "Include safe Git worktree and checkpoint guidance in system context."
+    },
+    {
+      "key": "cleanupPeriodDays",
+      "scopes": ["global", "project", "local"],
+      "type": "integer",
+      "min": 1,
+      "rejectZero": true,
+      "default": 30,
+      "uiSection": "workspace",
+      "testId": "setting-cleanupPeriodDays",
+      "mergeStrategy": "override",
+      "description": "Retention days before purging stale transcripts and temporary worktree artifacts (0 is rejected)."
+    },
+    {
+      "key": "workspaceDensity",
+      "scopes": ["global"],
+      "type": "enum",
+      "options": ["engineering", "focus"],
+      "default": "engineering",
+      "uiSection": "appearance",
+      "testId": "setting-workspaceDensity",
+      "mergeStrategy": "override",
+      "description": "Workspace layout density: engineering (compact controls) or focus (streamlined view)."
+    },
+    {
+      "key": "keepAwake",
+      "scopes": ["global"],
+      "type": "boolean",
+      "default": false,
+      "uiSection": "appearance",
+      "testId": "setting-keepAwake",
+      "mergeStrategy": "override",
+      "description": "Prevent system sleep while active builds or schedules are running."
+    },
+    {
+      "key": "runInBackground",
+      "scopes": ["global"],
+      "type": "boolean",
+      "default": false,
+      "uiSection": "appearance",
+      "testId": "setting-runInBackground",
+      "mergeStrategy": "override",
+      "description": "Keep local VectoCode server running when window closes."
+    },
+    {
+      "key": "notifications",
+      "scopes": ["global"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "appearance",
+      "testId": "setting-notifications",
+      "mergeStrategy": "override",
+      "description": "Notify on Needs OK approvals, completions, and quota alerts."
+    },
+    {
+      "key": "statusLine",
+      "scopes": ["global", "project"],
+      "type": "string",
+      "default": "{branch} | {gear} | {shield} | {contextPct}%",
+      "uiSection": "appearance",
+      "testId": "setting-statusLine",
+      "mergeStrategy": "override",
+      "description": "Template for bottom status line tokens."
+    },
+    {
+      "key": "cronTz",
+      "scopes": ["global", "project"],
+      "type": "string",
+      "default": "UTC",
+      "uiSection": "schedules",
+      "testId": "setting-cronTz",
+      "mergeStrategy": "override",
+      "description": "IANA timezone used for scheduled cron jobs."
+    },
+    {
+      "key": "ramHeavyBuildCap",
+      "scopes": ["global", "project"],
+      "type": "integer",
+      "min": 1,
+      "max": 16,
+      "default": 2,
+      "autoScale": "ram_gb",
+      "uiSection": "providers",
+      "testId": "setting-ramHeavyBuildCap",
+      "mergeStrategy": "override",
+      "description": "Maximum concurrent heavy build/test tasks, auto-scaled by detected host RAM (2 on <=16 GB)."
+    },
+    {
+      "key": "cliInheritance.claude",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": false,
+      "uiSection": "extensions",
+      "testId": "setting-cliInheritance-claude",
+      "mergeStrategy": "override",
+      "description": "Opt-in to inherit user-configured MCPs/plugins from Claude CLI."
+    },
+    {
+      "key": "cliInheritance.agy",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": false,
+      "uiSection": "extensions",
+      "testId": "setting-cliInheritance-agy",
+      "mergeStrategy": "override",
+      "description": "Opt-in to inherit user-configured MCPs/plugins from Antigravity CLI."
+    },
+    {
+      "key": "cliInheritance.codex",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": false,
+      "uiSection": "extensions",
+      "testId": "setting-cliInheritance-codex",
+      "mergeStrategy": "override",
+      "description": "Opt-in to inherit user-configured MCPs/plugins from Codex CLI."
+    },
+    {
+      "key": "cliInheritance.strictMcpConfig",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "extensions",
+      "testId": "setting-cliInheritance-strictMcpConfig",
+      "mergeStrategy": "override",
+      "description": "Enforce strict MCP config gating when launching CLI adapters."
+    }
+  ],
+  "slashCommands": [
+    {
+      "name": "/quick",
+      "aliases": [],
+      "category": "Execution Modes & Strategy",
+      "args": "",
+      "description": "Switch to Quick single-pass execution in active worktree.",
+      "expectedBehavior": "Updates thread/composer mode to Quick and posts confirmation state."
+    },
+    {
+      "name": "/flow",
+      "aliases": ["/orchestrator"],
+      "category": "Execution Modes & Strategy",
+      "args": "",
+      "description": "Activate VectoFlow two-phase Planner then Executor mode.",
+      "expectedBehavior": "Updates thread/composer mode to VectoFlow and enables Planner->Executor orchestration."
+    },
+    {
+      "name": "/hive",
+      "aliases": ["/swarm"],
+      "category": "Execution Modes & Strategy",
+      "args": "[task]",
+      "description": "Activate VectoHive parallel multi-AI team board with isolated worktrees.",
+      "expectedBehavior": "Switches mode to VectoHive, initializes board brief/leases if task provided, returns active hive state."
+    },
+    {
+      "name": "/plan",
+      "aliases": [],
+      "category": "Execution Modes & Strategy",
+      "args": "[task]",
+      "description": "Switch to read-only research and write a structured implementation plan for review.",
+      "expectedBehavior": "Sets shieldMode to Plan or generates a structured plan artifact/card awaiting approval."
+    },
+    {
+      "name": "/goal",
+      "aliases": [],
+      "category": "Execution Modes & Strategy",
+      "args": "<objective>",
+      "description": "Run a verified multi-step loop until completion criteria pass.",
+      "expectedBehavior": "Starts tracked goal loop in thread with checklist items and completion gate."
+    },
+    {
+      "name": "/boost",
+      "aliases": [],
+      "category": "Execution Modes & Strategy",
+      "args": "<task>",
+      "description": "Enable maximum verification depth and multi-angle review for complex changes.",
+      "expectedBehavior": "Sets effort to max and queues enhanced verification run."
+    },
+    {
+      "name": "/grill",
+      "aliases": ["/grill-me"],
+      "category": "Execution Modes & Strategy",
+      "args": "[idea]",
+      "description": "Run a structured one-question-at-a-time spec interview before building.",
+      "expectedBehavior": "Generates structured clarifying interview prompt with recommended choices."
+    },
+    {
+      "name": "/compact",
+      "aliases": [],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "[focus]",
+      "description": "Compress thread history into a recovery checkpoint while keeping active plan and rules.",
+      "expectedBehavior": "Runs real compaction, persists compaction record in SQLite, inserts inline divider, preserves state."
+    },
+    {
+      "name": "/autocompact",
+      "aliases": [],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "[percent | tokens | off]",
+      "description": "Configure automatic context compaction threshold.",
+      "expectedBehavior": "Updates autoCompact settings (percent, tokens, or enabled=false) and persists across restart."
+    },
+    {
+      "name": "/context",
+      "aliases": [],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "",
+      "description": "Show token breakdown across rules, memory, files, tools, chat, and remaining budget.",
+      "expectedBehavior": "Returns live token breakdown payload and opens Context inspector tab."
+    },
+    {
+      "name": "/clear",
+      "aliases": ["/new"],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "",
+      "description": "Start a clean thread in the active project workspace.",
+      "expectedBehavior": "Creates/switches to a fresh thread bound to current project and worktree."
+    },
+    {
+      "name": "/resume",
+      "aliases": ["/switch", "/conversation"],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "[id]",
+      "description": "Open thread picker or switch directly to a saved thread.",
+      "expectedBehavior": "Lists threads or loads requested thread by id/title."
+    },
+    {
+      "name": "/rename",
+      "aliases": [],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "<title>",
+      "description": "Rename the active thread.",
+      "expectedBehavior": "Updates thread title in SQLite and returns updated thread metadata."
+    },
+    {
+      "name": "/memory",
+      "aliases": [],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "[note]",
+      "description": "Inspect or update project shared memory and autoMemoryEnabled notes.",
+      "expectedBehavior": "Reads or appends project memory markdown and returns current memory content."
+    },
+    {
+      "name": "/learn",
+      "aliases": [],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "[topic]",
+      "description": "Extract corrections and preferences from the session into project rules or a skill.",
+      "expectedBehavior": "Synthesizes session learnings into project memory/rules entry."
+    },
+    {
+      "name": "/init",
+      "aliases": [],
+      "category": "Context, Memory & Auto-Compacting",
+      "args": "",
+      "description": "Scan repo tech stack and generate starter AGENTS.md and .worktreeinclude suggestions.",
+      "expectedBehavior": "Inspects project files and returns/writes starter AGENTS.md draft and suggested worktreeInclude entries."
+    },
+    {
+      "name": "/diff",
+      "aliases": [],
+      "category": "Review, Safety Shield & Git Checkpoints",
+      "args": "",
+      "description": "Open inline hunk diff view for the active worktree.",
+      "expectedBehavior": "Fetches real git --no-ext-diff hunks and opens Changes tab."
+    },
+    {
+      "name": "/review",
+      "aliases": [],
+      "category": "Review, Safety Shield & Git Checkpoints",
+      "args": "",
+      "description": "Dispatch independent non-builder review on current worktree changes.",
+      "expectedBehavior": "Runs diff audit / creates review triage item or summary for active changes."
+    },
+    {
+      "name": "/rewind",
+      "aliases": [],
+      "category": "Review, Safety Shield & Git Checkpoints",
+      "args": "[checkpoint_id]",
+      "description": "Restore files and thread state to an earlier checkpoint.",
+      "expectedBehavior": "Lists checkpoints or rewinds worktree/thread to specified checkpoint ref."
+    },
+    {
+      "name": "/shield",
+      "aliases": ["/permissions"],
+      "category": "Review, Safety Shield & Git Checkpoints",
+      "args": "[Guarded|Balanced|Full Auto|Plan]",
+      "description": "Switch Safety Shield mode or open permission rules.",
+      "expectedBehavior": "Updates shieldMode when argument given or returns current policy and opens Shield settings."
+    },
+    {
+      "name": "/model",
+      "aliases": [],
+      "category": "Models, Live Subscription Quota & Diagnostics",
+      "args": "[provider:name]",
+      "description": "Switch active model or inspect available provider models.",
+      "expectedBehavior": "Updates active model setting/thread model or returns model list."
+    },
+    {
+      "name": "/effort",
+      "aliases": [],
+      "category": "Models, Live Subscription Quota & Diagnostics",
+      "args": "[low|medium|high|max]",
+      "description": "Set reasoning effort depth.",
+      "expectedBehavior": "Validates and updates effort level in settings/thread."
+    },
+    {
+      "name": "/usage",
+      "aliases": ["/cost"],
+      "category": "Models, Live Subscription Quota & Diagnostics",
+      "args": "",
+      "description": "Show live 3-plan subscription quota meters and BYOK spend.",
+      "expectedBehavior": "Returns live Claude/Antigravity/Codex 5h+weekly quota and pacing summary."
+    },
+    {
+      "name": "/status",
+      "aliases": [],
+      "category": "Models, Live Subscription Quota & Diagnostics",
+      "args": "",
+      "description": "Show active branch, worktree, running workers, RAM heavy-build slots, and context/quota summary.",
+      "expectedBehavior": "Returns instant structured runtime status snapshot."
+    },
+    {
+      "name": "/doctor",
+      "aliases": [],
+      "category": "Models, Live Subscription Quota & Diagnostics",
+      "args": "",
+      "description": "Run local diagnostics for CLIs, Git worktrees, keychain vault, .worktreeinclude, and hooks.",
+      "expectedBehavior": "Runs real system/CLI/git/vault diagnostic checks and returns structured pass/warn/fail items."
+    },
+    {
+      "name": "/changelog",
+      "aliases": [],
+      "category": "Models, Live Subscription Quota & Diagnostics",
+      "args": "",
+      "description": "Show built-in VectoCode release notes.",
+      "expectedBehavior": "Returns structured local changelog entries."
+    },
+    {
+      "name": "/voice",
+      "aliases": [],
+      "category": "Voice Coordinator, Browser & Automations",
+      "args": "[on|off|speaker|speed|duplex]",
+      "description": "Toggle or configure Voice Coordinator settings.",
+      "expectedBehavior": "Updates/returns voice coordinator status and provider readiness (BYOK/local)."
+    },
+    {
+      "name": "/browser",
+      "aliases": [],
+      "category": "Voice Coordinator, Browser & Automations",
+      "args": "<task>",
+      "description": "Run isolated local browser check against allowlisted preview URLs.",
+      "expectedBehavior": "Validates URL against browser.allowlist and records/opens browser check task."
+    },
+    {
+      "name": "/schedule",
+      "aliases": [],
+      "category": "Voice Coordinator, Browser & Automations",
+      "args": "[list|create|pause|resume]",
+      "description": "Manage timezone-pinned CRON_TZ scheduled tasks.",
+      "expectedBehavior": "Opens Schedules view or lists/manages schedules via schedule engine."
+    },
+    {
+      "name": "/loop",
+      "aliases": [],
+      "category": "Voice Coordinator, Browser & Automations",
+      "args": "<interval> <task>",
+      "description": "Create a recurring in-session monitoring or test task.",
+      "expectedBehavior": "Registers a recurring interval task in scheduler and returns task metadata."
+    },
+    {
+      "name": "/settings",
+      "aliases": [],
+      "category": "Extensibility & Settings",
+      "args": "[section]",
+      "description": "Open Settings panel directly to a section.",
+      "expectedBehavior": "Navigates UI to Settings (and requested section) and returns current settings summary."
+    },
+    {
+      "name": "/mcp",
+      "aliases": [],
+      "category": "Extensibility & Settings",
+      "args": "",
+      "description": "Inspect or manage MCP servers and CLI inheritance.",
+      "expectedBehavior": "Returns MCP config + inheritance status and opens Extensions -> MCP."
+    },
+    {
+      "name": "/hooks",
+      "aliases": [],
+      "category": "Extensibility & Settings",
+      "args": "",
+      "description": "Inspect or toggle lifecycle hooks and disableAllHooks.",
+      "expectedBehavior": "Returns active hook definitions and opens Hooks view."
+    },
+    {
+      "name": "/plugins",
+      "aliases": [],
+      "category": "Extensibility & Settings",
+      "args": "",
+      "description": "List progressive-disclosure skills, rules, and plugins.",
+      "expectedBehavior": "Returns scanned SKILL.md skills/rules/plugins and opens Extensions."
+    },
+    {
+      "name": "/agents",
+      "aliases": [],
+      "category": "Extensibility & Settings",
+      "args": "",
+      "description": "List or configure specialist VectoHive roles and provider pairings.",
+      "expectedBehavior": "Returns active specialist roles, provider pairings, and triage summary."
+    }
+  ],
+  "promptInputFeatures": {
+    "prefixes": [
+      {
+        "prefix": "/",
+        "name": "slashCommands",
+        "description": "Fuzzy command menu covering all 35 built-in commands plus custom Markdown commands from .vectocode/commands/*.md and ~/.vectocode/commands/*.md."
+      },
+      {
+        "prefix": "!",
+        "name": "worktreeShell",
+        "description": "Direct shell execution inside the active isolated worktree with secret masking and thread context injection."
+      },
+      {
+        "prefix": "@",
+        "name": "mentions",
+        "description": "Smart mention menu for files (respecting respectGitignore), threads, workers, terminal output, rules, and MCPs."
+      },
+      {
+        "prefix": "?",
+        "name": "shortcutOverlay",
+        "description": "Opens keyboard shortcut overlay on empty prompt (Shift+Tab cycles Shield, Ctrl+K opens Command Palette)."
+      }
+    ],
+    "customCommandsPaths": [
+      ".vectocode/commands/*.md",
+      "~/.vectocode/commands/*.md"
+    ],
+    "midRunQueueing": {
+      "enabled": true,
+      "endpoint": "POST /api/threads/:id/steer",
+      "description": "Follow-up messages submitted during an active run are queued and routed to @coordinator without dropping input."
+    }
+  }
+}

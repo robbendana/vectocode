@@ -1,0 +1,74 @@
+export type Gear = "Quick" | "VectoFlow" | "Orchestrator" | "VectoHive";
+export type Shield = "Guarded" | "Balanced" | "Full Auto" | "Plan";
+export type Scope = "global" | "project" | "local";
+export type Bucket = "Needs OK" | "Active" | "Ready to Ship";
+
+export interface Project { id: string; name: string; path?: string; defaultBranch?: string; pinned?: boolean; archived?: boolean; createdAt?: string; updatedAt?: string }
+export interface Worktree { id: string; name: string; branch: string; path?: string; isMain?: boolean; locked?: boolean }
+export interface Thread {
+  id: string; projectId?: string | null; worktree?: string; title: string; gear: Gear; model?: string; effort?: string; shieldMode?: Shield;
+  pinned?: boolean; archived?: boolean; status?: "idle" | "running" | "waiting"; tokenCount?: number; tokenBudget?: number;
+  planChecklist?: unknown[]; createdAt?: string; updatedAt?: string;
+}
+export interface Message { id: string; threadId?: string; role: "user" | "assistant" | "system" | "worker"; kind: string; content: string; meta?: Record<string, any>; createdAt?: string }
+export interface Steer { id: string; content: string; createdAt?: string }
+export interface TriageItem { id: string; projectId?: string; threadId?: string; title: string; summary?: string; bucket: Bucket; provider?: string; worktree?: string; status?: string; note?: string; createdAt?: string }
+export interface Lease { id: string; owner: string; pathPrefix: string; worktree?: string }
+export interface HivePost { seq: number; author: string; body: string; createdAt?: string }
+export interface PlanQuota { provider: string; label: string; status: string; fiveHourUsedPct: number | null; fiveHourRemainingPct?: number | null; fiveHourResetAt?: string | null; weeklyUsedPct: number | null; weeklyRemainingPct?: number | null; weeklyResetAt?: string | null; pacing?: string; paceNote?: string | null; detail?: string }
+export interface Quota { plans: PlanQuota[]; byok?: { todayUsd: number; totalUsd: number } }
+export interface CommandItem { name: string; aliases: string[]; category: string; args: string; description: string; source?: string; filePath?: string }
+export interface Artifact { id: string; title: string; kind: string; path?: string; content?: string; createdAt?: string; threadId?: string; projectId?: string; status?: "pending" | "approved" | "changes_requested" | "rejected"; version?: number; previewUrl?: string | null }
+export type CommentKind = "thread_quote" | "file_selection" | "diff_hunk" | "artifact_pin";
+export interface ReviewComment {
+  id: string; projectId?: string | null; threadId?: string | null; targetKind: CommentKind; artifactId?: string | null; filePath?: string | null; hunkId?: string | null;
+  lineStart?: number | null; lineEnd?: number | null; quoteText?: string | null; xPct?: number | null; yPct?: number | null; viewport?: "desktop" | "phone" | null;
+  pinNumber?: number | null; version?: number | null; body: string; voiceTranscript?: string | null; status: "draft" | "sent" | "resolved"; createdAt?: string; updatedAt?: string;
+}
+export interface DiffHunk { id: string; header: string; patch: string; staged?: boolean }
+export interface DiffFile { path: string; status: string; added: number; removed: number; hunks: DiffHunk[] }
+export interface Checkpoint { id: string; ref: string; sha?: string; message?: string; createdAt?: string }
+export interface Schedule { id: string; name: string; cron: string; cronTz: string; prompt: string; enabled: boolean; maxIterations?: number; runCount?: number; worktree?: string }
+export interface SysInfo { os?: string; totalRamGb?: number; availableRamGb?: number; ramHeavyBuildCap?: number; activeHeavyBuilds?: number; cpuCount?: number }
+export interface ProviderModel { id: string; label: string }
+export interface Provider { id: string; name: string; kind: string; installed: boolean; authenticated: boolean; models: string[]; modelItems?: ProviderModel[] }
+export interface LocalEndpoint { name: string; url: string; reachable: boolean; models: string[]; ramRecommendation?: string }
+export interface Secret { name: string; scope: string; projectId?: string | null; set: boolean; updatedAt?: string }
+export interface ContextInfo {
+  threadId?: string; model?: string; tokenCount: number; tokenBudget: number;
+  autoCompact?: { enabled: boolean; windowPercent: number; windowTokens: number | null; effectiveCeilingTokens: number };
+  breakdown?: { rulesTokens: number; memoryTokens: number; filesTokens: number; toolsTokens: number; chatTokens: number };
+  loadedRules?: string[]; envVars?: { key: string; value: string; layer: string }[]; shieldMode?: string; activeWorktree?: string;
+}
+export interface RunToolEvent { name: string; detail: string; status: "running" | "done" | "error" }
+export interface RunWorkerEvent { worker: string; provider?: string; worktree?: string; status: "running" | "completed" | "failed"; summary?: string }
+export interface ThreadRun {
+  id: string; threadId: string; gear: Gear; provider?: string; model?: string;
+  status: "running" | "completed" | "canceled" | "error";
+  outputText?: string; toolEvents?: RunToolEvent[]; workerEvents?: RunWorkerEvent[];
+  tokensEstimate?: number; elapsedMs?: number; finalMessageId?: string | null; error?: string;
+  startedAt?: string; finishedAt?: string;
+}
+export interface VoiceBridge { transport: string; ready: boolean; sampleRate: number; detail: string }
+export interface VoiceTurn { role: "user" | "assistant"; text: string; timestamp?: string }
+export interface VoiceTranscriptCard {
+  sessionId: string; startedAt?: string; endedAt?: string; durationSec: number;
+  summaryTitle: string; bullets: string[]; turns: VoiceTurn[];
+}
+export type VoiceClientAction =
+  | { type: "set_gear"; gear: Gear | string }
+  | { type: "open_browser"; url?: string }
+  | { type: "inspect_screen" }
+  | { type: "expand_panel"; expanded: boolean }
+  | { type: "open_settings"; section?: string }
+  | { type: "run_thread"; threadId?: string; prompt?: string }
+  | { type: "stop_run"; threadId?: string }
+  | { type: "select_project"; projectId?: string }
+  | { type: string; [key: string]: unknown };
+export interface GitHubRepo { fullName: string; name?: string; owner?: string; private: boolean; defaultBranch: string; htmlUrl?: string; cloneUrl?: string; description?: string | null }
+export interface GitHubStatus { configured?: boolean; connected: boolean; login?: string | null; avatarUrl?: string | null; appName?: string | null; reposCount?: number; repos?: GitHubRepo[]; detail?: string }
+export interface PasswordSummary { id: string; name: string; siteUrl: string; host?: string; username: string; note?: string | null; createdAt?: string; updatedAt?: string }
+export interface LiveBrowserStatus { available?: boolean; running: boolean; url?: string | null; title?: string | null; canGoBack?: boolean; canGoForward?: boolean; width?: number; height?: number; chromiumPath?: string | null; note?: string | null }
+export interface ConnectorField { key: string; label: string; secret: boolean; placeholder: string }
+export interface ConnectorInfo { id: string; name: string; category: string; description: string; connected: boolean; status: string; account?: string | null; detail: string; fields: ConnectorField[]; actions: string[] }
+

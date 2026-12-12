@@ -1,0 +1,18 @@
+# Private local notes & handoffs (never commit)
+private/
+.env
+.env.*
+
+# Rust & Tauri
+target/
+**/target/
+
+# Node / Web
+node_modules/
+dist/
+.vite/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+*.log
