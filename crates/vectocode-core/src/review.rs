@@ -11,12 +11,19 @@ use std::path::Path;
 use thiserror::Error;
 use url::Url;
 
-pub const RAW_ARTIFACT_CSP: &str = "default-src 'self' 'unsafe-inline' data: blob:; img-src * data: blob:; style-src * 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'; frame-ancestors 'self'";
+pub mod board;
+pub mod media;
+pub use media::{MediaExtractOptions, MediaExtractResult, MediaKeyframe, extract_local_media};
+pub mod pages;
+
+pub const RAW_ARTIFACT_CSP: &str = "default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts";
 
 #[derive(Debug, Error)]
 pub enum ReviewError {
     #[error("{0}")]
     Invalid(String),
+    #[error("{0}")]
+    Conflict(String),
     #[error("{0}")]
     NotFound(String),
     #[error("{0}")]
@@ -43,6 +50,7 @@ pub struct ReviewComment {
     pub id: String,
     pub project_id: String,
     pub thread_id: String,
+    pub worktree: Option<String>,
     pub target_kind: String,
     pub artifact_id: Option<String>,
     pub file_path: Option<String>,
@@ -54,6 +62,8 @@ pub struct ReviewComment {
     pub y_pct: Option<f64>,
     pub viewport: Option<String>,
     pub pin_number: Option<i64>,
+    pub anchor: Option<board::Anchor>,
+    pub reply_to: Option<String>,
     pub version: i64,
     pub body: String,
     pub voice_transcript: Option<String>,
@@ -77,6 +87,7 @@ pub struct CreateReviewCommentInput {
     pub project_id: Option<String>,
     #[serde(default)]
     pub thread_id: Option<String>,
+    pub worktree: Option<String>,
     pub target_kind: String,
     pub artifact_id: Option<String>,
     pub file_path: Option<String>,
@@ -88,10 +99,13 @@ pub struct CreateReviewCommentInput {
     pub y_pct: Option<f64>,
     pub viewport: Option<String>,
     pub pin_number: Option<i64>,
+    pub anchor: Option<board::Anchor>,
+    pub reply_to: Option<String>,
     pub version: Option<i64>,
     pub body: String,
     pub voice_transcript: Option<String>,
     pub status: Option<String>,
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -119,6 +133,7 @@ pub struct SendBatchResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewDecision {
+    pub version: i64,
     pub id: String,
     pub artifact_id: String,
     pub project_id: String,
@@ -156,8 +171,9 @@ fn validate_target_kind(kind: &str) -> ReviewResult<&'static str> {
         "file_selection" => Ok("file_selection"),
         "diff_hunk" => Ok("diff_hunk"),
         "artifact_pin" => Ok("artifact_pin"),
+        "artifact_note" => Ok("artifact_note"),
         other => Err(ReviewError::Invalid(format!(
-            "Invalid targetKind '{other}'. Expected thread_quote, file_selection, diff_hunk, or artifact_pin."
+            "Invalid targetKind '{other}'. Expected thread_quote, file_selection, diff_hunk, artifact_note or artifact_pin."
         ))),
     }
 }
@@ -210,10 +226,15 @@ fn map_comment_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ReviewComment> {
         pin_number: r.get(13)?,
         version: r.get(14)?,
         body: r.get(15)?,
-        voice_transcript: r.get(16)?,
+        voice_transcript: None,
         status: r.get(17)?,
         created_at: ts_to_iso(r.get(18)?),
         updated_at: ts_to_iso(r.get(19)?),
+        worktree: r.get(20)?,
+        anchor: r
+            .get::<_, Option<String>>(21)?
+            .and_then(|a| serde_json::from_str(&a).ok()),
+        reply_to: r.get(22)?,
     })
 }
 
@@ -225,7 +246,7 @@ pub fn list_review_comments(
         let mut stmt = c.prepare(
             "SELECT id, project_id, thread_id, target_kind, artifact_id, file_path, hunk_id,
                     line_start, line_end, quote_text, x_pct, y_pct, viewport, pin_number,
-                    version, body, voice_transcript, status, created_at, updated_at
+                    version, body, voice_transcript, status, created_at, updated_at, worktree, anchor_json, reply_to
              FROM review_comments
              ORDER BY COALESCE(pin_number, 999999) ASC, created_at ASC",
         )?;
@@ -257,6 +278,124 @@ pub fn list_review_comments(
     Ok(items)
 }
 
+impl From<rusqlite::Error> for ReviewError {
+    fn from(err: rusqlite::Error) -> Self {
+        Self::Db(err.into())
+    }
+}
+
+// Keep the owner/version checks and every related write under a single SQLite
+// writer lock, even when two desktop processes have the same database open.
+fn review_transaction<T>(
+    db: &Db,
+    apply: impl FnOnce(&rusqlite::Connection) -> ReviewResult<T>,
+) -> ReviewResult<T> {
+    db.with(|conn| {
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let result = apply(&tx);
+        if result.is_ok() {
+            tx.commit()?;
+        }
+        Ok(result)
+    })?
+}
+
+fn thread_scope(conn: &rusqlite::Connection, id: &str) -> ReviewResult<(String, String)> {
+    let (project, copy) = conn
+        .query_row(
+            "SELECT project_id, worktree_path FROM threads
+             WHERE id = ?1 AND archived = 0
+               AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = threads.project_id AND p.archived = 1)",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| ReviewError::Invalid("Open the original conversation first.".into()))?;
+    let name = if copy.trim().is_empty() {
+        "main"
+    } else {
+        copy.trim()
+    };
+    Ok((normalize_project_id(Some(&project)), name.to_owned()))
+}
+
+fn wrong_owner() -> ReviewError {
+    ReviewError::Conflict(
+        "Review target changed. Reopen the original project, conversation and working copy.".into(),
+    )
+}
+
+fn stale_version() -> ReviewError {
+    ReviewError::Conflict(
+        "This version is no longer current. Reopen the preview and review the latest version."
+            .into(),
+    )
+}
+
+// An artifact with an owner cannot be detached and then sent to a different
+// conversation. Unassigned notes remain eligible only in their project/copy.
+fn comment_scope(
+    conn: &rusqlite::Connection,
+    project: &str,
+    thread: &str,
+    copy: Option<&str>,
+    artifact: Option<&str>,
+    version: i64,
+) -> ReviewResult<(String, String)> {
+    let mut owner = thread.to_owned();
+    if let Some(aid) = artifact {
+        let (pid, tid, current) = conn
+            .query_row(
+                "SELECT project_id, thread_id, version FROM artifacts WHERE id = ?1",
+                [aid],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(stale_version)?;
+        if current != version {
+            return Err(stale_version());
+        }
+        if normalize_project_id(Some(&pid)) != project
+            || (!tid.is_empty() && !owner.is_empty() && owner != tid)
+        {
+            return Err(wrong_owner());
+        }
+        if owner.is_empty() {
+            owner = tid;
+        }
+    }
+    let requested = copy.map(str::trim).filter(|s| !s.is_empty());
+    let worktree = if owner.is_empty() {
+        requested.unwrap_or("main").to_string()
+    } else {
+        let (pid, wt) = thread_scope(conn, &owner)?;
+        if pid != project || requested.is_some_and(|value| value != wt) {
+            return Err(wrong_owner());
+        }
+        wt
+    };
+    if let Some(aid) = artifact {
+        let recorded: Option<String> = conn
+            .query_row(
+                "SELECT worktree FROM review_versions WHERE artifact_id=?1 AND version=?2",
+                params![aid, version],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if recorded.is_some_and(|s| s != worktree) {
+            return Err(wrong_owner());
+        }
+    }
+    Ok((owner, worktree))
+}
+
 pub fn create_review_comment(
     db: &Db,
     input: CreateReviewCommentInput,
@@ -278,13 +417,35 @@ pub fn create_review_comment(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| masker.mask(s));
-    let masked_voice = input
-        .voice_transcript
+    // Dictation is input, never an extra hidden note. Only the edited body survives.
+    if status != "draft" {
+        return Err(ReviewError::Invalid(
+            "Save the draft before sending it.".into(),
+        ));
+    }
+    if body_trimmed.chars().count() > 16000 {
+        return Err(ReviewError::Invalid(
+            "Split this note into shorter comments.".into(),
+        ));
+    }
+    let request = input.request_id.as_deref().map(str::trim);
+    if request.is_some_and(|v| {
+        v.len() < 8
+            || v.len() > 80
+            || !v
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }) {
+        return Err(ReviewError::Invalid(
+            "Invalid draft request identifier.".into(),
+        ));
+    }
+    let anchor = input.anchor.as_ref().map(|a| json!(a).to_string());
+    let reply_to = input
+        .reply_to
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| masker.mask(s));
-
+        .filter(|s| !s.is_empty());
     let x_pct = match input.x_pct {
         Some(v) => Some(validate_pct("xPct", v)?),
         None if target_kind == "artifact_pin" => {
@@ -303,7 +464,12 @@ pub fn create_review_comment(
         }
         None => None,
     };
-    let viewport = match input.viewport.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let viewport = match input
+        .viewport
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(vp) => Some(validate_viewport(vp)?.to_string()),
         None if target_kind == "artifact_pin" => Some("desktop".to_string()),
         None => None,
@@ -315,52 +481,99 @@ pub fn create_review_comment(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    if target_kind == "artifact_pin" && artifact_id.is_none() {
+    if (target_kind == "artifact_pin" || target_kind == "artifact_note" || input.anchor.is_some())
+        && artifact_id.is_none()
+    {
         return Err(ReviewError::Invalid(
             "artifactId is required for artifact_pin comments.".into(),
         ));
     }
 
-    let pin_number = if target_kind == "artifact_pin" {
-        if let Some(explicit) = input.pin_number {
-            Some(explicit.max(1))
-        } else {
-            let aid = artifact_id.as_deref().unwrap_or("");
-            let next: i64 = db.with(|c| {
-                let max_pin: i64 = c
-                    .query_row(
-                        "SELECT COALESCE(MAX(pin_number), 0) FROM review_comments WHERE artifact_id = ?1",
-                        params![aid],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(0);
-                Ok(max_pin + 1)
-            })?;
-            Some(next)
-        }
-    } else {
-        input.pin_number
-    };
-
-    let version = input.version.unwrap_or(1).max(1);
+    let version = input.version.unwrap_or(1);
+    if version < 1 {
+        return Err(ReviewError::Invalid("Version must be positive.".into()));
+    }
     let id = format!("rc_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let now = now_ms();
     let pid = normalize_project_id(input.project_id.as_deref());
-    let tid = input
-        .thread_id
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
-
-    db.with(|c| {
+    review_transaction(db, |c| {
+        let (tid, worktree) = comment_scope(
+            c,
+            &pid,
+            input.thread_id.as_deref().unwrap_or("").trim(),
+            input.worktree.as_deref(),
+            artifact_id.as_deref(),
+            version,
+        )?;
+        if let (Some(a), Some(artifact)) = (&input.anchor, &artifact_id) {
+            a.validate(c, artifact, version)?;
+        }
+        if let Some(parent) = reply_to {
+            let original = read_comment(c, parent)?.ok_or_else(|| {
+                ReviewError::Conflict("The original note is no longer available.".into())
+            })?;
+            if original.thread_id != tid
+                || original.project_id != pid
+                || original.worktree.as_deref() != Some(&worktree)
+                || original.version != version
+                || original.artifact_id != artifact_id
+                || artifact_id.is_none()
+            {
+                return Err(wrong_owner());
+            }
+        }
+        if let Some(key) = request {
+            let existing: Option<String> = c
+                .query_row(
+                    "SELECT id FROM review_comments WHERE request_id=?1",
+                    [key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(old) = existing {
+                let saved = read_comment(c, &old)?.ok_or_else(wrong_owner)?;
+                if saved.status == "draft"
+                    && saved.body == masked_body
+                    && saved.artifact_id == artifact_id
+                    && saved.version == version
+                    && saved.project_id == pid
+                    && saved.thread_id == tid
+                    && saved.worktree.as_deref() == Some(&worktree)
+                    && saved.reply_to.as_deref() == reply_to
+                    && saved.anchor == input.anchor
+                    && saved.quote_text == masked_quote
+                    && saved.target_kind == target_kind
+                    && saved.viewport == viewport
+                    && saved.x_pct == x_pct
+                    && saved.y_pct == y_pct
+                    && saved.file_path == input.file_path
+                    && saved.hunk_id == input.hunk_id
+                    && saved.line_start == input.line_start
+                    && saved.line_end == input.line_end
+                {
+                    return Ok(saved);
+                }
+                return Err(ReviewError::Conflict(
+                    "This save already completed. Reload the review before editing it.".into(),
+                ));
+            }
+        }
+        let pin_number = match (target_kind, input.pin_number) {
+            ("artifact_pin", None) => Some(c.query_row(
+                "SELECT COALESCE(MAX(pin_number), 0) + 1 FROM review_comments WHERE artifact_id = ?1",
+                [&artifact_id],
+                |r| r.get::<_, i64>(0),
+            )?),
+            ("artifact_pin", Some(number)) => Some(number.max(1)),
+            _ => input.pin_number,
+        };
+        let now = now_ms();
         c.execute(
             "INSERT INTO review_comments (
                 id, project_id, thread_id, target_kind, artifact_id, file_path, hunk_id,
                 line_start, line_end, quote_text, x_pct, y_pct, viewport, pin_number,
-                version, body, voice_transcript, status, created_at, updated_at
+                version, body, voice_transcript, status, created_at, updated_at, worktree, anchor_json, reply_to,request_id
              ) VALUES (
-                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19, ?20,?21,?22,?23
              )",
             params![
                 id,
@@ -379,31 +592,30 @@ pub fn create_review_comment(
                 pin_number,
                 version,
                 masked_body,
-                masked_voice,
+                Option::<String>::None,
                 status,
-                now
+                now,
+                worktree, anchor, reply_to, request
             ],
         )?;
-        Ok(())
-    })?;
+        read_comment(c, &id)?.ok_or_else(|| ReviewError::NotFound("Comment not found.".into()))
+    })
+}
 
-    get_review_comment(db, &id)?.ok_or_else(|| ReviewError::NotFound("Comment not found.".into()))
+fn read_comment(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<ReviewComment>> {
+    conn.query_row(
+        "SELECT id, project_id, thread_id, target_kind, artifact_id, file_path, hunk_id,
+                line_start, line_end, quote_text, x_pct, y_pct, viewport, pin_number,
+                version, body, voice_transcript, status, created_at, updated_at, worktree, anchor_json, reply_to
+         FROM review_comments WHERE id = ?1",
+        params![id],
+        map_comment_row,
+    )
+    .optional()
 }
 
 pub fn get_review_comment(db: &Db, id: &str) -> ReviewResult<Option<ReviewComment>> {
-    let item = db.with(|c| {
-        c.query_row(
-            "SELECT id, project_id, thread_id, target_kind, artifact_id, file_path, hunk_id,
-                    line_start, line_end, quote_text, x_pct, y_pct, viewport, pin_number,
-                    version, body, voice_transcript, status, created_at, updated_at
-             FROM review_comments WHERE id = ?1",
-            params![id],
-            map_comment_row,
-        )
-        .optional()
-        .map_err(Into::into)
-    })?;
-    Ok(item)
+    Ok(db.with(|c| Ok(read_comment(c, id)?))?)
 }
 
 pub fn patch_review_comment(
@@ -412,42 +624,60 @@ pub fn patch_review_comment(
     patch: PatchReviewCommentInput,
     masker: &SecretMasker,
 ) -> ReviewResult<ReviewComment> {
-    let Some(mut cur) = get_review_comment(db, id)? else {
-        return Err(ReviewError::NotFound(format!(
-            "Review comment '{id}' not found."
-        )));
-    };
-    if let Some(ref b) = patch.body {
-        let trimmed = b.trim();
-        if trimmed.is_empty() {
-            return Err(ReviewError::Invalid(
-                "Review comment body cannot be empty.".into(),
+    review_transaction(db, |c| {
+        let Some(mut cur) = read_comment(c, id)? else {
+            return Err(ReviewError::NotFound(format!(
+                "Review comment '{id}' not found."
+            )));
+        };
+        if cur.status != "draft"
+            && (!matches!(
+                (cur.status.as_str(), patch.status.as_deref()),
+                ("sent", Some("resolved")) | ("resolved", Some("sent"))
+            ) || patch.body.is_some()
+                || patch.voice_transcript.is_some()
+                || patch.x_pct.is_some()
+                || patch.y_pct.is_some()
+                || patch.viewport.is_some())
+        {
+            return Err(ReviewError::Conflict(
+                "This comment is already sent or resolved.".into(),
             ));
         }
-        cur.body = masker.mask(trimmed);
-    }
-    if let Some(ref vt) = patch.voice_transcript {
-        let trimmed = vt.trim();
-        cur.voice_transcript = if trimmed.is_empty() {
-            None
-        } else {
-            Some(masker.mask(trimmed))
-        };
-    }
-    if let Some(ref st) = patch.status {
-        cur.status = validate_comment_status(st.trim())?.to_string();
-    }
-    if let Some(x) = patch.x_pct {
-        cur.x_pct = Some(validate_pct("xPct", x)?);
-    }
-    if let Some(y) = patch.y_pct {
-        cur.y_pct = Some(validate_pct("yPct", y)?);
-    }
-    if let Some(ref vp) = patch.viewport {
-        cur.viewport = Some(validate_viewport(vp.trim())?.to_string());
-    }
-    let now = now_ms();
-    db.with(|c| {
+        comment_scope(
+            c,
+            &cur.project_id,
+            &cur.thread_id,
+            cur.worktree.as_deref(),
+            cur.artifact_id.as_deref(),
+            cur.version,
+        )?;
+        if let Some(ref b) = patch.body {
+            let trimmed = b.trim();
+            if trimmed.is_empty() {
+                return Err(ReviewError::Invalid(
+                    "Review comment body cannot be empty.".into(),
+                ));
+            }
+            cur.body = masker.mask(trimmed);
+        }
+        cur.voice_transcript = None;
+        if let Some(ref st) = patch.status {
+            if cur.status == "draft" && st != "draft" && st != "resolved" {
+                return Err(ReviewError::Invalid("Use Send to deliver a draft.".into()));
+            }
+            cur.status = validate_comment_status(st.trim())?.to_string();
+        }
+        if let Some(x) = patch.x_pct {
+            cur.x_pct = Some(validate_pct("xPct", x)?);
+        }
+        if let Some(y) = patch.y_pct {
+            cur.y_pct = Some(validate_pct("yPct", y)?);
+        }
+        if let Some(ref vp) = patch.viewport {
+            cur.viewport = Some(validate_viewport(vp.trim())?.to_string());
+        }
+        let now = now_ms();
         c.execute(
             "UPDATE review_comments
              SET body = ?1, voice_transcript = ?2, status = ?3, x_pct = ?4, y_pct = ?5, viewport = ?6, updated_at = ?7
@@ -463,18 +693,25 @@ pub fn patch_review_comment(
                 id
             ],
         )?;
-        Ok(())
-    })?;
-    cur.updated_at = ts_to_iso(now);
-    Ok(cur)
+        cur.updated_at = ts_to_iso(now);
+        Ok(cur)
+    })
 }
 
 pub fn delete_review_comment(db: &Db, id: &str) -> ReviewResult<bool> {
-    let changed = db.with(|c| {
-        let n = c.execute("DELETE FROM review_comments WHERE id = ?1", params![id])?;
-        Ok(n)
-    })?;
-    Ok(changed > 0)
+    review_transaction(db, |c| {
+        let n = c.execute(
+            "DELETE FROM review_comments WHERE id=?1 AND status='draft' AND NOT EXISTS
+          (SELECT 1 FROM review_comments WHERE reply_to=?1)",
+            [id],
+        )?;
+        if n == 0 {
+            return Err(ReviewError::Conflict(
+                "Only a draft without replies can be deleted. Reload the notes.".into(),
+            ));
+        }
+        Ok(true)
+    })
 }
 
 pub fn send_review_batch(
@@ -494,61 +731,114 @@ pub fn send_review_batch(
         ));
     }
 
-    let thread_project: Option<String> = db.with(|c| {
-        c.query_row(
-            "SELECT project_id FROM threads WHERE id = ?1",
-            params![tid],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(Into::into)
-    })?;
-    let Some(project_id) = thread_project else {
-        return Err(ReviewError::Invalid(format!("Thread '{tid}' was not found.")));
-    };
-
-    let mut comments = Vec::new();
-    for cid in comment_ids {
-        if let Some(c) = get_review_comment(db, cid.trim())? {
-            comments.push(c);
+    let mut unique = std::collections::HashSet::new();
+    for id in comment_ids {
+        if id.trim().is_empty() || !unique.insert(id.trim()) {
+            return Err(ReviewError::Invalid(
+                "Each review note must appear exactly once.".into(),
+            ));
         }
     }
-    if comments.is_empty() {
-        return Err(ReviewError::Invalid(
-            "None of the requested review comment IDs were found.".into(),
-        ));
-    }
 
-    let now = now_ms();
-    let now_iso = ts_to_iso(now);
-    let mut lines = Vec::new();
-    let header = intro
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| masker.mask(s))
-        .unwrap_or_else(|| "Review feedback:".to_string());
-    lines.push(header);
+    review_transaction(db, |conn| {
+        let (project_id, worktree) = thread_scope(conn, tid)?;
+        let mut comments = Vec::with_capacity(comment_ids.len());
+        for cid in comment_ids {
+            let comment = read_comment(conn, cid.trim())?.ok_or_else(|| {
+                ReviewError::Conflict(
+                    "A selected review note is missing. Reload your drafts.".into(),
+                )
+            })?;
+            if comment.status != "draft" {
+                return Err(ReviewError::Conflict(
+                    "One of these notes was already sent or resolved. Reload your drafts.".into(),
+                ));
+            }
+            if normalize_project_id(Some(&comment.project_id)) != project_id
+                || (!comment.thread_id.is_empty() && comment.thread_id != tid)
+                || comment.worktree.as_deref().is_some_and(|wt| wt != worktree)
+            {
+                return Err(wrong_owner());
+            }
+            if comment.worktree.is_none()
+                && comment.artifact_id.is_none()
+                && matches!(comment.target_kind.as_str(), "file_selection" | "diff_hunk")
+            {
+                return Err(ReviewError::Conflict("An older note has no recorded working copy. Reattach it to the intended file before sending.".into()));
+            }
+            if comment.artifact_id.is_some() {
+                comment_scope(
+                    conn,
+                    &project_id,
+                    tid,
+                    Some(&worktree),
+                    comment.artifact_id.as_deref(),
+                    comment.version,
+                )?;
+            }
+            comments.push(comment);
+        }
 
-    for c in &mut comments {
-        c.status = "sent".to_string();
-        c.updated_at = now_iso.clone();
-        db.with(|conn| {
-            conn.execute(
-                "UPDATE review_comments SET status = 'sent', thread_id = CASE WHEN thread_id = '' THEN ?1 ELSE thread_id END, updated_at = ?2 WHERE id = ?3",
-                params![tid, now, c.id],
+        let now = now_ms();
+        let now_iso = ts_to_iso(now);
+        let mut lines = Vec::new();
+        let header = intro
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| masker.mask(s))
+            .unwrap_or_else(|| "Review feedback:".to_string());
+        lines.push(header);
+
+        for c in &mut comments {
+            c.status = "sent".to_string();
+            c.updated_at = now_iso.clone();
+            c.thread_id = tid.to_owned();
+            c.worktree = Some(worktree.clone());
+            let changed = conn.execute(
+                "UPDATE review_comments SET status = 'sent', thread_id = ?1, worktree = ?2, updated_at = ?3
+                 WHERE id = ?4 AND status = 'draft'",
+                params![tid, worktree, now, c.id],
             )?;
-            Ok(())
-        })?;
-        lines.push(format_comment_bullet(c));
-    }
+            if changed != 1 {
+                return Err(ReviewError::Conflict(
+                    "Review notes changed. Reload your drafts.".into(),
+                ));
+            }
+            let bullet = format_comment_bullet(c);
+            if let Some(aid) = &c.artifact_id {
+                let (title, kind): (String, String) =
+                    conn.query_row("SELECT title,kind FROM artifacts WHERE id=?1", [aid], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+                let scope = c
+                    .anchor
+                    .as_ref()
+                    .map(|a| a.label(&kind))
+                    .filter(|v| !v.is_empty())
+                    .map(|s| format!(" · {s}"))
+                    .unwrap_or_default();
+                let reply = c
+                    .reply_to
+                    .as_deref()
+                    .map(|id| format!(" · reply to {id}"))
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "- {title} ({aid}) · v{} · {}{scope}{reply}: {}",
+                    c.version,
+                    c.id,
+                    bullet.trim_start_matches("- ")
+                ));
+            } else {
+                lines.push(bullet)
+            }
+        }
 
-    let formatted = masker.mask(&lines.join("\n"));
-    let msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let sent_ids: Vec<String> = comments.iter().map(|c| c.id.clone()).collect();
-    let meta = json!({ "commentIds": sent_ids });
-    let tokens = (formatted.len() / 4).max(16) as i64;
+        let formatted = masker.mask(&lines.join("\n"));
+        let msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let sent_ids: Vec<String> = comments.iter().map(|c| c.id.clone()).collect();
+        let meta = json!({ "commentIds": sent_ids, "worktree": worktree });
+        let tokens = (formatted.len() / 4).max(16) as i64;
 
-    db.with(|conn| {
         conn.execute(
             "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at)
              VALUES (?1, ?2, 'user', 'user', ?3, 'review_feedback', ?4, ?5, ?6)",
@@ -558,25 +848,24 @@ pub fn send_review_batch(
             "UPDATE threads SET tokens_used = tokens_used + ?1, updated_at = ?2, last_prompt_at = ?2 WHERE id = ?3",
             params![tokens, now, tid],
         )?;
-        Ok(())
-    })?;
 
-    let message = json!({
-        "id": msg_id,
-        "threadId": tid,
-        "role": "user",
-        "kind": "review_feedback",
-        "content": formatted,
-        "meta": meta,
-        "createdAt": now_iso
-    });
+        let message = json!({
+            "id": msg_id,
+            "threadId": tid,
+            "role": "user",
+            "kind": "review_feedback",
+            "content": formatted,
+            "meta": meta,
+            "createdAt": now_iso
+        });
 
-    Ok(SendBatchResult {
-        ok: true,
-        sent_count: comments.len(),
-        project_id,
-        message,
-        comments,
+        Ok(SendBatchResult {
+            ok: true,
+            sent_count: comments.len(),
+            project_id,
+            message,
+            comments,
+        })
     })
 }
 
@@ -586,24 +875,24 @@ fn format_comment_bullet(c: &ReviewComment) -> String {
         (Some(s), _) => format!(" L{s}"),
         _ => String::new(),
     };
-    let voice_suffix = match c.voice_transcript.as_deref() {
-        Some(vt) if !vt.is_empty() && vt != c.body => format!(" (voice: {vt})"),
-        _ => String::new(),
-    };
     match c.target_kind.as_str() {
         "artifact_pin" => {
             let pin = c.pin_number.unwrap_or(1);
             let vp = c.viewport.as_deref().unwrap_or("desktop");
             let x = c.x_pct.unwrap_or(0.0);
             let y = c.y_pct.unwrap_or(0.0);
-            format!("- Pin #{pin} ({vp}, {x:.1}%, {y:.1}%): {}{voice_suffix}", c.body)
+            format!("- Pin #{pin} ({vp}, {x:.1}%, {y:.1}%): {}", c.body)
         }
+        "artifact_note" => match c.quote_text.as_deref() {
+            Some(q) => format!("- “{q}” — {}", c.body),
+            None => format!("- {}", c.body),
+        },
         "thread_quote" => {
             let quote = c.quote_text.as_deref().unwrap_or("");
             if quote.is_empty() {
-                format!("- Quote note: {}{voice_suffix}", c.body)
+                format!("- Quote note: {}", c.body)
             } else {
-                format!("- Quote \"{quote}\": {}{voice_suffix}", c.body)
+                format!("- Quote \"{quote}\": {}", c.body)
             }
         }
         "diff_hunk" => {
@@ -613,7 +902,7 @@ fn format_comment_bullet(c: &ReviewComment) -> String {
                 .as_deref()
                 .map(|h| format!(" [{h}]"))
                 .unwrap_or_default();
-            format!("- Diff `{fp}`{hunk}{line_span}: {}{voice_suffix}", c.body)
+            format!("- Diff `{fp}`{hunk}{line_span}: {}", c.body)
         }
         "file_selection" => {
             let fp = c.file_path.as_deref().unwrap_or("file");
@@ -623,10 +912,16 @@ fn format_comment_bullet(c: &ReviewComment) -> String {
                 .filter(|s| !s.is_empty())
                 .map(|s| format!(" \"{s}\""))
                 .unwrap_or_default();
-            format!("- File `{fp}`{line_span}{q}: {}{voice_suffix}", c.body)
+            format!("- File `{fp}`{line_span}{q}: {}", c.body)
         }
-        _ => format!("- {}{voice_suffix}", c.body),
+        _ => format!("- {}", c.body),
     }
+}
+
+pub struct DecisionTarget<'a> {
+    pub thread_id: Option<&'a str>,
+    pub expected_version: i64,
+    pub expected_status: Option<&'a str>,
 }
 
 pub fn record_artifact_decision(
@@ -634,16 +929,17 @@ pub fn record_artifact_decision(
     artifact_id: &str,
     decision: &str,
     note: &str,
-    thread_id: Option<&str>,
+    target: DecisionTarget<'_>,
     masker: &SecretMasker,
 ) -> ReviewResult<(Value, ReviewDecision)> {
     let decision = match decision.trim() {
         "approved" => "approved",
+        "reopen" => "pending",
         "changes_requested" => "changes_requested",
         "rejected" => "rejected",
         other => {
             return Err(ReviewError::Invalid(format!(
-                "Invalid decision '{other}'. Expected approved, changes_requested, or rejected."
+                "Invalid decision '{other}'. Expected approved, changes_requested, rejected or reopen."
             )));
         }
     };
@@ -654,124 +950,145 @@ pub fn record_artifact_decision(
         ));
     }
 
-    let existing: Option<(String, String, String, String, String, String, String, i64, i64)> = db
-        .with(|c| {
-            c.query_row(
-                "SELECT id, project_id, thread_id, title, kind, path, content, version, created_at
-                 FROM artifacts WHERE id = ?1",
-                params![artifact_id],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                        r.get(7)?,
-                        r.get(8)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(Into::into)
-        })?;
+    if target.expected_version < 1 {
+        return Err(ReviewError::Invalid(
+            "Provide the version you reviewed in expectedVersion.".into(),
+        ));
+    }
+    review_transaction(db, |c| {
+        let current = c.query_row(
+            "SELECT id, project_id, thread_id, title, kind, path, content, version, created_at, status
+             FROM artifacts WHERE id = ?1",
+            [artifact_id],
+            |r| Ok((
+                r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?, r.get::<_, i64>(7)?, r.get::<_, i64>(8)?, r.get::<_, String>(9)?
+            )),
+        ).optional()?;
+        let Some((
+            id,
+            project_id,
+            art_thread_id,
+            title,
+            kind,
+            path,
+            content,
+            version,
+            art_created_at,
+            status,
+        )) = current
+        else {
+            return Err(ReviewError::NotFound("Artifact not found.".into()));
+        };
+        if target.expected_version != version {
+            return Err(stale_version());
+        }
+        if target
+            .expected_status
+            .is_some_and(|expected| expected != status)
+        {
+            return Err(ReviewError::Conflict(
+                "Another decision was recorded. Reopen this review before deciding.".into(),
+            ));
+        }
+        let target_thread = target
+            .thread_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&art_thread_id)
+            .to_owned();
+        if (!art_thread_id.is_empty() && target_thread != art_thread_id)
+            || (!target_thread.is_empty()
+                && thread_scope(c, &target_thread)?.0 != normalize_project_id(Some(&project_id)))
+        {
+            return Err(wrong_owner());
+        }
 
-    let Some((id, project_id, art_thread_id, title, kind, path, content, version, art_created_at)) =
-        existing
-    else {
-        return Err(ReviewError::NotFound(format!(
-            "Artifact '{artifact_id}' not found."
-        )));
-    };
+        if decision == status {
+            return Err(ReviewError::Conflict(
+                "This decision is already recorded.".into(),
+            ));
+        }
+        comment_scope(
+            c,
+            &normalize_project_id(Some(&project_id)),
+            &target_thread,
+            None,
+            Some(id.as_str()),
+            version,
+        )?;
+        let dec_id = format!("dec_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let now = now_ms();
+        let now_iso = ts_to_iso(now);
 
-    let target_thread = thread_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| art_thread_id.clone());
-
-    let dec_id = format!("dec_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let now = now_ms();
-    let now_iso = ts_to_iso(now);
-
-    db.with(|c| {
         c.execute(
-            "UPDATE artifacts SET status = ?1, updated_at = ?2 WHERE id = ?3",
-            params![decision, now, id],
+            "UPDATE artifacts SET status = ?1, updated_at = ?2 WHERE id = ?3 AND version = ?4",
+            params![decision, now, id, version],
         )?;
         c.execute(
-            "INSERT INTO review_decisions (id, artifact_id, project_id, thread_id, decision, note, decided_by, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'user', ?7)",
-            params![dec_id, id, project_id, target_thread, decision, clean_note, now],
+            "INSERT INTO review_decisions (id, artifact_id, project_id, thread_id, decision, note, decided_by, created_at, version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'user', ?7, ?8)",
+            params![dec_id, id, project_id, target_thread, decision, clean_note, now, version],
         )?;
 
         if !target_thread.is_empty() {
-            let thread_exists: bool = c
-                .query_row(
-                    "SELECT 1 FROM threads WHERE id = ?1",
-                    params![target_thread],
-                    |_| Ok(true),
-                )
-                .optional()?
-                .unwrap_or(false);
-            if thread_exists {
-                let msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-                let label = match decision {
-                    "approved" => "Approved",
-                    "changes_requested" => "Changes requested",
-                    _ => "Rejected",
-                };
-                let msg_text = if clean_note.is_empty() {
-                    format!("Review decision on \"{title}\": {label}.")
-                } else {
-                    format!("Review decision on \"{title}\": {label} — {clean_note}")
-                };
-                let meta = json!({
-                    "artifactId": id,
-                    "decisionId": dec_id,
-                    "decision": decision,
-                    "note": clean_note
-                });
-                c.execute(
-                    "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at)
-                     VALUES (?1, ?2, 'system', 'system', ?3, 'review_checkpoint', ?4, 16, ?5)",
-                    params![msg_id, target_thread, msg_text, meta.to_string(), now],
-                )?;
-                c.execute(
-                    "UPDATE threads SET updated_at = ?1 WHERE id = ?2",
-                    params![now, target_thread],
-                )?;
-            }
+            let msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+            let label = match decision {
+                "approved" => "Approved",
+                "pending" => "Reopened",
+                "changes_requested" => "Changes requested",
+                _ => "Rejected",
+            };
+            let msg_text = if clean_note.is_empty() {
+                format!("Review decision on \"{title}\": {label}.")
+            } else {
+                format!("Review decision on \"{title}\": {label} — {clean_note}")
+            };
+            let meta = json!({
+                "artifactId": id,
+                "decisionId": dec_id,
+                "version": version,
+                "decision": decision,
+                "note": clean_note
+            });
+            c.execute(
+                "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at)
+                 VALUES (?1, ?2, 'system', 'system', ?3, 'review_checkpoint', ?4, 16, ?5)",
+                params![msg_id, target_thread, msg_text, meta.to_string(), now],
+            )?;
+            c.execute(
+                "UPDATE threads SET updated_at = ?1 WHERE id = ?2",
+                params![now, target_thread],
+            )?;
         }
-        Ok(())
-    })?;
 
-    let artifact_json = json!({
-        "id": id,
-        "projectId": project_id,
-        "threadId": art_thread_id,
-        "title": title,
-        "kind": kind,
-        "path": path,
-        "content": content,
-        "status": decision,
-        "version": version,
-        "createdAt": ts_to_iso(art_created_at)
-    });
-    let decision_obj = ReviewDecision {
-        id: dec_id,
-        artifact_id: artifact_id.to_string(),
-        project_id,
-        thread_id: target_thread,
-        decision: decision.to_string(),
-        note: clean_note,
-        decided_by: "user".to_string(),
-        created_at: now_iso,
-    };
+        let artifact_json = json!({
+            "id": id,
+            "projectId": project_id,
+            "threadId": art_thread_id,
+            "title": title,
+            "kind": kind,
+            "path": path,
+            "content": content,
+            "status": decision,
+            "version": version,
+            "createdAt": ts_to_iso(art_created_at)
+        });
+        let decision_obj = ReviewDecision {
+            version,
+            id: dec_id,
+            artifact_id: artifact_id.to_string(),
+            project_id,
+            thread_id: target_thread,
+            decision: decision.to_string(),
+            note: clean_note,
+            decided_by: "user".to_string(),
+            created_at: now_iso,
+        };
 
-    Ok((artifact_json, decision_obj))
+        Ok((artifact_json, decision_obj))
+    })
 }
 
 /// Validates a live preview URL against `browser.allowlist` and localhost dev-server rules.
@@ -791,8 +1108,9 @@ pub fn validate_preview_url(raw_url: &str, effective_settings: &Value) -> Previe
     {
         return PreviewUrlValidation {
             allowed: false,
-            reason: "Blocked unsafe URL scheme. Only http:// and https:// preview URLs are permitted."
-                .into(),
+            reason:
+                "Blocked unsafe URL scheme. Only http:// and https:// preview URLs are permitted."
+                    .into(),
             normalized_url: None,
         };
     }
@@ -858,9 +1176,7 @@ pub fn validate_preview_url(raw_url: &str, effective_settings: &Value) -> Previe
         }
         e == "*"
             || clean_host.eq_ignore_ascii_case(&e)
-            || clean_host
-                .to_ascii_lowercase()
-                .ends_with(&format!(".{e}"))
+            || clean_host.to_ascii_lowercase().ends_with(&format!(".{e}"))
     });
 
     if host_allowed {
@@ -922,24 +1238,9 @@ pub fn inspect_local_media(
     worktree: &str,
     rel_path: &str,
 ) -> ReviewResult<MediaInspectResult> {
-    let rel = rel_path.trim().trim_start_matches('/').replace('\\', "/");
-    if rel.is_empty() || !is_safe_relative_path(&rel) {
-        return Err(ReviewError::Forbidden(
-            "Path traversal outside the project folder is blocked.".into(),
-        ));
-    }
-    if is_forbidden_secret_path(&rel) {
-        return Err(ReviewError::Forbidden(format!(
-            "Inspecting secret file '{rel}' is blocked by Safety Shield."
-        )));
-    }
-    let full = wt_dir.join(&rel);
-    if !full.exists() || !full.is_file() {
-        return Err(ReviewError::NotFound(format!(
-            "Local file '{rel}' was not found."
-        )));
-    }
-    let meta = std::fs::metadata(&full)?;
+    let (rel, file) = media::open_media(wt_dir, rel_path)?;
+    let full = Path::new(&rel);
+    let meta = file.metadata()?;
     let size_bytes = meta.len();
     let name = full
         .file_name()
@@ -950,15 +1251,13 @@ pub fn inspect_local_media(
     let encoded_path = percent_encode_query(&rel);
     let encoded_wt = percent_encode_query(worktree);
     let encoded_pid = percent_encode_query(project_id);
-    let stream_url =
-        format!("/api/media/stream?project_id={encoded_pid}&worktree={encoded_wt}&path={encoded_path}");
+    let stream_url = format!(
+        "/api/media/stream?project_id={encoded_pid}&worktree={encoded_wt}&path={encoded_path}"
+    );
 
     let provider_routing_note = match kind {
-        "video" => "Zero VectoCode file size cap. Gemini BYOK Files API accepts raw video up to 2 GB/20 GB; CLI adapters use local frame/transcript extraction.",
-        "audio" => "Zero VectoCode file size cap. Gemini BYOK Files API ingests raw audio directly; CLI adapters transcribe locally and attach @path context.",
-        "document" => "Zero VectoCode file size cap. Read straight off disk for all providers (Gemini BYOK accepts raw PDFs up to 2 GB/20 GB).",
-        "image" => "Zero VectoCode file size cap. Previewed directly off disk and ready for numbered visual review pins.",
-        _ => "Zero VectoCode file size cap. File stays local on disk and streams directly with HTTP Range support.",
+        "video" | "audio" => "Review timed clips locally. Only selected excerpts and supported images can be shared with a model.",
+        _ => "This preview reads the original file from your working copy.",
     };
 
     Ok(MediaInspectResult {
@@ -985,169 +1284,6 @@ fn percent_encode_query(s: &str) -> String {
     out
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MediaKeyframe {
-    pub timestamp_sec: f64,
-    pub label: String,
-    pub path: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MediaExtractResult {
-    pub path: String,
-    pub kind: String,
-    pub size_bytes: u64,
-    pub duration_seconds: Option<f64>,
-    pub extractor: String,
-    pub keyframes: Vec<MediaKeyframe>,
-    pub transcript_excerpt: String,
-    pub provider_routing_note: String,
-}
-
-/// Extracts local document excerpt or video/audio duration & timestamped keyframes
-/// via local `ffprobe`/`ffmpeg` when available, with graceful pure-Rust fallback.
-/// Rejects `..` path traversal and secret files with `403`.
-pub fn extract_local_media(
-    wt_dir: &Path,
-    data_dir: &Path,
-    rel_path: &str,
-    max_frames: usize,
-    masker: &SecretMasker,
-) -> ReviewResult<MediaExtractResult> {
-    let rel = rel_path.trim().trim_start_matches('/').replace('\\', "/");
-    if rel.is_empty() || !is_safe_relative_path(&rel) {
-        return Err(ReviewError::Forbidden(
-            "Path traversal outside the project folder is blocked.".into(),
-        ));
-    }
-    if is_forbidden_secret_path(&rel) {
-        return Err(ReviewError::Forbidden(format!(
-            "Extracting secret file '{rel}' is blocked by Safety Shield."
-        )));
-    }
-    let full = wt_dir.join(&rel);
-    if !full.exists() || !full.is_file() {
-        return Err(ReviewError::NotFound(format!(
-            "Local file '{rel}' was not found."
-        )));
-    }
-
-    let size_bytes = std::fs::metadata(&full)?.len();
-    let (mime, kind) = detect_media_mime_and_kind(&rel);
-    let max_frames = max_frames.clamp(1, 12);
-
-    if kind == "document" && is_text_mime(mime) {
-        let raw = std::fs::read(&full).unwrap_or_default();
-        let slice = &raw[..raw.len().min(4096)];
-        let excerpt: String = masker
-            .mask(&String::from_utf8_lossy(slice))
-            .chars()
-            .take(1000)
-            .collect();
-        return Ok(MediaExtractResult {
-            path: rel,
-            kind: kind.to_string(),
-            size_bytes,
-            duration_seconds: None,
-            extractor: "rust_fallback".to_string(),
-            keyframes: Vec::new(),
-            transcript_excerpt: excerpt,
-            provider_routing_note: "Extracted local text excerpt directly from disk; zero VectoCode upload cap.".to_string(),
-        });
-    }
-
-    // Video/audio: probe duration via ffprobe and attempt ffmpeg keyframe extraction
-    let mut duration_seconds: Option<f64> = None;
-    let mut extractor = "rust_fallback".to_string();
-    let mut keyframes = Vec::new();
-
-    if matches!(kind, "video" | "audio") {
-        let mut probe_cmd = std::process::Command::new("ffprobe");
-        crate::adapters::no_window_std(&mut probe_cmd);
-        if let Ok(out) = probe_cmd
-            .args([
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-            ])
-            .arg(&full)
-            .stdin(std::process::Stdio::null())
-            .output()
-        && out.status.success()
-        {
-            let txt = String::from_utf8_lossy(&out.stdout);
-            if let Ok(sec) = txt.trim().parse::<f64>()
-                && sec.is_finite()
-                && sec > 0.0
-            {
-                duration_seconds = Some((sec * 100.0).round() / 100.0);
-                extractor = "ffmpeg".to_string();
-            }
-        }
-    }
-
-    if kind == "video" && extractor == "ffmpeg" {
-        let dur = duration_seconds.unwrap_or(1.0);
-        let frames_dir = data_dir
-            .join("media-frames")
-            .join(&uuid::Uuid::new_v4().simple().to_string()[..8]);
-        let _ = std::fs::create_dir_all(&frames_dir);
-        let step = (dur / max_frames as f64).max(0.5);
-        for i in 0..max_frames {
-            let ts = ((i as f64) * step).min((dur - 0.1).max(0.0));
-            let frame_file = frames_dir.join(format!("frame_{i}.jpg"));
-            let mut ff_cmd = std::process::Command::new("ffmpeg");
-            crate::adapters::no_window_std(&mut ff_cmd);
-            let ok = ff_cmd
-                .args(["-y", "-ss", &format!("{ts:.2}"), "-i"])
-                .arg(&full)
-                .args(["-frames:v", "1", "-q:v", "4"])
-                .arg(&frame_file)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success() && frame_file.is_file());
-            let mins = (ts as u64) / 60;
-            let secs = (ts as u64) % 60;
-            keyframes.push(MediaKeyframe {
-                timestamp_sec: (ts * 100.0).round() / 100.0,
-                label: format!("{mins:02}:{secs:02}"),
-                path: ok.then(|| {
-                    let dir_name = frames_dir
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    format!("media-frames/{dir_name}/frame_{i}.jpg")
-                }),
-            });
-        }
-    }
-
-    if keyframes.is_empty() && kind == "video" {
-        keyframes.push(MediaKeyframe {
-            timestamp_sec: 0.0,
-            label: "00:00".to_string(),
-            path: None,
-        });
-    }
-
-    Ok(MediaExtractResult {
-        path: rel,
-        kind: kind.to_string(),
-        size_bytes,
-        duration_seconds,
-        extractor,
-        keyframes,
-        transcript_excerpt: String::new(),
-        provider_routing_note: "Extracted local metadata/keyframes for Claude/Codex/Antigravity; Gemini BYOK supports direct video upload.".to_string(),
-    })
-}
 
 pub fn render_raw_artifact(kind: &str, content: &str, masker: &SecretMasker) -> (String, Vec<u8>) {
     match kind {
@@ -1260,8 +1396,15 @@ pub fn launch_browser_session(
     if !check.allowed {
         return Err(ReviewError::UrlNotAllowlisted(check.reason));
     }
-    let normalized_url = check.normalized_url.unwrap_or_else(|| input.url.trim().to_string());
-    let viewport = match input.viewport.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let normalized_url = check
+        .normalized_url
+        .unwrap_or_else(|| input.url.trim().to_string());
+    let viewport = match input
+        .viewport
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(v) => validate_viewport(v)?.to_string(),
         None => "desktop".to_string(),
     };
@@ -1385,7 +1528,12 @@ fn spawn_isolated_browser(profile_dir: &Path, url: &str, win_size: &str) -> bool
             "chromium",
         ]
     } else {
-        &["chromium", "chromium-browser", "google-chrome", "microsoft-edge"]
+        &[
+            "chromium",
+            "chromium-browser",
+            "google-chrome",
+            "microsoft-edge",
+        ]
     };
     for c in fallback {
         let p = std::path::PathBuf::from(c);
@@ -1425,6 +1573,145 @@ mod tests {
     use crate::db::Db;
     use crate::vault::SecretMasker;
 
+    fn decision_target() -> DecisionTarget<'static> {
+        DecisionTarget {
+            thread_id: Some("thr_1"),
+            expected_version: 1,
+            expected_status: Some("pending"),
+        }
+    }
+
+    #[test]
+    fn review_delivery_checks_the_whole_destination_and_rolls_back_failures() {
+        let dir = std::env::temp_dir();
+        let db = Db::open_in_memory(&dir).unwrap();
+        let masker = SecretMasker::new();
+        let sql = |s: &str| db.with(|c| Ok(c.execute_batch(s)?)).unwrap();
+        let count = |s: &str| {
+            db.with(|c| Ok(c.query_row(s, [], |r| r.get::<_, i64>(0))?))
+                .unwrap()
+        };
+        sql("INSERT INTO threads (id, project_id, worktree_path, title, created_at, updated_at)
+                VALUES ('thr_1','p','safe','One',1,1), ('two','p','safe','Two',1,1),
+                       ('other','q','safe','Other',1,1), ('free','default','','General',1,1);
+             INSERT INTO artifacts (id, project_id, thread_id, title, kind, content, status, version, created_at, updated_at)
+                VALUES ('a','p','thr_1','Page','html','content','pending',1,1,1),
+                       ('b','p','','Document','markdown','text','pending',1,1,1);");
+        let make = |value: Value| {
+            create_review_comment(&db, serde_json::from_value(value).unwrap(), &masker)
+        };
+        let send =
+            |thread: &str, ids: &[String]| send_review_batch(&db, thread, ids, None, &masker);
+        let pin = json!({"projectId":"p","targetKind":"artifact_pin","artifactId":"a",
+            "xPct":10,"yPct":20,"version":1,"body":"Move the heading"});
+        let mut invalid = pin.clone();
+        invalid["threadId"] = json!("two");
+        assert!(matches!(make(invalid), Err(ReviewError::Conflict(_))));
+        let note = make(pin.clone()).unwrap();
+        assert_eq!(note.thread_id, "thr_1");
+        assert_eq!(note.worktree.as_deref(), Some("safe"));
+        let unclaimed = make(
+            json!({"projectId":"p","worktree":"safe","targetKind":"file_selection",
+            "filePath":"readme.md","body":"Fix the example"}),
+        )
+        .unwrap();
+        let ids = vec![unclaimed.id.clone(), note.id.clone()];
+        assert!(send("thr_1", &[ids[0].clone(), ids[0].clone()]).is_err());
+        assert!(send("thr_1", &[ids[0].clone(), "missing".into()]).is_err());
+        assert!(send("other", &ids[..1]).is_err());
+        assert!(send("two", &ids).is_err());
+        sql("UPDATE threads SET archived=1 WHERE id='thr_1'");
+        assert!(send("thr_1", &ids).is_err());
+        sql("UPDATE threads SET archived=0 WHERE id='thr_1'");
+        sql("UPDATE threads SET worktree_path='second' WHERE id='thr_1'");
+        assert!(send("thr_1", &ids).is_err());
+        sql("UPDATE threads SET worktree_path='safe' WHERE id='thr_1';
+             UPDATE artifacts SET version=2 WHERE id='a'");
+        assert!(make(pin).is_err());
+        assert!(
+            patch_review_comment(
+                &db,
+                &note.id,
+                PatchReviewCommentInput {
+                    body: Some("new".into()),
+                    ..Default::default()
+                },
+                &masker
+            )
+            .is_err()
+        );
+        assert!(send("thr_1", &ids).is_err());
+        assert!(
+            record_artifact_decision(&db, "a", "approved", "", decision_target(), &masker).is_err()
+        );
+        sql("UPDATE artifacts SET version=1 WHERE id='a';
+             CREATE TRIGGER stop_insert BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'test failure'); END;");
+        assert!(send("thr_1", &ids).is_err());
+        assert!(
+            record_artifact_decision(&db, "a", "approved", "", decision_target(), &masker).is_err()
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM artifacts WHERE status='pending'"),
+            2
+        );
+        assert_eq!(count("SELECT count(*) FROM review_decisions"), 0);
+        assert_eq!(count("SELECT count(*) FROM messages"), 0);
+        assert_eq!(
+            count("SELECT count(*) FROM review_comments WHERE status='draft'"),
+            2
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM review_comments WHERE thread_id=''"),
+            1
+        );
+        sql("DROP TRIGGER stop_insert");
+        let sent = send("thr_1", &ids).unwrap();
+        assert_eq!(sent.comments[0].thread_id, "thr_1");
+        assert!(send("thr_1", &ids).is_err());
+        assert_eq!(
+            count("SELECT count(*) FROM messages WHERE kind='review_feedback'"),
+            1
+        );
+        assert!(
+            patch_review_comment(
+                &db,
+                &note.id,
+                PatchReviewCommentInput {
+                    status: Some("draft".into()),
+                    ..Default::default()
+                },
+                &masker
+            )
+            .is_err()
+        );
+        let wrong = DecisionTarget {
+            thread_id: Some("two"),
+            ..decision_target()
+        };
+        assert!(record_artifact_decision(&db, "a", "approved", "", wrong, &masker).is_err());
+        let other = DecisionTarget {
+            thread_id: Some("other"),
+            ..decision_target()
+        };
+        assert!(record_artifact_decision(&db, "b", "approved", "", other, &masker).is_err());
+        let (_, decision) =
+            record_artifact_decision(&db, "b", "approved", "", decision_target(), &masker).unwrap();
+        assert_eq!(decision.thread_id, "thr_1");
+        assert_eq!(decision.version, 1);
+        assert!(
+            record_artifact_decision(&db, "b", "rejected", "", decision_target(), &masker).is_err()
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM review_decisions WHERE version=1"),
+            1
+        );
+        let general = make(
+            json!({"projectId":"","threadId":"free","targetKind":"thread_quote","body":"Good"}),
+        )
+        .unwrap();
+        assert_eq!(send("free", &[general.id]).unwrap().sent_count, 1);
+    }
+
     #[test]
     fn pins_batch_send_decisions_allowlist_and_media_range() {
         let dir = std::env::temp_dir().join(format!("vc-review-test-{}", uuid::Uuid::new_v4()));
@@ -1454,6 +1741,7 @@ mod tests {
             CreateReviewCommentInput {
                 project_id: Some("proj_1".into()),
                 thread_id: Some("thr_1".into()),
+                worktree: None,
                 target_kind: "artifact_pin".into(),
                 artifact_id: Some("art_1".into()),
                 file_path: None,
@@ -1465,6 +1753,9 @@ mod tests {
                 y_pct: Some(40.0),
                 viewport: Some("desktop".into()),
                 pin_number: None,
+                anchor: None,
+                reply_to: None,
+                request_id: None,
                 version: Some(1),
                 body: "Tighten spacing near secret-pin-token-42".into(),
                 voice_transcript: None,
@@ -1482,6 +1773,7 @@ mod tests {
             CreateReviewCommentInput {
                 project_id: Some("proj_1".into()),
                 thread_id: Some("thr_1".into()),
+                worktree: None,
                 target_kind: "artifact_pin".into(),
                 artifact_id: Some("art_1".into()),
                 file_path: None,
@@ -1493,6 +1785,9 @@ mod tests {
                 y_pct: Some(80.0),
                 viewport: Some("phone".into()),
                 pin_number: None,
+                anchor: None,
+                reply_to: None,
+                request_id: None,
                 version: Some(1),
                 body: "Increase CTA contrast".into(),
                 voice_transcript: None,
@@ -1513,20 +1808,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(batch.sent_count, 2);
-        assert!(batch.message["content"].as_str().unwrap().contains("Pin #1"));
-        assert!(batch.message["content"].as_str().unwrap().contains("Pin #2"));
+        assert!(
+            batch.message["content"]
+                .as_str()
+                .unwrap()
+                .contains("Pin #1")
+        );
+        assert!(
+            batch.message["content"]
+                .as_str()
+                .unwrap()
+                .contains("Pin #2")
+        );
 
         // Decision: changes_requested requires note; approved succeeds
         assert!(
-            record_artifact_decision(&db, "art_1", "changes_requested", "", Some("thr_1"), &masker)
-                .is_err()
+            record_artifact_decision(
+                &db,
+                "art_1",
+                "changes_requested",
+                "",
+                decision_target(),
+                &masker
+            )
+            .is_err()
         );
         let (art, dec) = record_artifact_decision(
             &db,
             "art_1",
             "approved",
             "Looks great",
-            Some("thr_1"),
+            decision_target(),
             &masker,
         )
         .unwrap();
@@ -1534,7 +1846,8 @@ mod tests {
         assert_eq!(dec.decision, "approved");
 
         // Preview URL allowlist validation
-        let eff = json!({ "browser": { "allowlist": ["localhost", "127.0.0.1", "staging.local"] } });
+        let eff =
+            json!({ "browser": { "allowlist": ["localhost", "127.0.0.1", "staging.local"] } });
         assert!(validate_preview_url("http://127.0.0.1:3000", &eff).allowed);
         assert!(validate_preview_url("https://app.staging.local/demo", &eff).allowed);
         assert!(!validate_preview_url("file:///etc/passwd", &eff).allowed);

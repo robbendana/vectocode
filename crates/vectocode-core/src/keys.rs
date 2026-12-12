@@ -179,7 +179,11 @@ pub fn detect_key_kind(raw_key: &str) -> Option<KeyKindInfo> {
         .max_by_key(|(_, len)| *len)?;
     let ties = RULES
         .iter()
-        .filter(|r| r.prefixes.iter().any(|p| k.starts_with(*p) && p.len() == best.1))
+        .filter(|r| {
+            r.prefixes
+                .iter()
+                .any(|p| k.starts_with(*p) && p.len() == best.1)
+        })
         .count();
     if ties != 1 {
         return None;
@@ -213,8 +217,8 @@ pub async fn verify_secret_key(name: &str, value: &str) -> KeyCheckResult {
         };
     };
     if is_test_adapter_mode() {
-        let valid_shape = rule.prefixes.iter().any(|p| value.trim().starts_with(p))
-            || value.trim().len() >= 12;
+        let valid_shape =
+            rule.prefixes.iter().any(|p| value.trim().starts_with(p)) || value.trim().len() >= 12;
         return KeyCheckResult {
             name: name.into(),
             service: Some(rule.brand.into()),
@@ -305,11 +309,28 @@ mod tests {
 
     #[test]
     fn detects_known_api_key_prefixes_offline() {
-        assert_eq!(detect_key_kind("sk-ant-api03-abcdef123456").unwrap().env_name, "ANTHROPIC_API_KEY");
-        assert_eq!(detect_key_kind("sk-proj-abcdef123456").unwrap().env_name, "OPENAI_API_KEY");
-        assert_eq!(detect_key_kind("AIzaSyDemoKeyValue12345").unwrap().env_name, "GEMINI_API_KEY");
-        assert_eq!(detect_key_kind("xai-1234567890abcdef").unwrap().env_name, "XAI_API_KEY");
-        assert_eq!(detect_key_kind("re_1234567890abcdef").unwrap().env_name, "RESEND_API_KEY");
+        assert_eq!(
+            detect_key_kind("sk-ant-api03-abcdef123456")
+                .unwrap()
+                .env_name,
+            "ANTHROPIC_API_KEY"
+        );
+        assert_eq!(
+            detect_key_kind("sk-proj-abcdef123456").unwrap().env_name,
+            "OPENAI_API_KEY"
+        );
+        assert_eq!(
+            detect_key_kind("AIzaSyDemoKeyValue12345").unwrap().env_name,
+            "GEMINI_API_KEY"
+        );
+        assert_eq!(
+            detect_key_kind("xai-1234567890abcdef").unwrap().env_name,
+            "XAI_API_KEY"
+        );
+        assert_eq!(
+            detect_key_kind("re_1234567890abcdef").unwrap().env_name,
+            "RESEND_API_KEY"
+        );
         assert_eq!(detect_key_kind("short"), None);
         assert_eq!(detect_key_kind("random-unknown-token-value"), None);
     }

@@ -196,7 +196,11 @@ fn load_or_create_key(vault: &SecretVault) -> PasswordResult<[u8; 32]> {
     Ok(derive_key(hex.as_bytes()))
 }
 
-pub(crate) fn seal_entry(key: &[u8; 32], id: &str, entry: &PasswordEntry) -> PasswordResult<Vec<u8>> {
+pub(crate) fn seal_entry(
+    key: &[u8; 32],
+    id: &str,
+    entry: &PasswordEntry,
+) -> PasswordResult<Vec<u8>> {
     let plain = serde_json::to_vec(entry).map_err(|e| PasswordError::Vault(e.to_string()))?;
     let mut nonce = [0u8; 24];
     OsRng.fill_bytes(&mut nonce);
@@ -233,7 +237,8 @@ pub(crate) fn open_entry(key: &[u8; 32], id: &str, blob: &[u8]) -> Option<Passwo
 }
 
 pub fn generate_password(len: usize) -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_=+";
+    const ALPHABET: &[u8] =
+        b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_=+";
     let n = len.clamp(12, 64);
     let mut buf = vec![0u8; n];
     OsRng.fill_bytes(&mut buf);
@@ -268,14 +273,25 @@ pub fn host_of(site: &str) -> String {
                 .unwrap_or("")
                 .to_string()
         });
-    let lower = raw_host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    let lower = raw_host
+        .trim()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
     lower.strip_prefix("www.").unwrap_or(&lower).to_string()
 }
 
 fn is_multi_label_tld(host: &str) -> bool {
     matches!(
         host,
-        "co.uk" | "org.uk" | "ac.uk" | "com.au" | "net.au" | "com.br" | "com.mx" | "co.jp" | "co.kr"
+        "co.uk"
+            | "org.uk"
+            | "ac.uk"
+            | "com.au"
+            | "net.au"
+            | "com.br"
+            | "com.mx"
+            | "co.jp"
+            | "co.kr"
     )
 }
 
@@ -291,17 +307,22 @@ pub fn host_matches_url(entry_site: &str, page_url: &str) -> bool {
     }
     let entry_parts = entry_host.split('.').count();
     let page_parts = page_host.split('.').count();
-    if entry_parts < 2 || page_parts < 2 || is_multi_label_tld(&entry_host) || is_multi_label_tld(&page_host) {
+    if entry_parts < 2
+        || page_parts < 2
+        || is_multi_label_tld(&entry_host)
+        || is_multi_label_tld(&page_host)
+    {
         return false;
     }
-    page_host.ends_with(&format!(".{entry_host}"))
-        || entry_host.ends_with(&format!(".{page_host}"))
+    page_host.ends_with(&format!(".{entry_host}")) || entry_host.ends_with(&format!(".{page_host}"))
 }
 
 fn sanitize_entry(mut e: PasswordEntry) -> PasswordResult<PasswordEntry> {
     for f in [&e.name, &e.site, &e.username, &e.password, &e.note] {
         if f.len() > FIELD_MAX {
-            return Err(PasswordError::Invalid("One of the fields is too long.".into()));
+            return Err(PasswordError::Invalid(
+                "One of the fields is too long.".into(),
+            ));
         }
     }
     e.name = e.name.trim().to_string();
@@ -361,7 +382,9 @@ pub fn sync_masker(vault: &SecretVault, data_dir: &Path) -> PasswordResult<()> {
     let conn = open_db(data_dir)?;
     let mut stmt = conn.prepare("SELECT id, blob FROM entries")?;
     let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     for (id, blob) in rows {
         if let Some(entry) = open_entry(&key, &id, &blob) {
@@ -456,7 +479,9 @@ pub fn add(
     let conn = open_db(data_dir)?;
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM entries", [], |r| r.get(0))?;
     if total as usize >= ROWS_MAX {
-        return Err(PasswordError::Invalid("Password vault entry limit reached.".into()));
+        return Err(PasswordError::Invalid(
+            "Password vault entry limit reached.".into(),
+        ));
     }
     let source = input
         .source
@@ -466,11 +491,12 @@ pub fn add(
         .unwrap_or("you")
         .to_string();
     let raw_pw = input.password.unwrap_or_default();
-    let password = if input.generate_password == Some(true) || (raw_pw.is_empty() && source == "agent") {
-        generate_password(24)
-    } else {
-        raw_pw
-    };
+    let password =
+        if input.generate_password == Some(true) || (raw_pw.is_empty() && source == "agent") {
+            generate_password(24)
+        } else {
+            raw_pw
+        };
     let entry = sanitize_entry(PasswordEntry {
         name: input.name.unwrap_or_default(),
         site: input.site.unwrap_or_default(),
@@ -537,7 +563,14 @@ pub fn update(
         params![id, blob, now],
     )?;
     let _ = sync_masker(vault, data_dir);
-    Ok(to_summary(id.to_string(), &updated_entry, source, true, created, now))
+    Ok(to_summary(
+        id.to_string(),
+        &updated_entry,
+        source,
+        true,
+        created,
+        now,
+    ))
 }
 
 pub fn remove(vault: &SecretVault, data_dir: &Path, id: &str) -> PasswordResult<bool> {
@@ -653,9 +686,7 @@ pub fn import_csv(
 
     for rec in records.iter().skip(1) {
         let pick = |idx: Option<usize>| -> String {
-            idx.and_then(|i| rec.get(i))
-                .map(|s| s.clone())
-                .unwrap_or_default()
+            idx.and_then(|i| rec.get(i)).cloned().unwrap_or_default()
         };
         let candidate = PasswordEntry {
             name: pick(name_col),
@@ -690,6 +721,37 @@ pub fn import_csv(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_rejects_bad_headers_and_preserves_case_insensitive_duplicates() {
+        let dir = std::env::temp_dir().join(format!("vc-pw-csv-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vault = SecretVault::new(dir.clone(), true);
+        for bad in [
+            "url,username,password\n",
+            "user,password\nfixture,placeholder\n",
+        ] {
+            assert!(import_csv(&vault, &dir, bad).is_err());
+            assert!(list(&vault, &dir).unwrap().is_empty());
+        }
+        let first = import_csv(
+            &vault,
+            &dir,
+            "url,username,password\nhttps://sample.invalid,Test,initial-value",
+        )
+        .unwrap();
+        assert_eq!((first.imported, first.skipped), (1, 0));
+        let id = list(&vault, &dir).unwrap()[0].id.clone();
+        let next = import_csv(&vault, &dir,
+            "url,username,password\nhttps://sample.invalid/login,TEST,replacement-value\nhttps://new.invalid,beta,inert-one\nhttps://new.invalid,BETA,inert-two").unwrap();
+        assert_eq!((next.imported, next.skipped), (1, 2));
+        assert_eq!(
+            reveal_secret(&vault, &dir, &id).unwrap().password,
+            "initial-value"
+        );
+        assert_eq!(list(&vault, &dir).unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn seal_open_aad_and_masker_work() {
@@ -744,10 +806,14 @@ mod tests {
         );
 
         // URL host matcher
-        let matches = match_for_url(&vault, &dir, "https://docs.console.anthropic.com/settings").unwrap();
+        let matches =
+            match_for_url(&vault, &dir, "https://docs.console.anthropic.com/settings").unwrap();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].id, added.id);
-        assert!(!host_matches_url("https://anthropic.com", "https://evil.com"));
+        assert!(!host_matches_url(
+            "https://anthropic.com",
+            "https://evil.com"
+        ));
 
         // Reveal secret
         let secret = reveal_secret(&vault, &dir, &added.id).unwrap();
@@ -767,7 +833,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(updated.name, "Claude Console");
-        assert_eq!(reveal_secret(&vault, &dir, &added.id).unwrap().password, sample_pw);
+        assert_eq!(
+            reveal_secret(&vault, &dir, &added.id).unwrap().password,
+            sample_pw
+        );
 
         // CSV import dedupes and imports new rows
         let csv = "name,url,username,password,note\n\

@@ -125,7 +125,44 @@ const v = {
   maskOut: "",
 };
 
-let vaultRefreshInFlight: Promise<void> | null = null;
+let vaultProject: string | null | undefined;
+let vaultRequest = 0;
+let revealRequest = 0;
+let csvRequest = 0;
+let keysUnavailable = false;
+let passwordsUnavailable = false;
+
+export function concealVaultPasswords(): void {
+  if (!v.revealed.size && !v.revealingId) return;
+  ++revealRequest;
+  v.revealed.clear();
+  v.revealingId = null;
+  const list = document.getElementById("vp-pw-list");
+  if (list) list.innerHTML = passwordListHtml();
+}
+
+function clearKeyDraft(): void {
+  clearTimeout(v.detectTimer);
+  ++v.detectSeq;
+  v.secName = v.secVal = "";
+  v.quickProvider = null;
+  v.nameAutoFilled = false;
+  v.detected = null;
+  v.detectChecked = false;
+}
+
+function syncVaultProject(): void {
+  if (vaultProject === state.projectId) return;
+  vaultProject = state.projectId;
+  ++vaultRequest;
+  concealVaultPasswords();
+  clearKeyDraft();
+  v.secrets = [];
+  v.verifyResults.clear();
+  v.maskIn = v.maskOut = "";
+  v.verifyingKey = null;
+  keysUnavailable = false;
+}
 
 function hostOfUrl(raw: string): string {
   const s = raw.trim();
@@ -284,6 +321,7 @@ function importPanelHtml(): string {
 }
 
 function passwordListHtml(): string {
+  if (passwordsUnavailable) return '<div class="vp-row" role="status">Saved logins unavailable. <button class="btn-sec btn-sm" data-act="vp-retry">Retry</button></div>';
   const rows = filteredPasswords();
   if (!rows.length) {
     const emptyMsg = v.search.trim()
@@ -330,7 +368,7 @@ function passwordListHtml(): string {
 
 function detectBadgeHtml(): string {
   if (v.detected) {
-    return `<span class="badge green" data-testid="vault-detect-badge">Detected: ${esc(v.detected.brand)}${v.detected.envName ? ` (${esc(v.detected.envName)})` : ""}</span>`;
+    return `<span class="badge dim" data-testid="vault-detect-badge">${esc(v.detected.brand)}${v.detected.envName ? ` (${esc(v.detected.envName)})` : ""} · Detected, untested</span>`;
   }
   if (v.detectChecked && v.secVal.trim().length >= 8) {
     return `<span class="badge dim" data-testid="vault-detect-badge">Custom key</span>`;
@@ -339,6 +377,7 @@ function detectBadgeHtml(): string {
 }
 
 function keysListHtml(): string {
+  if (keysUnavailable) return '<div class="vp-row" role="status">Saved keys unavailable. <button class="btn-sec btn-sm" data-act="vp-retry">Retry</button></div>';
   if (!v.secrets.length) {
     return `<div class="vp-row"><div class="s">No API keys or tokens stored yet.</div></div>`;
   }
@@ -378,7 +417,7 @@ function passwordsPaneHtml(): string {
   const count = v.pwStatus?.count ?? v.passwords.length;
   const countText = `${count} saved · ${v.pwStatus?.storage || "Encrypted on this computer"}`;
   return `<div class="vp-vault-stack" style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
-    <p class="vp-vault-explainer s" style="font-size:12.5px;color:var(--text-2);line-height:1.5">Saved website logins stay encrypted on this computer. Moving from Chrome or 1Password? Export a <span class="mono">.csv</span> file and click <b>Import CSV</b> below—VectoCode can autofill logins in the built-in browser without ever letting AI read your password.</p>
+    <p class="vp-vault-explainer s" style="font-size:12.5px;color:var(--text-2);line-height:1.5">Fill saved logins in the built-in browser. Import CSV accepts exports from Chrome, 1Password and Bitwarden.</p>
     <div class="vp-vault-toolbar btn-row" style="justify-content:space-between">
       <div class="btn-row" style="flex:1;min-width:200px">
         <label class="sr" for="vp-pw-search">Search saved logins</label>
@@ -409,12 +448,12 @@ function activeQuickProvider(): QuickProvider | null {
 }
 
 function keysPaneHtml(): string {
-  const savedNames = new Set(v.secrets.map((s) => s.name.toUpperCase()));
+  const savedNames = new Set(v.secrets.filter((s) => s.scope === v.secScope).map((s) => s.name.toUpperCase()));
   const activeQp = activeQuickProvider();
   return `<div class="vp-vault-stack" style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
-    <p class="vp-vault-explainer s" style="font-size:12.5px;color:var(--text-2);line-height:1.5">Pick a provider below or paste any API key—values are sealed in your computer's keychain, hidden in terminals and logs, and never shown again.</p>
+    <p class="vp-vault-explainer s" style="font-size:12.5px;color:var(--text-2);line-height:1.5">Choose where to save a key before sealing it. Testing a key can contact the provider. Keep secrets out of prompts and logs.</p>
     <div>
-      <div class="set-group-title">Quick-add popular AI keys</div>
+      <div class="set-group-title">Provider keys</div>
       <div class="catalog-grid" data-testid="vault-provider-catalog">
         ${QUICK_PROVIDERS.map((p) => {
           const saved = savedNames.has(p.envName);
@@ -426,7 +465,7 @@ function keysPaneHtml(): string {
             </div>
             <div class="btn-row" style="flex-shrink:0">
               <button type="button" class="btn-ghost btn-sm ext-key-link" data-act="vp-open-url" data-url="${esc(p.url)}" data-id="${esc(p.id)}">Get key &rarr;</button>
-              <button type="button" class="${picked ? "btn-sec on" : saved ? "btn-sec" : "btn-cta"} btn-sm" data-act="vp-quick-pick" data-id="${esc(p.id)}">${saved ? "Update" : "Paste key"}</button>
+              <button type="button" class="btn-sec btn-sm ${picked ? "on" : ""}" aria-pressed="${picked}" data-act="vp-quick-pick" data-id="${esc(p.id)}">${saved ? "Update" : "Paste key"}</button>
             </div>
           </div>`;
         }).join("")}
@@ -441,18 +480,18 @@ function keysPaneHtml(): string {
         <div class="form-grid">
           <div class="full">
             <label class="sr" for="vp-sec-val">Key value</label>
-            <input class="field mono" id="vp-sec-val" type="password" placeholder="${activeQp ? `Paste ${esc(activeQp.label)} key here and press Enter` : "Paste API key or token (hidden, sealed in keychain)"}" aria-label="Secret value" autocomplete="new-password" value="${esc(v.secVal)}" style="width:100%">
+            <input class="field mono" id="vp-sec-val" ${v.secBusy ? "disabled" : ""} type="password" placeholder="${activeQp ? `Paste ${esc(activeQp.label)} key here and press Enter` : "Paste API key or token (hidden, sealed in keychain)"}" aria-label="Secret value" autocomplete="new-password" value="${esc(v.secVal)}" style="width:100%">
             <div id="vp-detect-badge" style="margin-top:6px">${detectBadgeHtml()}</div>
           </div>
           <div>
             <label class="sr" for="vp-sec-name">Key name</label>
-            <input class="field mono" id="vp-sec-name" placeholder="Name, e.g. GEMINI_API_KEY" aria-label="Secret name" autocomplete="off" value="${esc(v.secName)}" style="width:100%">
+            <input class="field mono" id="vp-sec-name" ${v.secBusy ? "disabled" : ""} placeholder="Name, e.g. GEMINI_API_KEY" aria-label="Secret name" autocomplete="off" value="${esc(v.secName)}" style="width:100%">
           </div>
           <div>
             <label class="sr" for="vp-sec-scope">Scope</label>
-            <select class="field" id="vp-sec-scope" aria-label="Secret scope" style="width:100%">
+            <select class="field" id="vp-sec-scope" ${v.secBusy ? "disabled" : ""} aria-label="Secret scope" style="width:100%">
               <option value="global" ${v.secScope === "global" ? "selected" : ""}>All projects (Global)</option>
-              <option value="project" ${v.secScope === "project" ? "selected" : ""} ${state.projectId ? "" : "disabled"}>This project</option>
+              <option value="project" ${v.secScope === "project" ? "selected" : ""} ${state.projectId ? "" : "disabled"}>${state.projectId ? "This project" : "Open a project first"}</option>
             </select>
           </div>
         </div>
@@ -463,10 +502,10 @@ function keysPaneHtml(): string {
     </div>
     <div class="vp-vault-list" id="vp-keys-list">${keysListHtml()}</div>
     <details class="adv-fold" ${v.maskOut ? "open" : ""}>
-      <summary>Advanced: test log masking</summary>
+      <summary>Test log masking</summary>
       <div class="hline-card" style="margin-top:8px">
         <div class="hrow stack">
-          <div class="txt"><div class="t">Check log masking</div><div class="s">Paste sample text to preview what VectoCode writes to logs and terminals. Sealed values become ***.</div></div>
+          <div class="txt"><div class="t">Check log masking</div><div class="s">This checks only the sample you enter. Transformed values and external logs may behave differently.</div></div>
           <div class="btn-row" style="width:100%">
             <input class="field" id="vp-mask-in" placeholder="Bearer your-secret-here" aria-label="Text to mask" value="${esc(v.maskIn)}" style="flex:1">
             <button type="button" class="btn-sec btn-sm" data-act="vp-mask-check">Check</button>
@@ -480,7 +519,7 @@ function keysPaneHtml(): string {
 
 export function openVaultTab(tab: VaultTab): void {
   v.tab = tab;
-  if (tab !== "passwords") v.revealed.clear();
+  if (tab !== "passwords") concealVaultPasswords();
   const root = document.getElementById("vp-vault-root");
   if (!root) return;
   $$(".vp-vault-tabs button", root).forEach((btn) => {
@@ -496,10 +535,11 @@ export function openVaultTab(tab: VaultTab): void {
 }
 
 export function vaultSettingsHtml(): string {
+  syncVaultProject();
   return `<div class="vp-vault" data-testid="vault-settings" id="vp-vault-root">
     <div class="snav vp-vault-tabs" role="tablist" aria-label="Vault sections">
-      <button type="button" role="tab" aria-selected="${v.tab === "passwords"}" class="${v.tab === "passwords" ? "on" : ""}" data-act="vp-tab" data-tab="passwords">Logins &amp; Passwords</button>
-      <button type="button" role="tab" aria-selected="${v.tab === "keys"}" class="${v.tab === "keys" ? "on" : ""}" data-act="vp-tab" data-tab="keys">API Keys &amp; Tokens</button>
+      <button type="button" role="tab" aria-selected="${v.tab === "passwords"}" class="${v.tab === "passwords" ? "on" : ""}" data-act="vp-tab" data-tab="passwords">Saved logins</button>
+      <button type="button" role="tab" aria-selected="${v.tab === "keys"}" class="${v.tab === "keys" ? "on" : ""}" data-act="vp-tab" data-tab="keys">API keys and tokens</button>
     </div>
     <div class="vp-vault-pane" data-testid="vault-passwords" ${v.tab === "passwords" ? "" : "hidden"}>${passwordsPaneHtml()}</div>
     <div class="vp-vault-pane" data-testid="vault-keys" ${v.tab === "keys" ? "" : "hidden"}>${keysPaneHtml()}</div>
@@ -537,7 +577,6 @@ function patchVaultDom(preserveFocus = false): void {
       try { focusSelRange = [ae.selectionStart, ae.selectionEnd]; } catch { focusSelRange = null; }
     }
   }
-  syncFormFromDom();
   root.outerHTML = vaultSettingsHtml();
   const nextRoot = document.getElementById("vp-vault-root");
   if (!nextRoot) return;
@@ -643,58 +682,42 @@ async function saveSecretKey(name: string, value: string, scope: "global" | "pro
 }
 
 export async function refreshVaultData(): Promise<void> {
-  if (vaultRefreshInFlight) return vaultRefreshInFlight;
-  vaultRefreshInFlight = (async () => {
-    v.loading = true;
-    try {
-      const [stRes, pwRes, secRes] = await Promise.all([
-        tryGet<any>("/api/passwords/status", null),
-        tryGet<any>("/api/passwords", null),
-        tryGet<{ secrets: Secret[] }>(`/api/vault/secrets${q({ project_id: state.projectId })}`, { secrets: [] }),
-      ]);
-      if (stRes) {
-        v.pwStatus = stRes.status && typeof stRes.status === "object" ? stRes.status : stRes;
-      }
-      const rawList = Array.isArray(pwRes)
-        ? pwRes
-        : (pwRes?.entries ?? pwRes?.passwords ?? pwRes?.items ?? []);
-      v.passwords = Array.isArray(rawList) ? rawList.map(normalizePasswordItem) : [];
-      v.secrets = Array.isArray(secRes?.secrets) ? secRes.secrets : [];
-    } finally {
-      v.loading = false;
-      vaultRefreshInFlight = null;
-    }
-    patchVaultDom(true);
-  })();
-  return vaultRefreshInFlight;
+  syncVaultProject();
+  const request = ++vaultRequest;
+  const projectId = state.projectId;
+  v.loading = true;
+  const [stRes, pwRes, secRes] = await Promise.all([
+    tryGet<any>("/api/passwords/status", null),
+    tryGet<any>("/api/passwords", null),
+    tryGet<{ secrets: Secret[] } | null>(`/api/vault/secrets${q({ project_id: projectId })}`, null),
+  ]);
+  if (request !== vaultRequest || projectId !== state.projectId) return;
+  v.pwStatus = stRes?.status && typeof stRes.status === "object" ? stRes.status : stRes;
+  const rawList = Array.isArray(pwRes) ? pwRes : pwRes?.entries ?? pwRes?.passwords ?? pwRes?.items;
+  passwordsUnavailable = !Array.isArray(rawList);
+  keysUnavailable = !Array.isArray(secRes?.secrets);
+  v.passwords = passwordsUnavailable ? [] : rawList.map(normalizePasswordItem);
+  v.secrets = keysUnavailable ? [] : secRes!.secrets.filter((s) =>
+    s.scope === "global" || (!!projectId && (!s.projectId || s.projectId === projectId)));
+  v.loading = false;
+  if (passwordsUnavailable) concealVaultPasswords();
+  patchVaultDom(true);
 }
 
 export function initVaultView(): void {
   on("nav", () => {
-    if (state.view !== "settings" && v.revealed.size) {
-      v.revealed.clear();
-    }
+    syncVaultProject();
+    if (state.view !== "settings" || state.settingsSection !== "vault") concealVaultPasswords();
   });
   on("projects", () => {
+    syncVaultProject();
     if (state.view === "settings") void refreshVaultData();
   });
-
-  acts["vp-tab"] = (b) => {
-    const tab = (b.dataset.tab as VaultTab) || "passwords";
-    v.tab = tab;
-    if (tab !== "passwords") v.revealed.clear();
-    const root = document.getElementById("vp-vault-root");
-    if (!root) return;
-    $$(".vp-vault-tabs button", root).forEach((btn) => {
-      const onTab = btn.dataset.tab === tab;
-      btn.classList.toggle("on", onTab);
-      btn.setAttribute("aria-selected", String(onTab));
-    });
-    const pwPane = $('[data-testid="vault-passwords"]', root);
-    const keyPane = $('[data-testid="vault-keys"]', root);
-    if (pwPane) pwPane.hidden = tab !== "passwords";
-    if (keyPane) keyPane.hidden = tab !== "keys";
-  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) concealVaultPasswords();
+  });
+  acts["vp-retry"] = () => refreshVaultData();
+  acts["vp-tab"] = (b) => openVaultTab(b.dataset.tab === "keys" ? "keys" : "passwords");
 
   acts["vp-add-open"] = () => {
     v.importOpen = false;
@@ -814,14 +837,17 @@ export function initVaultView(): void {
   };
 
   acts["vp-import-open"] = () => {
+    ++csvRequest;
     clearFormState();
     v.importOpen = !v.importOpen;
+    if (!v.importOpen) v.csvText = "";
     v.importResult = "";
     patchVaultDom();
     if (v.importOpen) $<HTMLTextAreaElement>("#vp-csv-text")?.focus();
   };
 
   acts["vp-import-cancel"] = () => {
+    ++csvRequest;
     v.importOpen = false;
     v.csvText = "";
     v.importResult = "";
@@ -829,6 +855,8 @@ export function initVaultView(): void {
   };
 
   acts["vp-import-submit"] = async () => {
+    if (v.importBusy) return;
+    ++csvRequest;
     const ta = $<HTMLTextAreaElement>("#vp-csv-text");
     if (ta) v.csvText = ta.value;
     if (!v.csvText.trim()) {
@@ -880,10 +908,13 @@ export function initVaultView(): void {
       patchVaultDom();
       return;
     }
+    const request = ++revealRequest;
     v.revealingId = id;
     patchVaultDom();
     try {
       const raw = await get<any>(`/api/passwords/${encodeURIComponent(id)}/secret`);
+      if (request !== revealRequest || v.tab !== "passwords" || state.view !== "settings" ||
+          !document.querySelector("#sec-vault:not([hidden])") || !v.passwords.some((p) => p.id === id)) return;
       const sec = raw?.secret && typeof raw.secret === "object" ? raw.secret : raw;
       v.revealed.set(id, String(sec?.password ?? ""));
     } catch (e) {
@@ -894,8 +925,10 @@ export function initVaultView(): void {
         true
       );
     } finally {
-      v.revealingId = null;
-      patchVaultDom();
+      if (request === revealRequest) {
+        v.revealingId = null;
+        patchVaultDom();
+      }
     }
   };
 
@@ -948,12 +981,25 @@ export function initVaultView(): void {
   };
 
   acts["vp-sec-add"] = async () => {
+    if (v.secBusy) return;
+    const projectId = state.projectId;
+    if (projectId !== vaultProject) {
+      syncVaultProject();
+      patchVaultDom();
+      toast("The project changed. Check the scope and enter the key again.", true);
+      return;
+    }
     const nameEl = $<HTMLInputElement>("#vp-sec-name");
     const valEl = $<HTMLInputElement>("#vp-sec-val");
     const scopeEl = $<HTMLSelectElement>("#vp-sec-scope");
     let name = (nameEl?.value ?? v.secName).trim();
     const val = (valEl?.value ?? v.secVal).trim();
-    const sc = (scopeEl?.value ?? v.secScope) === "project" && state.projectId ? "project" : "global";
+    const sc = scopeEl?.value ?? v.secScope;
+    if ((sc !== "project" && sc !== "global") || (sc === "project" && !projectId)) {
+      toast("Open the intended project or select All projects explicitly.", true);
+      scopeEl?.focus();
+      return;
+    }
     if (!val) {
       toast("Paste or type the API key first.", true);
       valEl?.focus();
@@ -981,15 +1027,13 @@ export function initVaultView(): void {
       return;
     }
     v.secBusy = true;
+    const controls = [nameEl, valEl, scopeEl, $<HTMLButtonElement>('[data-act="vp-sec-add"]')];
+    for (const control of controls) if (control) control.disabled = true;
     try {
       await saveSecretKey(name, val, sc);
-      v.secName = "";
-      v.secVal = "";
-      v.quickProvider = null;
-      v.nameAutoFilled = false;
-      v.detected = null;
-      v.detectChecked = false;
-      v.verifyResults.delete(secretVerifyKey(name, sc, sc === "global" ? null : state.projectId));
+      if (projectId !== state.projectId) return;
+      clearKeyDraft();
+      v.verifyResults.delete(secretVerifyKey(name, sc, sc === "global" ? null : projectId));
       if (nameEl) nameEl.value = "";
       if (valEl) valEl.value = "";
       toast(`${name} saved in your keychain.`);
@@ -1004,6 +1048,7 @@ export function initVaultView(): void {
       );
     } finally {
       v.secBusy = false;
+      for (const control of controls) if (control) control.disabled = false;
       patchVaultDom();
     }
   };
@@ -1045,7 +1090,11 @@ export function initVaultView(): void {
     const rowScope = (b.dataset.scope || row?.dataset.scope || "global").trim().toLowerCase() || "global";
     const rowPid = b.dataset.projectId || row?.dataset.projectId || (rowScope === "global" ? null : state.projectId);
     const kKey = secretVerifyKey(name, rowScope, rowPid);
-    if (!(await confirmBox("Remove key?", `${name} will be removed from your keychain.`, "Remove"))) return;
+    if (!(await confirmBox("Remove key?", `Remove ${name} from ${rowScope === "global" ? "all projects" : "this project"}?`, "Remove"))) return;
+    if (rowScope !== "global" && (!rowPid || state.projectId !== rowPid)) {
+      toast("The project changed. Select the intended project first.", true);
+      return;
+    }
     try {
       const qs = q({
         scope: rowScope,
@@ -1081,6 +1130,9 @@ export function initVaultView(): void {
       const list = document.getElementById("vp-pw-list");
       if (list) list.innerHTML = passwordListHtml();
     } else if (t.id === "vp-sec-val") {
+      ++v.detectSeq;
+      v.detected = null;
+      v.detectChecked = false;
       v.secVal = (t as HTMLInputElement).value;
       clearTimeout(v.detectTimer);
       v.detectTimer = window.setTimeout(() => void detectKeyValue(v.secVal), 180);
@@ -1088,6 +1140,7 @@ export function initVaultView(): void {
       v.secName = (t as HTMLInputElement).value;
       v.nameAutoFilled = false;
     } else if (t.id === "vp-csv-text") {
+      ++csvRequest;
       v.csvText = (t as HTMLTextAreaElement).value;
     } else if (t.id === "vp-mask-in") {
       v.maskIn = (t as HTMLInputElement).value;
@@ -1100,20 +1153,24 @@ export function initVaultView(): void {
     const t = ev.target as HTMLElement;
     if (t.id === "vp-sec-scope") {
       v.secScope = (t as HTMLSelectElement).value === "project" ? "project" : "global";
+      patchVaultDom();
     } else if (t.id === "vp-csv-file") {
+      const request = ++csvRequest;
       const file = (t as HTMLInputElement).files?.[0];
       if (!file) return;
       if (file.size > 5_000_000) {
-        toast("Pick a CSV file smaller than 5 MB.", true);
+        toast("Pick a CSV file no larger than 5 MB.", true);
         return;
       }
       const reader = new FileReader();
       reader.onload = () => {
+        if (request !== csvRequest || !v.importOpen || v.importBusy) return;
         v.csvText = String(reader.result ?? "");
         const ta = $<HTMLTextAreaElement>("#vp-csv-text");
         if (ta) ta.value = v.csvText;
         toast(`Loaded ${file.name}. Click Import logins to finish.`);
       };
+      reader.onerror = () => { if (request === csvRequest) toast("Could not read this CSV file.", true); };
       reader.readAsText(file);
     }
   });

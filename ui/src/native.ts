@@ -34,16 +34,14 @@ export async function pickFolder(): Promise<string | null> {
 export async function pickFiles(): Promise<string[]> {
   try {
     const r = await post<{ canceled: boolean; paths?: string[] }>("/api/system/pick-files", { title: "Attach files or images" });
-    return Array.isArray(r?.paths) ? r.paths : [];
+    if (r?.canceled) return [];
+    if (Array.isArray(r?.paths)) return r.paths;
   } catch {
-    return new Promise((resolve) => {
-      const inp = document.createElement("input");
-      inp.type = "file";
-      inp.multiple = true;
-      inp.onchange = () => resolve(Array.from(inp.files ?? []).map((f) => f.name));
-      inp.click();
-    });
+    // A browser picker exposes only a name. An @name reference could then
+    // silently select a different file in the active project.
   }
+  toast("The file picker is unavailable. Retry or use @ to choose a project file.", true);
+  return [];
 }
 
 export async function openExternalUrl(url: string): Promise<boolean> {

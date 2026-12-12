@@ -1,30 +1,47 @@
 import { esc, icon, $ } from "./dom";
-import { state, emit, on, persist, toast, activeThread } from "./state";
+import { state, emit, on, persist, toast, activeThread, inProject } from "./state";
 import { get, post, q, tryGet, ApiError } from "./api";
 import { acts } from "./actions";
 import type { Artifact } from "./types";
-import { rv, loadComments, createComment, updateComment, removeComment, batchBarHtml, drafts } from "./review";
+import { rv, loadComments, createComment, updateComment, removeComment, batchBarHtml, commentCard, drafts, inChat } from "./review";
 import { toggleMic, stopMic } from "./mic";
 import { focusGuard } from "./guard";
 import { askText, closeModal, openNewPreview } from "./overlays";
-import { loadArtifacts } from "./data";
+import { loadArtifacts, openThread, refreshMessages } from "./data";
 import { renderMarkdownHtml } from "./markdown";
 import { openInBrowserTab } from "./browser-pane";
+import { showPanel } from "./panels";
+import { initBoard, boardKinds, boardLauncher } from "./review-board";
 
 type Status = "pending" | "approved" | "changes_requested" | "rejected";
-const FILTERS: [string, string][] = [["pending", "Ready to review"], ["approved", "Approved"], ["changes_requested", "Changes requested"], ["rejected", "Rejected"], ["all", "All"]];
+const FILTERS: [string, string][] = [["pending", "Ready for review"], ["approved", "Approved"], ["changes_requested", "Changes requested"], ["rejected", "Rejected"], ["all", "All"]];
 const LOGICAL = { desktop: { w: 1280, h: 800 }, phone: { w: 390, h: 780 } };
-const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"; // never allow-same-origin
+const SANDBOX = "allow-scripts"; // never allow-same-origin
 
 export const ox: {
   filter: string; selId: string | null; mode: "desktop" | "phone"; docMode: "reader" | "source"; pin: boolean; big: boolean; tmp: Artifact | null;
-  pop: { id: string | null; x: number; y: number; number: number; body: string; status: string } | null; sessions: any[];
+  pop: { id: string | null; x: number; y: number; number: number; body: string; status: string; requestId?: string;
+    artifact: string; version: number; scope: string; saving?: boolean; voice?: string } | null; sessions: any[];
 } = { filter: "pending", selId: null, mode: "desktop", docMode: "reader", pin: false, big: false, tmp: null, pop: null, sessions: [] };
 
 const statusOf = (a: Artifact): Status => (a.status as Status) ?? "pending";
 export const selected = (): Artifact | null => (ox.tmp && ox.selId === ox.tmp.id ? ox.tmp : state.artifacts.find((a) => a.id === ox.selId) ?? null);
-const LABEL: Record<string, string> = { pending: "Ready to review", approved: "Approved", changes_requested: "Changes requested", rejected: "Rejected" };
+const LABEL: Record<string, string> = { pending: "Ready for review", approved: "Approved", changes_requested: "Changes requested", rejected: "Rejected" };
 const BADGE: Record<string, string> = { pending: "vecto", approved: "green", changes_requested: "blue", rejected: "red" };
+const ARTIFACT_LABELS: Record<string, string> = { ...boardKinds, html: "Web preview", image: "Image", markdown: "Document", doc: "Document", spec: "Specification" };
+
+export function openReviewWorkspace(threadId?: string): void {
+  const current = selected();
+  if (!current || (threadId && current.threadId !== threadId)) {
+    const artifacts = state.artifacts.filter((artifact) => !threadId || artifact.threadId === threadId);
+    ox.selId = (artifacts.find((artifact) => statusOf(artifact) === "pending") ?? artifacts[0])?.id ?? null;
+    ox.tmp = null;
+    ox.pop = null;
+    ox.pin = false;
+    ox.docMode = "reader";
+  }
+  showPanel("outputs");
+}
 
 export function fmtBytes(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`;
@@ -38,18 +55,45 @@ function rawSrc(a: Artifact): { src?: string; srcdoc?: string } {
   if (state.demo || a.id.startsWith("tmp-")) return { srcdoc: a.content ?? "" };
   return { src: `/api/artifacts/${encodeURIComponent(a.id)}/raw` };
 }
-const pinsFor = (a: Artifact) => rv.comments.filter((c) => c.targetKind === "artifact_pin" && c.artifactId === a.id && (c.viewport ?? "desktop") === ox.mode);
+const notesFor = (a: Artifact) => {
+  const owner = a.threadId && state.threads.find((t) => t.id === a.threadId);
+  return rv.comments.filter((c) => c.artifactId === a.id && inProject(c.projectId) &&
+    (a.threadId ? c.threadId === a.threadId && (!c.worktree || (owner && c.worktree === (owner.worktree || "main"))) : inChat(c)));
+};
+const pinScope = (a: Artifact) => JSON.stringify([state.projectId, state.threadId, state.worktree, a.id, ox.mode]);
+let dismissedPinScope: string | undefined;
+const pendingPins = new Map<string, NonNullable<typeof ox.pop>>();
+function parkPin(): void {
+  const p = ox.pop;
+  if (p) {
+    stopMic(true);
+    if (p.status === "draft" && p.body.trim()) pendingPins.set(p.scope, p);
+    ox.pop = null;
+  }
+}
+const currentVersion = (a: Artifact) => a.version ?? 1;
+const pinsFor = (a: Artifact) => notesFor(a).filter((c) => c.targetKind === "artifact_pin" && (c.version ?? 1) === currentVersion(a) && (c.viewport ?? "desktop") === ox.mode);
 
 const isDocArt = (a: Artifact): boolean =>
   ["markdown", "doc", "spec"].includes((a.kind || "").toLowerCase()) || /\.(md|markdown|mdx)$/i.test(a.path || "");
 
 export function stageHtml(a: Artifact): string {
+  const scope = pinScope(a);
+  if (ox.pop?.scope !== scope) {
+    parkPin();
+    if (dismissedPinScope!==scope) {
+      ox.pop = pendingPins.get(scope) ?? null;
+      pendingPins.delete(scope);
+    }
+  }
+  const temporary = a.id.startsWith("tmp-");
+  if (temporary) ox.pin = false;
   const pinnable = a.kind === "html" || a.kind === "image";
   const docArt = !pinnable && isDocArt(a);
   const L = LOGICAL[ox.mode];
   const leftCtl = pinnable
     ? `<div class="seg" role="group" aria-label="Preview size"><button class="${ox.mode === "desktop" ? "on" : ""}" data-act="stage-mode" data-v="desktop">Desktop</button><button class="${ox.mode === "phone" ? "on" : ""}" data-act="stage-mode" data-v="phone">Phone</button></div>
-       <button class="btn-sec btn-sm pin-toggle ${ox.pin ? "on" : ""}" data-testid="drop-pin" data-act="pin-toggle" aria-pressed="${ox.pin}">${icon("pin", 13)}${ox.pin ? "Pinning" : "Drop Pin"}</button>`
+       ${temporary ? "" : `<button class="btn-sec btn-sm pin-toggle ${ox.pin ? "on" : ""}" data-testid="drop-pin" data-act="pin-toggle" aria-pressed="${ox.pin}">${icon("pin", 13)}${ox.pin ? "Pinning" : pendingPins.has(scope) ? "Resume pin" : "Add pin"}</button>`}`
     : docArt
       ? `<div class="seg" role="group" aria-label="Document view"><button class="${ox.docMode === "reader" ? "on" : ""}" data-act="doc-mode" data-m="reader">Reader</button><button class="${ox.docMode === "source" ? "on" : ""}" data-act="doc-mode" data-m="source">Source</button></div>`
       : "";
@@ -65,13 +109,13 @@ export function stageHtml(a: Artifact): string {
       ? `<img class="stage-img" alt="${esc(a.title)}" src="${esc(a.content && /^(data:image\/|https?:)/.test(a.content) ? a.content : `/api/artifacts/${encodeURIComponent(a.id)}/raw`)}" draggable="false">`
       : `<iframe class="stage-frame" title="${esc(a.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" ${r.src ? `src="${esc(r.src)}"` : `srcdoc="${esc(r.srcdoc ?? "")}"`} style="width:${L.w}px;height:${L.h}px" scrolling="no"></iframe>`;
     const pins = pinsFor(a).map((c) => `<button class="pin ${c.status}" data-pin-number="${c.pinNumber ?? ""}" data-act="pin-open" data-id="${esc(c.id)}" style="left:${c.xPct}%;top:${c.yPct}%" aria-label="Pin ${c.pinNumber}">${c.pinNumber ?? ""}</button>`).join("");
-    const tmpPin = ox.pop && !ox.pop.id ? `<span class="pin draft" data-pin-number="${ox.pop.number}" style="left:${ox.pop.x}%;top:${ox.pop.y}%">${ox.pop.number}</span>` : "";
-    body = `<div class="stage-scroll" data-stage="${esc(a.id)}"><div class="stage-box" data-logical="${L.w}x${L.h}">${media}<div class="pin-layer ${ox.pin ? "on" : ""}" data-act="${ox.pin ? "pin-drop" : ""}" ${ox.pin ? 'role="application" aria-label="Click to drop a numbered pin"' : ""}>${pins}${tmpPin}</div>${popHtml(a)}</div></div>
-      <div class="rev-note" style="margin-top:6px">${ox.pin ? "Click the page to drop pin " + (nextNumber(a)) + "." : "Pins stick to what you see in the frame."}</div>`;
+    const tmpPin = ox.pop && ox.pop.artifact === a.id && !ox.pop.id && ox.pop.version === currentVersion(a) ? `<span class="pin draft" data-pin-number="${ox.pop.number}" style="left:${ox.pop.x}%;top:${ox.pop.y}%">${ox.pop.number}</span>` : "";
+    body = `<div class="stage-scroll" data-stage="${esc(a.id)}"><div class="stage-box" data-logical="${L.w}x${L.h}">${media}<div class="pin-layer ${ox.pin ? "on" : ""}" data-act="${ox.pin ? "pin-drop" : ""}" ${ox.pin ? 'role="button" tabindex="0" aria-label="Place a pin. Use arrow keys to move, Enter to drop."' : ""}>${pins}${tmpPin}</div>${popHtml(a)}</div></div>
+      <div class="rev-note" style="margin-top:6px">${temporary ? "Temporary preview. Create a saved preview for pins and approvals." : ox.pin ? "Click the page to drop pin " + (nextNumber(a)) + "." : "Pins stick to what you see in the frame."}</div>`;
   } else if (docArt && ox.docMode === "reader") {
-    body = `<div class="doc md-reader" style="white-space:normal;${ox.big ? "max-height:none;" : ""}" data-sel="doc" data-artifact="${esc(a.id)}" data-path="${esc(a.path ?? a.title)}">${renderMarkdownHtml(a.content ?? "") || '<div class="empty-note">Empty document.</div>'}</div><div class="rev-note" style="margin-top:6px">Select any text to comment on it. Pins work on web pages and images.</div>`;
+    body = `<div class="doc md-reader" style="white-space:normal;${ox.big ? "max-height:none;" : ""}" data-sel="doc" data-artifact="${esc(a.id)}" data-artifact-version="${currentVersion(a)}" data-path="${esc(a.path ?? a.title)}">${renderMarkdownHtml(a.content ?? "") || '<div class="empty-note">Empty document.</div>'}</div><div class="rev-note" style="margin-top:6px">Select a passage to leave feedback.</div>`;
   } else {
-    body = `<div class="doc" style="${ox.big ? "max-height:none;" : ""}" data-sel="doc" data-artifact="${esc(a.id)}" data-path="${esc(a.path ?? a.title)}">${esc(a.content ?? "")}</div><div class="rev-note" style="margin-top:6px">Select any text to comment on it. Pins work on web pages and images.</div>`;
+    body = `<div class="doc" style="${ox.big ? "max-height:none;" : ""}" data-sel="doc" data-artifact="${esc(a.id)}" data-artifact-version="${currentVersion(a)}" data-path="${esc(a.path ?? a.title)}">${esc(a.content ?? "")}</div><div class="rev-note" style="margin-top:6px">Select a passage to leave feedback.</div>`;
   }
   return `<div class="stage-wrap">${tools}${body}</div>`;
 }
@@ -79,32 +123,46 @@ export function stageHtml(a: Artifact): string {
 function nextNumber(a: Artifact): number { return Math.max(0, ...rv.comments.filter((c) => c.artifactId === a.id && c.targetKind === "artifact_pin").map((c) => c.pinNumber ?? 0)) + 1; }
 
 function popHtml(a: Artifact): string {
-  const p = ox.pop; if (!p) return "";
+  const p = ox.pop; if (!p || p.artifact !== a.id) return "";
   const ro = p.id ? rv.comments.find((c) => c.id === p.id)?.status !== "draft" : false;
   return `<div class="pin-pop" data-testid="pin-popover" style="left:clamp(0px, calc(${p.x}% - 122px), calc(100% - 244px));top:calc(${p.y}% + 18px)" role="dialog" aria-label="Pin ${p.number}">
     <div class="mono" style="font-size:10.5px;color:var(--text-3)">Pin ${p.number} · ${ox.mode}</div>
     ${ro ? `<div class="icmt-b">${esc(p.body)}</div>` : `<textarea class="field" id="pin-text" rows="3" placeholder="What should change here?" aria-label="Pin note">${esc(p.body)}</textarea>`}
-    <div class="btn-row">${ro ? "" : `<button class="btn-sec btn-sm mic-btn" data-mic data-act="pin-mic" aria-label="Dictate" aria-pressed="false">${icon("mic", 13)}</button><button class="btn-cta btn-sm" data-act="pin-save">Save draft</button>`}<button class="btn-ghost btn-sm btn-danger" data-act="pin-remove">${p.id ? "Remove" : "Cancel"}</button><button class="btn-ghost btn-sm" data-act="pin-close">Close</button></div></div>`;
+    ${p.version !== currentVersion(a) ? '<p role="alert">The preview changed. Copy your note and place a new pin.</p>' : ""}
+    <div class="btn-row">${ro ? "" : `<button class="btn-sec btn-sm mic-btn" data-mic data-act="pin-mic" aria-label="Dictate" aria-pressed="false">${icon("mic", 13)}</button><button class="btn-cta btn-sm" data-act="pin-save" ${p.saving || p.version !== currentVersion(a) ? "disabled" : ""}>Save draft</button><button class="btn-ghost btn-sm btn-danger" data-act="pin-remove">${p.id ? "Remove" : "Cancel"}</button>`}<button class="btn-ghost btn-sm" data-act="pin-close">Close</button></div></div>`;
 }
 
 function decideBar(a: Artifact): string {
   const st = statusOf(a);
-  const dec = `<span class="badge ${BADGE[st]}">${LABEL[st]}</span><button class="btn-cta btn-sm btn-ok" data-testid="decide-approve" data-act="decide" data-d="approved">Approve</button><button class="btn-sec btn-sm" data-testid="decide-changes" data-act="decide" data-d="changes_requested">Request Changes</button><button class="btn-ghost btn-sm btn-danger" data-testid="decide-reject" data-act="decide" data-d="rejected">Reject</button>`;
-  return `<div class="decide-row">${dec}</div>`;
+  const dec = `<span class="badge ${BADGE[st]}">${LABEL[st]}</span><button class="btn-cta btn-sm btn-ok" data-testid="decide-approve" data-act="decide" data-d="approved">Approve</button><button class="btn-sec btn-sm" data-testid="decide-changes" data-act="decide" data-d="changes_requested">Request changes</button><button class="btn-ghost btn-sm btn-danger" data-testid="decide-reject" data-act="decide" data-d="rejected">Reject</button>`;
+  return `<div class="decide-row" data-artifact="${esc(a.id)}" data-version="${currentVersion(a)}" data-status="${st}">${dec}</div>`;
 }
 export function footHtml(): string {
   const a = selected();
-  const bb = batchBarHtml();
+  if (ox.big) return "";
+  const bb = a?.threadId && a.threadId !== state.threadId ? "" : batchBarHtml();
   const dec = a && !a.id.startsWith("tmp-") ? decideBar(a) : "";
   return bb || dec ? `<div class="rp-foot">${bb}${dec}</div>` : "";
 }
 
 function cardHtml(a: Artifact): string {
   const st = statusOf(a);
-  const stEl = ox.filter === "all"
-    ? `<span class="badge ${BADGE[st]}">${LABEL[st]}</span>`
-    : `<span class="st-dot ${BADGE[st]}" title="${LABEL[st]}" aria-label="${LABEL[st]}"></span>`;
-  return `<button class="art-thumb ${ox.selId === a.id ? "sel" : ""}" data-act="open-art" data-id="${esc(a.id)}" data-status="${st}"><div class="art-preview"><div class="ttl ell">${esc(a.title)}</div><div class="bar g"></div><div class="bar" style="width:52%"></div></div><div class="art-meta"><span class="ell">${esc(a.kind)}${a.version && a.version > 1 ? " v" + a.version : ""}</span>${stEl}</div></button>`;
+  return `<button class="art-thumb review-artifact ${ox.selId === a.id ? "sel" : ""}" data-act="open-art" data-id="${esc(a.id)}" data-status="${st}" aria-pressed="${ox.selId === a.id}">
+    <span class="review-artifact-icon">${icon(a.kind === "html" ? "monitor" : "file", 15)}</span>
+    <span class="review-artifact-text"><strong class="ell">${esc(a.title)}</strong><span class="ell">${esc(ARTIFACT_LABELS[a.kind] ?? a.kind)} · ${LABEL[st]}</span></span>
+    <span class="review-version mono">v${currentVersion(a)}</span>
+  </button>`;
+}
+
+function artifactNotesHtml(a: Artifact): string {
+  const notes = notesFor(a);
+  if (!notes.length) return "";
+  const current = notes.filter((c) => (c.version ?? 1) === currentVersion(a));
+  const earlier = notes.filter((c) => (c.version ?? 1) !== currentVersion(a));
+  return `<section class="review-notes" aria-label="Review notes">
+    ${current.length ? `<h3>Review notes <span class="mono">${current.length}</span></h3>${current.map(commentCard).join("")}` : ""}
+    ${earlier.length ? `<details class="review-earlier"><summary>Earlier version notes <span class="mono">${earlier.length}</span></summary>${earlier.map(commentCard).join("")}</details>` : ""}
+  </section>`;
 }
 
 export function paneOutputs(b: HTMLElement): void {
@@ -113,15 +171,25 @@ export function paneOutputs(b: HTMLElement): void {
   for (const a of arts) counts[statusOf(a)] = (counts[statusOf(a)] ?? 0) + 1;
   const shown = arts.filter((a) => ox.filter === "all" || statusOf(a) === ox.filter);
   const a = selected();
-  b.innerHTML = `<div class="rp-scroll">
-    <div class="rp-sec-label"><span>Previews &amp; Docs</span><span class="btn-row" style="gap:4px"><button class="btn-ghost btn-sm" data-act="show-changes">Review changes</button><button class="btn-sec btn-sm" data-testid="new-preview" data-act="new-preview">+ New Preview</button></span></div>
-    <div class="filter-bar" role="tablist" aria-label="Filter previews and docs">${FILTERS.map(([k, l]) => `<button role="tab" aria-selected="${ox.filter === k}" class="${ox.filter === k ? "on" : ""}" data-act="art-filter" data-v="${k}">${l}${counts[k] ? `<i>${counts[k]}</i>` : ""}</button>`).join("")}</div>
-    <div class="art-grid">${shown.map(cardHtml).join("")}</div>
-    ${shown.length ? "" : `<div class="empty-note">${arts.length ? "Nothing in this filter." : "Pages, docs, and diagrams your helpers create appear here for your OK."}</div>`}
-    <div><div class="rp-sec-label"><span>Preview</span>${a ? `<span class="n ell">${esc(a.title)}</span>` : ""}</div>
-      ${a && !ox.big ? stageHtml(a) : a ? `<div class="empty-note">Open in full screen. <button class="btn-ghost btn-sm" data-act="stage-big">Bring it back</button></div>` : `<div class="preview-frame"><div class="preview-empty">Pick an item above, or open a local web page below.</div></div>`}
-      <div class="btn-row" style="margin-top:8px"><input class="field" id="prev-url" placeholder="http://localhost:3000" aria-label="Preview address" style="flex:1"><button class="btn-sec btn-sm" data-act="open-url">Open</button></div>
-      ${sessionsHtml()}</div></div>${footHtml()}`;
+  const scrollTop = b.querySelector(".review-workspace")?.scrollTop ?? 0;
+  b.innerHTML = `<div class="rp-scroll review-workspace" data-testid="review-workspace">
+    ${a ? `<section class="review-current">
+      <div class="review-heading"><div><span class="review-version-label">Version ${currentVersion(a)}</span><h2 title="${esc(a.title)}">${esc(a.title)}</h2></div><span class="badge ${BADGE[statusOf(a)]}">${LABEL[statusOf(a)]}</span></div>
+      ${a.threadId && a.threadId !== state.threadId ? `<button class="btn-ghost btn-sm" data-act="review-owner" data-id="${esc(a.threadId)}">Open original chat</button>` : ""}
+      ${boardLauncher(a)}
+      ${ox.big ? `<div class="empty-note">Open in full screen. <button class="btn-ghost btn-sm" data-act="stage-big">Bring it back</button></div>` : boardKinds[a.kind] ? "" : stageHtml(a)}
+      ${artifactNotesHtml(a)}
+    </section>` : ""}
+    <section class="review-library">
+      <button class="btn-sec rb-new" data-act="board-new">${icon("plus",14)} Add a review copy</button>
+      <div class="review-section-heading"><h3>Artifacts</h3><span class="btn-row"><button class="btn-ghost btn-sm" data-act="show-changes">Review changes</button><button class="btn-sec btn-sm" data-testid="new-preview" data-act="new-preview">New preview</button></span></div>
+      ${arts.length ? `<div class="filter-bar" role="tablist" aria-label="Filter artifacts">${FILTERS.map(([k, l]) => `<button role="tab" aria-selected="${ox.filter === k}" class="${ox.filter === k ? "on" : ""}" data-act="art-filter" data-v="${k}">${l}${counts[k] ? `<i>${counts[k]}</i>` : ""}</button>`).join("")}</div>` : ""}
+      ${shown.length ? `<div class="review-artifacts">${shown.map(cardHtml).join("")}</div>` : `<div class="empty-note">${arts.length ? "Nothing in this filter." : "Create a preview or open a running app to review it here."}</div>`}
+    </section>
+    <div class="review-open-preview"><input class="field" id="prev-url" placeholder="http://localhost:3000" aria-label="Preview address"><button class="btn-sec btn-sm" data-act="open-url">Open preview</button></div>
+    ${sessionsHtml()}
+  </div>${footHtml()}`;
+  b.querySelector(".review-workspace")?.scrollTo({ top: scrollTop });
   requestAnimationFrame(() => fitAll(b));
 }
 
@@ -132,7 +200,8 @@ function sessionsHtml(): string {
 
 export function bigHtml(a: Artifact): string {
   const st = statusOf(a);
-  return `<div class="page-scroll" style="padding-top:16px"><div class="page-col" style="max-width:1100px"><div class="rev-head"><span style="font-size:15px">${esc(a.title)} <span class="badge ${BADGE[st]}">${LABEL[st]}</span></span><button class="btn-sec btn-sm" data-act="stage-big">Exit full screen</button></div>${stageHtml(a)}<div class="rp-foot static">${batchBarHtml()}${a.id.startsWith("tmp-") ? "" : decideBar(a)}</div></div></div>`;
+  const batch = a.threadId && a.threadId !== state.threadId ? "" : batchBarHtml();
+  return `<div class="page-scroll" style="padding-top:16px"><div class="page-col review-workspace" style="max-width:1100px"><div class="review-heading"><div><span class="review-version-label">Version ${currentVersion(a)}</span><h2>${esc(a.title)}</h2></div><span class="badge ${BADGE[st]}">${LABEL[st]}</span></div>${stageHtml(a)}${artifactNotesHtml(a)}<div class="rp-foot static">${batch}${a.id.startsWith("tmp-") ? "" : decideBar(a)}</div></div></div>`;
 }
 
 // scale the logical page (1280 or 390 wide) to the room we have, so pins stay in the same percent spot
@@ -151,77 +220,153 @@ export function fitAll(root: ParentNode = document): void {
 
 function rerender(): void { emit("outputs"); if (ox.big) emit("nav"); }
 
-async function decide(d: string): Promise<void> {
-  const a = selected(); if (!a) return;
+async function decide(button: HTMLElement): Promise<void> {
+  const d = button.dataset.d!;
+  const a = selected(), row = button.closest<HTMLElement>(".decide-row");
+  if (!a || !row || a.id !== row.dataset.artifact || !inProject(a.projectId)) return;
+  const expectedVersion = Number(row.dataset.version), expectedStatus = row.dataset.status;
+  const threadId = a.threadId || state.threadId || undefined;
   if (focusGuard()) return;
   let note = "";
   if (d === "changes_requested") { const n = await askText("What should change?", "Describe what needs to change", { multiline: true, okLabel: "Request changes" }); if (!n) return; note = n; }
-  else if (d === "rejected") { const n = await askText("Reject this version?", "Why? One line is enough (optional)", { okLabel: "Reject" }); if (n === null) return; note = n; }
+  else if (d === "rejected") { const n = await askText("Reject this version?", "Why? One line is enough (optional)", { okLabel: "Reject", optional: true }); if (n === null) return; note = n; }
+  if (selected()?.id !== a.id || !inProject(a.projectId)) return;
+  const buttons = row.querySelectorAll("button");
+  buttons.forEach((item) => { item.disabled = true; });
   try {
-    const r = await post<{ artifact: Artifact }>(`/api/artifacts/${encodeURIComponent(a.id)}/decision`, { decision: d, note, threadId: a.threadId ?? state.threadId ?? undefined });
+    const r = await post<{ artifact: Artifact }>(`/api/artifacts/${encodeURIComponent(a.id)}/decision`, { decision: d, note, threadId, expectedVersion, expectedStatus });
+    if (!inProject(a.projectId)) return;
     const i = state.artifacts.findIndex((x) => x.id === a.id); if (i >= 0 && r.artifact) state.artifacts[i] = { ...state.artifacts[i], ...r.artifact };
     toast(d === "approved" ? "Approved." : d === "rejected" ? "Rejected." : "Sent back with your note.");
-    await loadArtifacts(); if (state.threadId) emit("thread");
+    await loadArtifacts(); if (state.threadId === threadId) await refreshMessages();
     rerender();
-  } catch (e) { toast(e instanceof ApiError && e.status === 0 ? "Decisions need the engine, which is not running." : (e as Error).message, true); }
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) await loadArtifacts();
+    toast(e instanceof ApiError && e.status === 0 ? "Decisions need the engine, which is not running." : (e as Error).message, true);
+  } finally { buttons.forEach((item) => { item.disabled = false; }); }
 }
 
-export async function openUrlPreview(url: string, title = ""): Promise<void> {
+let previewRequest = 0;
+export async function openUrlPreview(url: string, title = "", active = () => true): Promise<boolean> {
+  const request = ++previewRequest, { projectId, threadId, worktree } = state;
+  const current = () => active() && request === previewRequest && projectId === state.projectId &&
+    threadId === state.threadId && worktree === state.worktree;
+  let address = url;
   try {
     const r = await post<{ allowed: boolean; reason: string; normalizedUrl: string | null }>("/api/preview/validate-url", { projectId: state.projectId, url });
-    if (!r.allowed || !r.normalizedUrl) { toast(r.reason || "That web address isn't enabled in Settings > Browser yet.", true); return; }
-    ox.tmp = { id: "tmp-url", title: title || r.normalizedUrl, kind: "html", previewUrl: r.normalizedUrl, content: "", status: "pending" } as Artifact;
-    ox.selId = ox.tmp.id; ox.pop = null; rerender();
+    if (!current()) return false;
+    if (!r.allowed || !r.normalizedUrl) { toast(r.reason || "That web address isn't enabled in Settings > Browser yet.", true); return false; }
+    address = r.normalizedUrl;
   } catch (e) {
-    if (e instanceof ApiError && e.status === 0 && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url)) {
-      ox.tmp = { id: "tmp-url", title: title || url, kind: "html", previewUrl: url, content: "", status: "pending" } as Artifact; ox.selId = ox.tmp.id; rerender();
-    } else toast((e as Error).message, true);
+    if (!current()) return false;
+    if (!(e instanceof ApiError && e.status === 0 && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url))) {
+      toast((e as Error).message, true);
+      return false;
+    }
   }
+  parkPin();
+  ox.tmp = { id: "tmp-url", title: title || address, kind: "html", previewUrl: address, content: "", status: "pending" };
+  ox.selId = ox.tmp.id; rerender();
+  return true;
 }
 
 export async function loadSessions(): Promise<void> {
+  const pid = state.projectId;
   const r = await tryGet<{ sessions: any[] }>(`/api/browser/sessions${q({ project_id: state.projectId })}`, { sessions: [] });
-  ox.sessions = r.sessions; if (state.rpTab === "outputs") emit("outputs");
+  if (pid !== state.projectId) return;
+  ox.sessions = r.sessions.filter((session) => inProject(session.projectId)); if (state.rpTab === "outputs") emit("outputs");
 }
 
 export function initOutputs(): void {
-  on("project-reset", () => { ox.selId = null; ox.tmp = null; ox.pop = null; ox.pin = false; ox.big = false; ox.sessions = []; });
+  initBoard();
+  document.addEventListener("input", (event) => {
+    const t = event.target as HTMLTextAreaElement;
+    if (t.id === "pin-text" && ox.pop) ox.pop.body = t.value;
+  });
+  acts["review-owner"] = async (button) => {
+    const thread = state.threads.find((t) => t.id === button.dataset.id && inProject(t.projectId));
+    if (!thread) { toast("The original chat is unavailable.", true); return; }
+    await openThread(thread.id);
+    if (state.threadId === thread.id) openReviewWorkspace(thread.id);
+  };
+  on("project-reset", () => { parkPin(); pendingPins.clear(); ox.selId = null; ox.tmp = null; ox.pin = false; ox.big = false; ox.sessions = []; });
   on("outputs-exit-big", () => { ox.big = false; });
   on("review", () => { if (state.rpTab === "outputs" || ox.big) rerender(); });
   window.addEventListener("resize", () => fitAll());
   acts["art-filter"] = (b) => { ox.filter = b.dataset.v!; emit("outputs"); };
-  acts["open-art"] = (b) => { ox.selId = b.dataset.id!; ox.tmp = null; ox.pop = null; ox.pin = false; ox.docMode = "reader"; emit("outputs"); void loadComments(); };
+  acts["open-art"] = (b) => {
+    parkPin(); ox.selId = b.dataset.id!; ox.tmp = null; ox.pin = false; ox.docMode = "reader";
+    emit("outputs");
+    const heading = document.querySelector<HTMLElement>(".review-heading h2");
+    heading?.scrollIntoView({ block: "nearest" });
+    void loadComments();
+  };
   acts["doc-mode"] = (b) => { ox.docMode = b.dataset.m === "source" ? "source" : "reader"; rerender(); };
-  acts["stage-mode"] = (b) => { ox.mode = b.dataset.v as "desktop" | "phone"; ox.pop = null; rerender(); };
-  acts["pin-toggle"] = () => { ox.pin = !ox.pin; ox.pop = null; rerender(); };
+  acts["stage-mode"] = (b) => { ox.mode = b.dataset.v as "desktop" | "phone"; rerender(); };
+  acts["pin-toggle"] = () => { dismissedPinScope=undefined; ox.pin = !ox.pin; rerender(); if (ox.pin) document.querySelector<HTMLElement>(".pin-layer.on")?.focus(); };
   acts["stage-big"] = () => { ox.big = !ox.big; if (ox.big && state.rpExpanded) { state.rpExpanded = false; persist(); } emit("nav", "rp", "outputs"); };
   acts["open-in-browser"] = (b) => { const u = b.dataset.url || selected()?.previewUrl; if (u) { ox.big = false; void openInBrowserTab(u); } };
+  document.addEventListener("keydown", (event) => {
+    const layer = (event.target as HTMLElement).closest<HTMLElement>(".pin-layer.on");
+    if (!layer || layer !== event.target || !["ArrowRight","ArrowLeft","ArrowUp","ArrowDown","Enter"," "].includes(event.key)) return;
+    event.preventDefault();
+    const position = (axis: "x" | "y", key1: string, key2: string) => {
+      const value = Number(layer.dataset[axis] ?? 50) + (event.key === key1 ? -1 : event.key === key2 ? 1 : 0) * (event.shiftKey ? 1 : 5);
+      const pct = Math.max(0, Math.min(100, value));
+      layer.dataset[axis] = String(pct);
+      layer.style.setProperty("--pin-" + axis,pct+"%");
+      return pct;
+    };
+    const x = position("x","ArrowLeft","ArrowRight"), y = position("y","ArrowUp","ArrowDown");
+    layer.setAttribute("aria-label", `Place pin at ${x}% across and ${y}% down. Enter to drop.`);
+    if (event.key === "Enter" || event.key === " ") {
+      const r = layer.getBoundingClientRect();
+      layer.dispatchEvent(new MouseEvent("click",{bubbles:true,clientX:r.left+r.width*x/100,clientY:r.top+r.height*y/100}));
+    }
+  });
   acts["pin-drop"] = (b, ev) => {
-    const a = selected(); if (!a) return;
+    const a = selected(); if (!a || a.id.startsWith("tmp-")) return;
+    if (ox.pop?.status === "draft" && ox.pop.body.trim()) { document.getElementById("pin-text")?.focus(); return; }
     const r = b.getBoundingClientRect(); const e = ev as MouseEvent;
     const x = Math.min(100, Math.max(0, Math.round(((e.clientX - r.left) / r.width) * 1000) / 10));
     const y = Math.min(100, Math.max(0, Math.round(((e.clientY - r.top) / r.height) * 1000) / 10));
-    ox.pop = { id: null, x, y, number: nextNumber(a), body: "", status: "draft" }; rerender();
+    ox.pop = { id: null, x, y, number: nextNumber(a), body: "", status: "draft", artifact: a.id, version: currentVersion(a), scope: pinScope(a) }; rerender();
     setTimeout(() => { document.querySelector(".pin-pop")?.scrollIntoView({ block: "nearest" }); document.getElementById("pin-text")?.focus({ preventScroll: true }); }, 30);
   };
   acts["pin-open"] = (b, ev) => {
     ev.stopPropagation();
-    const c = rv.comments.find((x) => x.id === b.dataset.id); if (!c) return;
-    ox.pop = { id: c.id, x: c.xPct ?? 0, y: c.yPct ?? 0, number: c.pinNumber ?? 0, body: c.body, status: c.status }; rerender();
+    const a = selected(); if (!a) return;
+    const c = pinsFor(a).find((x) => x.id === b.dataset.id); if (!c) return;
+    if (ox.pop?.status === "draft" && ox.pop.body.trim()) { document.getElementById("pin-text")?.focus(); return; }
+    ox.pop = { id: c.id, x: c.xPct ?? 0, y: c.yPct ?? 0, number: c.pinNumber ?? 0, body: c.body, status: c.status, artifact: c.artifactId!, version: c.version ?? 1, scope: pinScope(a) }; rerender();
   };
-  acts["pin-mic"] = (b) => { const t = $<HTMLTextAreaElement>("#pin-text"); if (t) toggleMic(b, t, (v) => { voice = v; }); };
-  let voice: string | null = null;
-  acts["pin-close"] = () => { stopMic(); ox.pop = null; rerender(); };
-  acts["pin-remove"] = async () => { const p = ox.pop; stopMic(); ox.pop = null; if (p?.id) await removeComment(p.id); else rerender(); };
+  acts["pin-mic"] = (b) => { const t = $<HTMLTextAreaElement>("#pin-text"); const p = ox.pop; if (t && p && !p.saving) toggleMic(b, t, (v) => { p.voice = v; }, () => p === ox.pop && t.isConnected); };
+  acts["pin-close"] = () => { dismissedPinScope=ox.pop?.scope; parkPin(); ox.pin = false; rerender(); };
+  acts["pin-remove"] = async () => {
+    const p = ox.pop; stopMic();
+    if (p?.saving || (p?.id && !await removeComment(p.id))) return;
+    if (ox.pop === p) { ox.pop = null; rerender(); }
+  };
   acts["pin-save"] = async () => {
     const a = selected(); const p = ox.pop; const t = $<HTMLTextAreaElement>("#pin-text"); if (!a || !p || !t) return;
     const body = t.value.trim(); if (!body) { toast("Write a note for the pin first.", true); return; }
+    if (p.saving || p.artifact !== a.id || p.scope !== pinScope(a) || p.version !== currentVersion(a) || a.id.startsWith("tmp-")) return;
     stopMic();
-    if (p.id) await updateComment(p.id, { body, voiceTranscript: voice });
-    else await createComment({ targetKind: "artifact_pin", artifactId: a.id.startsWith("tmp-") ? null : a.id, xPct: p.x, yPct: p.y, viewport: ox.mode, version: a.version ?? 1, body, voiceTranscript: voice, threadId: (a.threadId || state.threadId) ?? "" });
-    voice = null; ox.pop = null; rerender();
+    p.body = t.value;
+    p.requestId ??= crypto.randomUUID();
+    p.saving = true;
+    const saved = p.id ? await updateComment(p.id, { body })
+      : await createComment({ targetKind: "artifact_pin", artifactId: a.id, requestId:p.requestId,
+        xPct: p.x, yPct: p.y, viewport: ox.mode, version: p.version, body });
+    p.saving = false;
+    if (saved && typeof saved !== "boolean") p.id = saved.id;
+    const completed = saved && p.body.trim() === body;
+    if (completed && pendingPins.get(p.scope) === p) pendingPins.delete(p.scope);
+    if (ox.pop !== p) return;
+    if (completed) ox.pop = null;
+    rerender();
   };
-  acts["decide"] = (b) => void decide(b.dataset.d!);
+  acts["decide"] = (b) => void decide(b);
   acts["new-preview"] = () => openNewPreview();
   acts["open-url"] = () => { const v = $<HTMLInputElement>("#prev-url")?.value.trim() ?? ""; if (!v) { toast("Type a local address, like http://localhost:3000.", true); return; } void openUrlPreview(v); };
   acts["copy-art-summary"] = async () => {

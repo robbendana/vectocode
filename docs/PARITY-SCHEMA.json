@@ -534,280 +534,288 @@
       "aliases": [],
       "category": "Execution Modes & Strategy",
       "args": "",
-      "description": "Switch to Quick single-pass execution in active worktree.",
-      "expectedBehavior": "Updates thread/composer mode to Quick and posts confirmation state."
+      "description": "Choose Quick for a direct answer or edit",
+      "expectedBehavior": "Selects Quick and leaves any task as an unsent draft."
     },
     {
       "name": "/flow",
-      "aliases": ["/orchestrator"],
+      "aliases": [],
       "category": "Execution Modes & Strategy",
       "args": "",
-      "description": "Activate VectoFlow two-phase Planner then Executor mode.",
-      "expectedBehavior": "Updates thread/composer mode to VectoFlow and enables Planner->Executor orchestration."
+      "description": "Choose VectoFlow to plan before building",
+      "expectedBehavior": "Selects VectoFlow and leaves any task as an unsent draft."
+    },
+    {
+      "name": "/orchestrator",
+      "aliases": ["/orch"],
+      "category": "Execution Modes & Strategy",
+      "args": "",
+      "description": "Choose Orchestrator to plan, build and check",
+      "expectedBehavior": "Selects Orchestrator and leaves any task as an unsent draft."
     },
     {
       "name": "/hive",
       "aliases": ["/swarm"],
       "category": "Execution Modes & Strategy",
-      "args": "[task]",
-      "description": "Activate VectoHive parallel multi-AI team board with isolated worktrees.",
-      "expectedBehavior": "Switches mode to VectoHive, initializes board brief/leases if task provided, returns active hive state."
+      "args": "[brief]",
+      "description": "Choose VectoHive and optionally post a team brief",
+      "expectedBehavior": "Selects VectoHive and reports whether a brief was posted. No workers start."
     },
     {
       "name": "/plan",
       "aliases": [],
       "category": "Execution Modes & Strategy",
       "args": "[task]",
-      "description": "Switch to read-only research and write a structured implementation plan for review.",
-      "expectedBehavior": "Sets shieldMode to Plan or generates a structured plan artifact/card awaiting approval."
+      "description": "Select Plan permissions and prepare a checklist",
+      "expectedBehavior": "Selects Plan for this chat and saves a checklist on an open thread."
     },
     {
       "name": "/goal",
       "aliases": [],
       "category": "Execution Modes & Strategy",
       "args": "<objective>",
-      "description": "Run a verified multi-step loop until completion criteria pass.",
-      "expectedBehavior": "Starts tracked goal loop in thread with checklist items and completion gate."
+      "description": "Prepare a goal checklist for VectoFlow",
+      "expectedBehavior": "Saves a checklist in the current thread. No run or verification starts."
     },
     {
       "name": "/boost",
       "aliases": [],
       "category": "Execution Modes & Strategy",
-      "args": "<task>",
-      "description": "Enable maximum verification depth and multi-angle review for complex changes.",
-      "expectedBehavior": "Sets effort to max and queues enhanced verification run."
+      "args": "[task]",
+      "description": "Request maximum effort in this chat",
+      "expectedBehavior": "Sets effort to max here. Any task stays as an unsent draft."
     },
     {
       "name": "/grill",
       "aliases": ["/grill-me"],
       "category": "Execution Modes & Strategy",
       "args": "[idea]",
-      "description": "Run a structured one-question-at-a-time spec interview before building.",
-      "expectedBehavior": "Generates structured clarifying interview prompt with recommended choices."
+      "description": "Get three questions to clarify an idea",
+      "expectedBehavior": "Shows suggested questions for the supplied topic."
     },
     {
       "name": "/compact",
       "aliases": [],
       "category": "Context, Memory & Auto-Compacting",
       "args": "[focus]",
-      "description": "Compress thread history into a recovery checkpoint while keeping active plan and rules.",
-      "expectedBehavior": "Runs real compaction, persists compaction record in SQLite, inserts inline divider, preserves state."
+      "description": "Save a context checkpoint and update estimated usage",
+      "expectedBehavior": "Records the plan, rule excerpts, changed filenames and pending approvals. Token counts are estimates."
     },
     {
       "name": "/autocompact",
       "aliases": [],
       "category": "Context, Memory & Auto-Compacting",
-      "args": "[percent | tokens | off]",
-      "description": "Configure automatic context compaction threshold.",
-      "expectedBehavior": "Updates autoCompact settings (percent, tokens, or enabled=false) and persists across restart."
+      "args": "[percent | tokens | on | off]",
+      "description": "Show or set the threshold for context checkpoints",
+      "expectedBehavior": "Writes project settings or global settings in general chat. Reports the effective limit."
     },
     {
       "name": "/context",
       "aliases": [],
       "category": "Context, Memory & Auto-Compacting",
       "args": "",
-      "description": "Show token breakdown across rules, memory, files, tools, chat, and remaining budget.",
-      "expectedBehavior": "Returns live token breakdown payload and opens Context inspector tab."
+      "description": "Inspect estimated context use for this chat",
+      "expectedBehavior": "Opens Context and shows estimates if a conversation is selected."
     },
     {
       "name": "/clear",
       "aliases": ["/new"],
       "category": "Context, Memory & Auto-Compacting",
       "args": "",
-      "description": "Start a clean thread in the active project workspace.",
-      "expectedBehavior": "Creates/switches to a fresh thread bound to current project and worktree."
+      "description": "Start a fresh conversation in this project",
+      "expectedBehavior": "Creates and selects one new conversation in the current project and worktree."
     },
     {
       "name": "/resume",
       "aliases": ["/switch", "/conversation"],
       "category": "Context, Memory & Auto-Compacting",
-      "args": "[id]",
-      "description": "Open thread picker or switch directly to a saved thread.",
-      "expectedBehavior": "Lists threads or loads requested thread by id/title."
+      "args": "[id or title]",
+      "description": "Find a saved conversation in this project",
+      "expectedBehavior": "Opens a matching chat or a picker for multiple matches. Does not restart a task."
     },
     {
       "name": "/rename",
       "aliases": [],
       "category": "Context, Memory & Auto-Compacting",
       "args": "<title>",
-      "description": "Rename the active thread.",
-      "expectedBehavior": "Updates thread title in SQLite and returns updated thread metadata."
+      "description": "Rename the current conversation",
+      "expectedBehavior": "Updates the selected conversation title."
     },
     {
       "name": "/memory",
       "aliases": [],
       "category": "Context, Memory & Auto-Compacting",
       "args": "[note]",
-      "description": "Inspect or update project shared memory and autoMemoryEnabled notes.",
-      "expectedBehavior": "Reads or appends project memory markdown and returns current memory content."
+      "description": "Read project memory or append a note",
+      "expectedBehavior": "Shows the existing notes or saves an explicitly supplied note."
     },
     {
       "name": "/learn",
       "aliases": [],
       "category": "Context, Memory & Auto-Compacting",
-      "args": "[topic]",
-      "description": "Extract corrections and preferences from the session into project rules or a skill.",
-      "expectedBehavior": "Synthesizes session learnings into project memory/rules entry."
+      "args": "<note>",
+      "description": "Save a correction to project memory",
+      "expectedBehavior": "Saves the supplied text as a learned note."
     },
     {
       "name": "/init",
       "aliases": [],
       "category": "Context, Memory & Auto-Compacting",
       "args": "",
-      "description": "Scan repo tech stack and generate starter AGENTS.md and .worktreeinclude suggestions.",
-      "expectedBehavior": "Inspects project files and returns/writes starter AGENTS.md draft and suggested worktreeInclude entries."
+      "description": "Suggest starter rules for this project",
+      "expectedBehavior": "Scans the selected worktree and shows starter guidance without editing files."
     },
     {
       "name": "/diff",
       "aliases": [],
-      "category": "Review, Safety Shield & Git Checkpoints",
+      "category": "Review, Permissions & Git Checkpoints",
       "args": "",
-      "description": "Open inline hunk diff view for the active worktree.",
-      "expectedBehavior": "Fetches real git --no-ext-diff hunks and opens Changes tab."
+      "description": "Open Changes for this worktree",
+      "expectedBehavior": "Reads staged and unstaged changes and opens Changes."
     },
     {
       "name": "/review",
       "aliases": [],
-      "category": "Review, Safety Shield & Git Checkpoints",
+      "category": "Review, Permissions & Git Checkpoints",
       "args": "",
-      "description": "Dispatch independent non-builder review on current worktree changes.",
-      "expectedBehavior": "Runs diff audit / creates review triage item or summary for active changes."
+      "description": "Ask for a human review in Needs attention",
+      "expectedBehavior": "Adds a review request for the current worktree and opens Work."
     },
     {
       "name": "/rewind",
       "aliases": [],
-      "category": "Review, Safety Shield & Git Checkpoints",
-      "args": "[checkpoint_id]",
-      "description": "Restore files and thread state to an earlier checkpoint.",
-      "expectedBehavior": "Lists checkpoints or rewinds worktree/thread to specified checkpoint ref."
+      "category": "Review, Permissions & Git Checkpoints",
+      "args": "[checkpoint_id] [--confirm]",
+      "description": "List checkpoints or review a file restore",
+      "expectedBehavior": "Lists checkpoints and requires confirmation before restoring files."
     },
     {
       "name": "/shield",
       "aliases": ["/permissions"],
-      "category": "Review, Safety Shield & Git Checkpoints",
-      "args": "[Guarded|Balanced|Full Auto|Plan]",
-      "description": "Switch Safety Shield mode or open permission rules.",
-      "expectedBehavior": "Updates shieldMode when argument given or returns current policy and opens Shield settings."
+      "category": "Review, Permissions & Git Checkpoints",
+      "args": "[Careful|Balanced|Full Auto|Plan only]",
+      "description": "View permissions or change them for this chat",
+      "expectedBehavior": "Shows the current preset or changes it for the selected chat."
     },
     {
       "name": "/model",
       "aliases": [],
       "category": "Models, Live Subscription Quota & Diagnostics",
       "args": "[provider:name]",
-      "description": "Switch active model or inspect available provider models.",
-      "expectedBehavior": "Updates active model setting/thread model or returns model list."
+      "description": "View or change the model for this chat",
+      "expectedBehavior": "Opens the model picker or changes the model for this chat."
     },
     {
       "name": "/effort",
       "aliases": [],
       "category": "Models, Live Subscription Quota & Diagnostics",
       "args": "[low|medium|high|max]",
-      "description": "Set reasoning effort depth.",
-      "expectedBehavior": "Validates and updates effort level in settings/thread."
+      "description": "View or change the effort requested for this chat",
+      "expectedBehavior": "Opens the effort picker or changes effort for this chat."
     },
     {
       "name": "/usage",
       "aliases": ["/cost"],
       "category": "Models, Live Subscription Quota & Diagnostics",
       "args": "",
-      "description": "Show live 3-plan subscription quota meters and BYOK spend.",
-      "expectedBehavior": "Returns live Claude/Antigravity/Codex 5h+weekly quota and pacing summary."
+      "description": "Show usage reported by your providers",
+      "expectedBehavior": "Opens provider settings and returns available quota readings."
     },
     {
       "name": "/status",
       "aliases": [],
       "category": "Models, Live Subscription Quota & Diagnostics",
       "args": "",
-      "description": "Show active branch, worktree, running workers, RAM heavy-build slots, and context/quota summary.",
-      "expectedBehavior": "Returns instant structured runtime status snapshot."
+      "description": "Show current permissions, worktree and capacity",
+      "expectedBehavior": "Returns the selected worktree, permission preset, active builds and folder leases."
     },
     {
       "name": "/doctor",
       "aliases": [],
       "category": "Models, Live Subscription Quota & Diagnostics",
       "args": "",
-      "description": "Run local diagnostics for CLIs, Git worktrees, keychain vault, .worktreeinclude, and hooks.",
-      "expectedBehavior": "Runs real system/CLI/git/vault diagnostic checks and returns structured pass/warn/fail items."
+      "description": "Check your local tools, project setup and vault",
+      "expectedBehavior": "Runs local diagnostics and reports each result."
     },
     {
       "name": "/changelog",
       "aliases": [],
       "category": "Models, Live Subscription Quota & Diagnostics",
       "args": "",
-      "description": "Show built-in VectoCode release notes.",
-      "expectedBehavior": "Returns structured local changelog entries."
+      "description": "Read the release notes for VectoCode",
+      "expectedBehavior": "Shows the installed version and bundled release notes."
     },
     {
       "name": "/voice",
       "aliases": [],
       "category": "Voice Coordinator, Browser & Automations",
-      "args": "[on|off|speaker|speed|duplex]",
-      "description": "Toggle or configure Voice Coordinator settings.",
-      "expectedBehavior": "Updates/returns voice coordinator status and provider readiness (BYOK/local)."
+      "args": "[status|on|off|speaker|speed|duplex]",
+      "description": "Open Live Voice settings or control a session",
+      "expectedBehavior": "Only on or start begins a session. Status reads the existing state."
     },
     {
       "name": "/browser",
       "aliases": [],
       "category": "Voice Coordinator, Browser & Automations",
-      "args": "<task>",
-      "description": "Run isolated local browser check against allowlisted preview URLs.",
-      "expectedBehavior": "Validates URL against browser.allowlist and records/opens browser check task."
+      "args": "[address]",
+      "description": "Open Browser with an optional address to review",
+      "expectedBehavior": "Validates an optional preview address and leaves navigation to the user."
     },
     {
       "name": "/schedule",
       "aliases": [],
       "category": "Voice Coordinator, Browser & Automations",
-      "args": "[list|create|pause|resume]",
-      "description": "Manage timezone-pinned CRON_TZ scheduled tasks.",
-      "expectedBehavior": "Opens Schedules view or lists/manages schedules via schedule engine."
+      "args": "[list|create|pause ID|resume ID]",
+      "description": "Open Schedules or manage a scheduled task",
+      "expectedBehavior": "Lists schedules, opens the creation form, pauses a timer or asks to confirm a local timer."
     },
     {
       "name": "/loop",
       "aliases": [],
       "category": "Voice Coordinator, Browser & Automations",
-      "args": "<interval> <task>",
-      "description": "Create a recurring in-session monitoring or test task.",
-      "expectedBehavior": "Registers a recurring interval task in scheduler and returns task metadata."
+      "args": "[interval task]",
+      "description": "Open Schedules or save a paused recurring task",
+      "expectedBehavior": "Requires both an interval and task to create a paused schedule."
     },
     {
       "name": "/settings",
       "aliases": [],
       "category": "Extensibility & Settings",
       "args": "[section]",
-      "description": "Open Settings panel directly to a section.",
-      "expectedBehavior": "Navigates UI to Settings (and requested section) and returns current settings summary."
+      "description": "Open a section of Settings",
+      "expectedBehavior": "Opens a known settings section."
     },
     {
       "name": "/mcp",
       "aliases": [],
       "category": "Extensibility & Settings",
       "args": "",
-      "description": "Inspect or manage MCP servers and CLI inheritance.",
-      "expectedBehavior": "Returns MCP config + inheritance status and opens Extensions -> MCP."
+      "description": "Open MCP tools in Extensions",
+      "expectedBehavior": "Shows registered MCP tools and inheritance settings."
     },
     {
       "name": "/hooks",
       "aliases": [],
       "category": "Extensibility & Settings",
       "args": "",
-      "description": "Inspect or toggle lifecycle hooks and disableAllHooks.",
-      "expectedBehavior": "Returns active hook definitions and opens Hooks view."
+      "description": "Open lifecycle automations in Settings",
+      "expectedBehavior": "Opens Automations and returns current hook settings."
     },
     {
       "name": "/plugins",
       "aliases": [],
       "category": "Extensibility & Settings",
       "args": "",
-      "description": "List progressive-disclosure skills, rules, and plugins.",
-      "expectedBehavior": "Returns scanned SKILL.md skills/rules/plugins and opens Extensions."
+      "description": "Open Plugins in Extensions",
+      "expectedBehavior": "Opens Plugins and returns discovered skills and rules."
     },
     {
       "name": "/agents",
       "aliases": [],
       "category": "Extensibility & Settings",
-      "args": "",
-      "description": "List or configure specialist VectoHive roles and provider pairings.",
-      "expectedBehavior": "Returns active specialist roles, provider pairings, and triage summary."
+      "args": "[auto|plan|resume|evidence]",
+      "description": "Inspect assignments or direct a team run",
+      "expectedBehavior": "Shows assignments. Explicit subcommands route work, resume a run or inspect evidence."
     }
   ],
   "promptInputFeatures": {
@@ -815,7 +823,7 @@
       {
         "prefix": "/",
         "name": "slashCommands",
-        "description": "Fuzzy command menu covering all 35 built-in commands plus custom Markdown commands from .vectocode/commands/*.md and ~/.vectocode/commands/*.md."
+        "description": "Fuzzy command menu covering all 36 built-in commands plus custom Markdown commands from .vectocode/commands/*.md and ~/.vectocode/commands/*.md."
       },
       {
         "prefix": "!",
@@ -830,7 +838,7 @@
       {
         "prefix": "?",
         "name": "shortcutOverlay",
-        "description": "Opens keyboard shortcut overlay on empty prompt (Shift+Tab cycles Shield, Ctrl+K opens Command Palette)."
+        "description": "Opens keyboard shortcut overlay on empty prompt (Shift+Tab moves focus back, Ctrl+K opens Command Palette)."
       }
     ],
     "customCommandsPaths": [

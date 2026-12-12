@@ -1,6 +1,6 @@
 import { esc, icon, $ } from "./dom";
 import { state, emit, toast } from "./state";
-import { post, tryGet, ApiError } from "./api";
+import { post, tryGet, ApiError, q } from "./api";
 import { acts } from "./actions";
 import { confirmBox } from "./overlays";
 import { openExternalUrl } from "./native";
@@ -52,6 +52,7 @@ const CONNECTOR_GUIDES: Record<string, ConnectorGuide> = {
 const cState = {
   items: [] as ConnectorInfo[],
   loading: false,
+  unavailable: false,
   filter: "all" as CategoryFilter,
   expandedId: null as string | null,
   busyId: null as string | null,
@@ -85,8 +86,8 @@ function displayDescFor(c: ConnectorInfo): string {
 function displayDetailFor(c: ConnectorInfo): string {
   if (c.id === "mcp_builtin") {
     return c.connected
-      ? "On — AI helpers can use the built-in browser, screen view, and vault autofill."
-      : "Off — flip the switch to let AI helpers use the built-in browser and screen tools.";
+      ? "Registered. Choose which models may use vectocode-tools in Model access."
+      : "Register the built-in tools here, then choose their models in Model access.";
   }
   return c.detail;
 }
@@ -195,7 +196,7 @@ function connectorFormHtml(c: ConnectorInfo): string {
     }).join("")}</div>` : ""}
     <div class="btn-row" style="justify-content:flex-end">
       <button type="button" class="btn-ghost btn-sm" data-act="conn-close-form" data-id="${esc(c.id)}">Cancel</button>
-      <button type="button" class="btn-sec btn-sm" data-act="conn-test" data-id="${esc(c.id)}" ${busy ? "disabled" : ""}>${busy ? "Testing..." : "Test connection"}</button>
+      ${c.connected ? `<button type="button" class="btn-sec btn-sm" data-act="conn-test" data-id="${esc(c.id)}" ${busy ? "disabled" : ""}>${busy ? "Testing..." : "Test saved connection"}</button>` : ""}
       ${fields.length ? `<button type="button" class="btn-cta btn-sm" data-act="conn-save" data-id="${esc(c.id)}" ${busy ? "disabled" : ""}>${busy ? "Saving..." : "Save &amp; connect"}</button>` : ""}
     </div>
   </div>`;
@@ -283,11 +284,10 @@ export function connectorsSettingsHtml(): string {
     ["automation", "Automation"],
   ];
 
-  const summary = total
-    ? `${connectedCount} of ${total} connected. Keys and tokens stay encrypted in your computer's keychain.`
-    : cState.loading
-      ? "Checking available integrations..."
-      : "Start the local engine to inspect and connect integrations.";
+  const summary = cState.loading ? "Checking service connections…"
+    : cState.unavailable ? "Service connections unavailable. Check the engine and refresh."
+    : total ? `${connectedCount} of ${total} connected. Keys and tokens stay in your encrypted keychain.`
+    : "No services listed. Refresh to check again.";
 
   return `<div class="conn-hub" data-testid="connectors-settings" id="conn-root">
     <div class="conn-top btn-row" style="justify-content:space-between;margin-bottom:10px">
@@ -297,11 +297,11 @@ export function connectorsSettingsHtml(): string {
         <button type="button" class="btn-sec btn-sm" data-act="conn-refresh" data-testid="conn-refresh" ${cState.loading ? "disabled" : ""}>${icon("refresh", 13)} Refresh</button>
       </div>
     </div>
-    <div class="filter-bar conn-filters" role="tablist" aria-label="Filter connections" style="margin-bottom:10px">
+    <div class="filter-bar conn-filters" role="tablist" aria-label="Filter connections" style="margin-bottom:10px" ${total ? "" : "hidden"}>
       ${filters.map(([k, label]) => `<button type="button" role="tab" aria-selected="${cState.filter === k}" class="${cState.filter === k ? "on" : ""}" data-act="conn-filter" data-filter="${k}">${esc(label)}</button>`).join("")}
     </div>
-    <div class="conn-list" id="conn-list">
-      ${shown.length ? shown.map(connectorRowHtml).join("") : `<div class="conn-row"><div class="s" style="font-size:12.5px;color:var(--text-3)">${total ? "No connections match this filter." : "No connections loaded yet. Click Refresh once the engine is running."}</div></div>`}
+    <div class="conn-list" id="conn-list" ${total ? "" : "hidden"}>
+      ${shown.length ? shown.map(connectorRowHtml).join("") : '<div class="conn-row"><div class="s">No connections match this filter.</div></div>'}
     </div>
   </div>`;
 }
@@ -373,11 +373,10 @@ export async function refreshConnectors(): Promise<void> {
   connRefreshInFlight = (async () => {
     cState.loading = true;
     try {
-      const r = await tryGet<any>("/api/connectors", null);
-      const list = Array.isArray(r) ? r : (r?.connectors ?? r?.items ?? []);
-      if (Array.isArray(list)) {
-        cState.items = list;
-      }
+      const r = await tryGet<any>("/api/connectors" + q({project_id:state.projectId}), null);
+      const list = Array.isArray(r) ? r : (r?.connectors ?? r?.items);
+      cState.unavailable = !Array.isArray(list);
+      cState.items = Array.isArray(list) ? list : [];
     } finally {
       cState.loading = false;
       connRefreshInFlight = null;
@@ -395,6 +394,7 @@ async function connectWithFields(id: string, fields: Record<string, string>, suc
     const out = unwrapTestResult(raw);
     cState.results.set(id, out);
     if (out.ok) {
+      if (id === "mcp_builtin") emit("connector-config");
       cState.drafts.delete(id);
       if (cState.expandedId === id) cState.expandedId = null;
       toast(id === "mcp_builtin" ? successMsg : (out.detail || successMsg));
@@ -444,6 +444,7 @@ export function initConnectorsView(): void {
     try {
       await post("/api/connectors/mcp_builtin/disconnect");
       cState.results.delete("mcp_builtin");
+      emit("connector-config");
       toast("Built-in Browser, Vault & Screen Tools turned off.");
       await refreshConnectors();
     } catch (e) {
@@ -466,6 +467,7 @@ export function initConnectorsView(): void {
     if (cState.expandedId && cState.expandedId !== id) {
       syncDraftFromDom(cState.expandedId);
     }
+    if(cState.expandedId === id) cState.drafts.delete(id);
     cState.expandedId = cState.expandedId === id ? null : id;
     patchConnectorsDom();
     if (cState.expandedId) {

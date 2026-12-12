@@ -131,13 +131,62 @@ mod win_job {
 }
 
 const RISKY_WORDS: &[&str] = &[
-    "send", "submit", "post", "publish", "pay", "buy", "purchase", "order", "checkout",
-    "check out", "delete", "remove", "confirm", "transfer", "tweet", "reply", "share", "book",
-    "subscribe", "sign up", "register", "donate", "accept", "approve", "invite", "comment",
-    "apply", "upload", "enviar", "publicar", "pagar", "comprar", "pedido", "eliminar", "borrar",
-    "confirmar", "transferir", "responder", "compartir", "reservar", "suscribir", "aceptar",
-    "aprobar", "invitar", "comentar", "solicitar", "registrar", "trial", "upgrade", "membership",
-    "suscribirse", "registrarse", "contratar", "place order", "pay now", "activate",
+    "send",
+    "submit",
+    "post",
+    "publish",
+    "pay",
+    "buy",
+    "purchase",
+    "order",
+    "checkout",
+    "check out",
+    "delete",
+    "remove",
+    "confirm",
+    "transfer",
+    "tweet",
+    "reply",
+    "share",
+    "book",
+    "subscribe",
+    "sign up",
+    "register",
+    "donate",
+    "accept",
+    "approve",
+    "invite",
+    "comment",
+    "apply",
+    "upload",
+    "enviar",
+    "publicar",
+    "pagar",
+    "comprar",
+    "pedido",
+    "eliminar",
+    "borrar",
+    "confirmar",
+    "transferir",
+    "responder",
+    "compartir",
+    "reservar",
+    "suscribir",
+    "aceptar",
+    "aprobar",
+    "invitar",
+    "comentar",
+    "solicitar",
+    "registrar",
+    "trial",
+    "upgrade",
+    "membership",
+    "suscribirse",
+    "registrarse",
+    "contratar",
+    "place order",
+    "pay now",
+    "activate",
 ];
 
 const FINANCIAL_HOSTS: &[&str] = &[
@@ -280,7 +329,8 @@ pub fn is_blocked_web_fetch(raw: &str) -> bool {
     let Ok(u) = Url::parse(raw.trim()) else {
         return true;
     };
-    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some() {
+    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some()
+    {
         return true;
     }
     let bad_v4 = |ip: std::net::Ipv4Addr| {
@@ -334,7 +384,14 @@ pub fn normalize_browser_url(raw: &str) -> BrowserResult<String> {
         return Err(BrowserError::Invalid("Please enter a web address.".into()));
     }
     let lower = trimmed.to_ascii_lowercase();
-    for bad in ["javascript:", "file:", "chrome:", "edge:", "data:", "vbscript:"] {
+    for bad in [
+        "javascript:",
+        "file:",
+        "chrome:",
+        "edge:",
+        "data:",
+        "vbscript:",
+    ] {
         if lower.starts_with(bad) {
             return Err(BrowserError::Blocked(format!(
                 "URL scheme '{bad}' is blocked for safety. Use http:// or https://."
@@ -362,7 +419,9 @@ pub fn normalize_browser_url(raw: &str) -> BrowserResult<String> {
         ));
     }
     if parsed.host_str().is_none() {
-        return Err(BrowserError::Invalid("Web address is missing a site host.".into()));
+        return Err(BrowserError::Invalid(
+            "Web address is missing a site host.".into(),
+        ));
     }
     Ok(parsed.to_string())
 }
@@ -379,21 +438,38 @@ pub fn discover_chromium_binary() -> Option<PathBuf> {
     let mut exact_candidates: Vec<PathBuf> = Vec::new();
     #[cfg(windows)]
     {
-        exact_candidates.push(PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
-        exact_candidates.push(PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"));
+        exact_candidates.push(PathBuf::from(
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        ));
+        exact_candidates.push(PathBuf::from(
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ));
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            exact_candidates.push(PathBuf::from(&local).join(r"Google\Chrome\Application\chrome.exe"));
+            exact_candidates
+                .push(PathBuf::from(&local).join(r"Google\Chrome\Application\chrome.exe"));
             exact_candidates.push(PathBuf::from(&local).join(r"Chromium\Application\chrome.exe"));
         }
-        exact_candidates.push(PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"));
-        exact_candidates.push(PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"));
+        exact_candidates.push(PathBuf::from(
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        ));
+        exact_candidates.push(PathBuf::from(
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ));
     }
     #[cfg(target_os = "macos")]
     {
-        exact_candidates.push(PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
-        exact_candidates.push(PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"));
-        exact_candidates.push(PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"));
-        exact_candidates.push(PathBuf::from("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"));
+        exact_candidates.push(PathBuf::from(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ));
+        exact_candidates.push(PathBuf::from(
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ));
+        exact_candidates.push(PathBuf::from(
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ));
+        exact_candidates.push(PathBuf::from(
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        ));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -415,7 +491,12 @@ pub fn discover_chromium_binary() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
         &["chrome.exe", "msedge.exe", "chromium.exe"]
     } else {
-        &["google-chrome", "chromium", "chromium-browser", "microsoft-edge"]
+        &[
+            "google-chrome",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+        ]
     };
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
@@ -554,6 +635,8 @@ struct BrowserMeta {
     chromium_path: String,
 }
 
+type PendingCdpRequests = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>;
+
 struct LiveBrowserHandle {
     pid: u32,
     child: AsyncMutex<Child>,
@@ -561,7 +644,7 @@ struct LiveBrowserHandle {
     job: Mutex<Option<win_job::JobGuard>>,
     cmd_tx: mpsc::UnboundedSender<String>,
     next_id: AtomicI64,
-    pending: Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>,
+    pending: PendingCdpRequests,
     meta: Arc<RwLock<BrowserMeta>>,
     last_refs: Mutex<HashMap<String, SnapshotElement>>,
     last_frame: Arc<RwLock<Option<BrowserWsEvent>>>,
@@ -597,7 +680,11 @@ impl LiveBrowserManager {
         let guard = self.session.read().await;
         let handle = guard.as_ref()?.clone();
         drop(guard);
-        handle.last_frame.read().unwrap_or_else(|e| e.into_inner()).clone()
+        handle
+            .last_frame
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub async fn status(&self) -> LiveBrowserStatus {
@@ -608,7 +695,11 @@ impl LiveBrowserManager {
             let alive = matches!(child_guard.try_wait(), Ok(None));
             drop(child_guard);
             if alive {
-                let m = handle.meta.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let m = handle
+                    .meta
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 return LiveBrowserStatus {
                     running: true,
                     visible: m.visible,
@@ -641,7 +732,7 @@ impl LiveBrowserManager {
         let visible = req.visible.unwrap_or(false);
         let start_url = match req.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => normalize_browser_url(raw)?,
-            None => "https://www.google.com".to_string(),
+            None => "about:blank".to_string(),
         };
 
         // Check if already alive with the same window visibility mode.
@@ -652,7 +743,11 @@ impl LiveBrowserManager {
                 let alive = matches!(child.try_wait(), Ok(None));
                 drop(child);
                 if alive {
-                    let cur_visible = handle.meta.read().unwrap_or_else(|e| e.into_inner()).visible;
+                    let cur_visible = handle
+                        .meta
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .visible;
                     if cur_visible == visible {
                         drop(guard);
                         if req.url.as_deref().is_some_and(|s| !s.trim().is_empty()) {
@@ -675,11 +770,15 @@ impl LiveBrowserManager {
             )
         })?;
         let profile = self.profile_dir();
-        std::fs::create_dir_all(&profile)
-            .map_err(|e| BrowserError::Engine(format!("Failed to create browser profile folder: {e}")))?;
+        std::fs::create_dir_all(&profile).map_err(|e| {
+            BrowserError::Engine(format!("Failed to create browser profile folder: {e}"))
+        })?;
 
         let profile_for_cleanup = profile.clone();
-        let _ = tokio::task::spawn_blocking(move || cleanup_stale_browser_profile(&profile_for_cleanup)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            cleanup_stale_browser_profile(&profile_for_cleanup)
+        })
+        .await;
 
         let port = pick_ephemeral_port()?;
         let mut cmd = Command::new(&bin);
@@ -754,7 +853,9 @@ impl LiveBrowserManager {
                 )
                 .await;
                 self.active_pid.store(0, Ordering::SeqCst);
-                return Err(BrowserError::Engine(format!("Chromium DevTools WebSocket failed: {e}")));
+                return Err(BrowserError::Engine(format!(
+                    "Chromium DevTools WebSocket failed: {e}"
+                )));
             }
             Err(_) => {
                 #[cfg(windows)]
@@ -768,14 +869,15 @@ impl LiveBrowserManager {
                 )
                 .await;
                 self.active_pid.store(0, Ordering::SeqCst);
-                return Err(BrowserError::Engine("Timed out connecting to Chromium DevTools.".into()));
+                return Err(BrowserError::Engine(
+                    "Timed out connecting to Chromium DevTools.".into(),
+                ));
             }
         };
 
         let (mut ws_sink, mut ws_source) = ws_stream.split();
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
-        let pending: Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let pending: PendingCdpRequests = Arc::new(Mutex::new(HashMap::new()));
         let meta = Arc::new(RwLock::new(BrowserMeta {
             visible,
             url: start_url.clone(),
@@ -815,7 +917,11 @@ impl LiveBrowserManager {
                         .unwrap_or_else(|e| e.into_inner())
                         .remove(&id)
                     {
-                        if let Some(err) = v.get("error").and_then(|e| e.get("message")).and_then(Value::as_str) {
+                        if let Some(err) = v
+                            .get("error")
+                            .and_then(|e| e.get("message"))
+                            .and_then(Value::as_str)
+                        {
                             let _ = tx.send(Err(err.to_string()));
                         } else {
                             let _ = tx.send(Ok(v.get("result").cloned().unwrap_or(Value::Null)));
@@ -839,7 +945,9 @@ impl LiveBrowserManager {
                         }
                         if let Some(data) = params.get("data").and_then(Value::as_str) {
                             let dw = params["metadata"]["deviceWidth"].as_u64().map(|n| n as u32);
-                            let dh = params["metadata"]["deviceHeight"].as_u64().map(|n| n as u32);
+                            let dh = params["metadata"]["deviceHeight"]
+                                .as_u64()
+                                .map(|n| n as u32);
                             let snap = {
                                 let mut m = meta_reader.write().unwrap_or_else(|e| e.into_inner());
                                 if let Some(w) = dw.filter(|w| *w >= 100) {
@@ -857,42 +965,19 @@ impl LiveBrowserManager {
                                 url: snap.url,
                                 title: snap.title,
                             };
-                            *last_frame_reader.write().unwrap_or_else(|e| e.into_inner()) = Some(ev.clone());
+                            *last_frame_reader.write().unwrap_or_else(|e| e.into_inner()) =
+                                Some(ev.clone());
                             let _ = events_tx_reader.send(ev);
                         }
                     }
                     "Page.frameNavigated" => {
-                        if params["frame"].get("parentId").is_none() {
-                            if let Some(u) = params["frame"]["url"].as_str() {
-                                let snap = {
-                                    let mut m = meta_reader.write().unwrap_or_else(|e| e.into_inner());
-                                    if !u.is_empty() && u != "about:blank" {
-                                        m.url = u.to_string();
-                                    }
-                                    m.clone()
-                                };
-                                let _ = events_tx_reader.send(BrowserWsEvent::Meta {
-                                    running: true,
-                                    visible: snap.visible,
-                                    url: snap.url,
-                                    title: snap.title,
-                                    width: snap.width,
-                                    height: snap.height,
-                                });
-                            }
-                        }
-                    }
-                    "Target.targetInfoChanged" => {
-                        if params["targetInfo"]["type"].as_str() == Some("page") {
+                        if params["frame"].get("parentId").is_none()
+                            && let Some(u) = params["frame"]["url"].as_str()
+                        {
                             let snap = {
                                 let mut m = meta_reader.write().unwrap_or_else(|e| e.into_inner());
-                                if let Some(u) = params["targetInfo"]["url"].as_str()
-                                    && !u.is_empty()
-                                {
+                                if !u.is_empty() && u != "about:blank" {
                                     m.url = u.to_string();
-                                }
-                                if let Some(t) = params["targetInfo"]["title"].as_str() {
-                                    m.title = t.to_string();
                                 }
                                 m.clone()
                             };
@@ -905,6 +990,30 @@ impl LiveBrowserManager {
                                 height: snap.height,
                             });
                         }
+                    }
+                    "Target.targetInfoChanged"
+                        if params["targetInfo"]["type"].as_str() == Some("page") =>
+                    {
+                        let snap = {
+                            let mut m = meta_reader.write().unwrap_or_else(|e| e.into_inner());
+                            if let Some(u) = params["targetInfo"]["url"].as_str()
+                                && !u.is_empty()
+                            {
+                                m.url = u.to_string();
+                            }
+                            if let Some(t) = params["targetInfo"]["title"].as_str() {
+                                m.title = t.to_string();
+                            }
+                            m.clone()
+                        };
+                        let _ = events_tx_reader.send(BrowserWsEvent::Meta {
+                            running: true,
+                            visible: snap.visible,
+                            url: snap.url,
+                            title: snap.title,
+                            width: snap.width,
+                            height: snap.height,
+                        });
                     }
                     _ => {}
                 }
@@ -975,7 +1084,11 @@ impl LiveBrowserManager {
             {
                 j.terminate();
             }
-            let pid = if handle.pid != 0 { handle.pid } else { tracked_pid };
+            let pid = if handle.pid != 0 {
+                handle.pid
+            } else {
+                tracked_pid
+            };
             if pid != 0 {
                 kill_process_tree_by_pid_async(pid).await;
             }
@@ -1052,7 +1165,9 @@ impl LiveBrowserManager {
         if let Some(err_txt) = res.get("errorText").and_then(Value::as_str)
             && !err_txt.is_empty()
         {
-            return Err(BrowserError::Engine(format!("Page navigation failed: {err_txt}")));
+            return Err(BrowserError::Engine(format!(
+                "Page navigation failed: {err_txt}"
+            )));
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
         ensure_page_focused(&handle).await;
@@ -1102,7 +1217,12 @@ impl LiveBrowserManager {
         if idx > 0
             && let Some(entry_id) = hist["entries"][(idx - 1) as usize]["id"].as_i64()
         {
-            let _ = send_cdp(&handle, "Page.navigateToHistoryEntry", json!({ "entryId": entry_id })).await;
+            let _ = send_cdp(
+                &handle,
+                "Page.navigateToHistoryEntry",
+                json!({ "entryId": entry_id }),
+            )
+            .await;
             tokio::time::sleep(Duration::from_millis(180)).await;
             refresh_meta_from_dom(&handle, &self.events_tx).await;
         }
@@ -1113,11 +1233,19 @@ impl LiveBrowserManager {
         let handle = self.require_handle().await?;
         let hist = send_cdp(&handle, "Page.getNavigationHistory", json!({})).await?;
         let idx = hist["currentIndex"].as_i64().unwrap_or(0);
-        let entries = hist["entries"].as_array().map(|a| a.len() as i64).unwrap_or(0);
+        let entries = hist["entries"]
+            .as_array()
+            .map(|a| a.len() as i64)
+            .unwrap_or(0);
         if idx + 1 < entries
             && let Some(entry_id) = hist["entries"][(idx + 1) as usize]["id"].as_i64()
         {
-            let _ = send_cdp(&handle, "Page.navigateToHistoryEntry", json!({ "entryId": entry_id })).await;
+            let _ = send_cdp(
+                &handle,
+                "Page.navigateToHistoryEntry",
+                json!({ "entryId": entry_id }),
+            )
+            .await;
             tokio::time::sleep(Duration::from_millis(180)).await;
             refresh_meta_from_dom(&handle, &self.events_tx).await;
         }
@@ -1132,6 +1260,11 @@ impl LiveBrowserManager {
         Ok(())
     }
 
+    // Existing Rust clients pass the seven DevTools fields separately.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "preserve the public dispatch_mouse calling convention"
+    )]
     pub async fn dispatch_mouse(
         &self,
         event_type: &str,
@@ -1142,35 +1275,57 @@ impl LiveBrowserManager {
         delta_x: f64,
         delta_y: f64,
     ) -> BrowserResult<()> {
+        self.send_mouse(MouseEvent {
+            event_type,
+            x,
+            y,
+            button,
+            click_count,
+            delta_x,
+            delta_y,
+        })
+        .await
+    }
+
+    async fn send_mouse(&self, event: MouseEvent<'_>) -> BrowserResult<()> {
         let handle = self.require_handle().await?;
-        let ev = match event_type {
-            "mousePressed" | "mouseReleased" | "mouseMoved" | "mouseWheel" => event_type,
-            _ => return Err(BrowserError::Invalid("Unsupported mouse event type.".into())),
-        };
-        if ev == "mousePressed" {
+        let params = event.params()?;
+        if event.event_type == "mousePressed" {
             ensure_page_focused(&handle).await;
         }
-        let btn = match button {
-            "left" | "right" | "middle" | "none" => button,
-            _ => "left",
-        };
-        let eff_click_count = if ev == "mousePressed" || ev == "mouseReleased" {
-            click_count.max(1)
-        } else {
-            click_count
-        };
-        let mut params = json!({
-            "type": ev,
-            "x": x,
-            "y": y,
-            "button": if ev == "mouseMoved" || ev == "mouseWheel" { "none" } else { btn },
-            "clickCount": eff_click_count,
-        });
-        if ev == "mouseWheel" {
-            params["deltaX"] = json!(delta_x);
-            params["deltaY"] = json!(delta_y);
-        }
         let _ = send_cdp(&handle, "Input.dispatchMouseEvent", params).await?;
+        Ok(())
+    }
+
+    async fn click_at(
+        &self,
+        x: f64,
+        y: f64,
+        button: &str,
+        click_count: u32,
+        move_first: bool,
+    ) -> BrowserResult<()> {
+        let base = MouseEvent {
+            event_type: "mouseMoved",
+            x,
+            y,
+            button: "none",
+            click_count: 0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+        };
+        if move_first {
+            self.send_mouse(base).await?;
+        }
+        for event_type in ["mousePressed", "mouseReleased"] {
+            self.send_mouse(MouseEvent {
+                event_type,
+                button,
+                click_count,
+                ..base
+            })
+            .await?;
+        }
         Ok(())
     }
 
@@ -1196,7 +1351,12 @@ impl LiveBrowserManager {
 
     pub async fn screenshot(&self) -> BrowserResult<String> {
         let handle = self.require_handle().await?;
-        let res = send_cdp(&handle, "Page.captureScreenshot", json!({ "format": "png" })).await?;
+        let res = send_cdp(
+            &handle,
+            "Page.captureScreenshot",
+            json!({ "format": "png" }),
+        )
+        .await?;
         res.get("data")
             .and_then(Value::as_str)
             .map(str::to_string)
@@ -1293,7 +1453,11 @@ impl LiveBrowserManager {
         }
 
         let handle = self.require_handle().await?;
-        let cur_meta = handle.meta.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let cur_meta = handle
+            .meta
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
 
         if is_agent {
             let (target_label, input_type) = if let Some(ref_id) = req.ref_id.as_deref() {
@@ -1301,7 +1465,9 @@ impl LiveBrowserManager {
                 refs.get(ref_id)
                     .map(|el| {
                         (
-                            format!("{} {}", el.label, el.placeholder).trim().to_string(),
+                            format!("{} {}", el.label, el.placeholder)
+                                .trim()
+                                .to_string(),
                             el.input_type.clone(),
                         )
                     })
@@ -1323,7 +1489,13 @@ impl LiveBrowserManager {
                 false
             };
 
-            match evaluate_browser_action(&act, &target_label, &cur_meta.url, &input_type, search_focused) {
+            match evaluate_browser_action(
+                &act,
+                &target_label,
+                &cur_meta.url,
+                &input_type,
+                search_focused,
+            ) {
                 BrowserVerdict::Allow => {}
                 BrowserVerdict::Deny(msg) => return Err(BrowserError::Blocked(msg)),
                 BrowserVerdict::Ask(reason) if !req.approved => {
@@ -1343,29 +1515,39 @@ impl LiveBrowserManager {
 
         match act.as_str() {
             "click" => {
-                let x = req.x.ok_or_else(|| BrowserError::Invalid("click requires x and y".into()))?;
-                let y = req.y.ok_or_else(|| BrowserError::Invalid("click requires x and y".into()))?;
+                let x = req
+                    .x
+                    .ok_or_else(|| BrowserError::Invalid("click requires x and y".into()))?;
+                let y = req
+                    .y
+                    .ok_or_else(|| BrowserError::Invalid("click requires x and y".into()))?;
                 let btn = req.button.as_deref().unwrap_or("left");
                 let count = req.click_count.unwrap_or(1);
-                self.dispatch_mouse("mouseMoved", x, y, "none", 0, 0.0, 0.0).await?;
-                self.dispatch_mouse("mousePressed", x, y, btn, count, 0.0, 0.0).await?;
-                self.dispatch_mouse("mouseReleased", x, y, btn, count, 0.0, 0.0).await?;
+                self.click_at(x, y, btn, count, true).await?;
             }
             "click_ref" => {
-                let ref_id = req.ref_id.as_deref().ok_or_else(|| BrowserError::Invalid("click_ref requires ref".into()))?;
+                let ref_id = req
+                    .ref_id
+                    .as_deref()
+                    .ok_or_else(|| BrowserError::Invalid("click_ref requires ref".into()))?;
                 let el = handle
                     .last_refs
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get(ref_id)
                     .cloned()
-                    .ok_or_else(|| BrowserError::Invalid(format!("Element {ref_id} was not found. Take a new snapshot first.")))?;
-                self.dispatch_mouse("mouseMoved", el.x, el.y, "none", 0, 0.0, 0.0).await?;
-                self.dispatch_mouse("mousePressed", el.x, el.y, "left", 1, 0.0, 0.0).await?;
-                self.dispatch_mouse("mouseReleased", el.x, el.y, "left", 1, 0.0, 0.0).await?;
+                    .ok_or_else(|| {
+                        BrowserError::Invalid(format!(
+                            "Element {ref_id} was not found. Take a new snapshot first."
+                        ))
+                    })?;
+                self.click_at(el.x, el.y, "left", 1, true).await?;
             }
             "type_ref" => {
-                let ref_id = req.ref_id.as_deref().ok_or_else(|| BrowserError::Invalid("type_ref requires ref".into()))?;
+                let ref_id = req
+                    .ref_id
+                    .as_deref()
+                    .ok_or_else(|| BrowserError::Invalid("type_ref requires ref".into()))?;
                 let text = req.text.as_deref().unwrap_or("");
                 let el = handle
                     .last_refs
@@ -1373,9 +1555,12 @@ impl LiveBrowserManager {
                     .unwrap_or_else(|e| e.into_inner())
                     .get(ref_id)
                     .cloned()
-                    .ok_or_else(|| BrowserError::Invalid(format!("Element {ref_id} was not found. Take a new snapshot first.")))?;
-                self.dispatch_mouse("mousePressed", el.x, el.y, "left", 1, 0.0, 0.0).await?;
-                self.dispatch_mouse("mouseReleased", el.x, el.y, "left", 1, 0.0, 0.0).await?;
+                    .ok_or_else(|| {
+                        BrowserError::Invalid(format!(
+                            "Element {ref_id} was not found. Take a new snapshot first."
+                        ))
+                    })?;
+                self.click_at(el.x, el.y, "left", 1, false).await?;
                 self.insert_text(text).await?;
             }
             "type" => {
@@ -1383,24 +1568,35 @@ impl LiveBrowserManager {
                 self.insert_text(text).await?;
             }
             "press" => {
-                let key = req.key.as_deref().ok_or_else(|| BrowserError::Invalid("press requires key".into()))?;
+                let key = req
+                    .key
+                    .as_deref()
+                    .ok_or_else(|| BrowserError::Invalid("press requires key".into()))?;
                 let code = req.code.as_deref().unwrap_or(key);
-                let text = if key == "Enter" || key == "Return" { "\r" } else if key.chars().count() == 1 { key } else { "" };
-                self.dispatch_key("keyDown", key, code, text, req.modifiers.unwrap_or(0)).await?;
-                self.dispatch_key("keyUp", key, code, "", req.modifiers.unwrap_or(0)).await?;
+                let text = if key == "Enter" || key == "Return" {
+                    "\r"
+                } else if key.chars().count() == 1 {
+                    key
+                } else {
+                    ""
+                };
+                self.dispatch_key("keyDown", key, code, text, req.modifiers.unwrap_or(0))
+                    .await?;
+                self.dispatch_key("keyUp", key, code, "", req.modifiers.unwrap_or(0))
+                    .await?;
             }
             "scroll" => {
                 let x = req.x.unwrap_or(cur_meta.width as f64 / 2.0);
                 let y = req.y.unwrap_or(cur_meta.height as f64 / 2.0);
-                self.dispatch_mouse(
-                    "mouseWheel",
+                self.send_mouse(MouseEvent {
+                    event_type: "mouseWheel",
                     x,
                     y,
-                    "none",
-                    0,
-                    req.delta_x.unwrap_or(0.0),
-                    req.delta_y.unwrap_or(420.0),
-                )
+                    button: "none",
+                    click_count: 0,
+                    delta_x: req.delta_x.unwrap_or(0.0),
+                    delta_y: req.delta_y.unwrap_or(420.0),
+                })
                 .await?;
             }
             "back" => self.back().await?,
@@ -1424,7 +1620,11 @@ impl LiveBrowserManager {
             }
             "screenshot" => {
                 let png = self.screenshot().await?;
-                let m = handle.meta.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let m = handle
+                    .meta
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 return Ok(BrowserActionResp {
                     ok: true,
                     needs_confirmation: false,
@@ -1435,12 +1635,20 @@ impl LiveBrowserManager {
                     screenshot_base64: Some(png),
                 });
             }
-            _ => return Err(BrowserError::Invalid(format!("Unknown browser action: {act}"))),
+            _ => {
+                return Err(BrowserError::Invalid(format!(
+                    "Unknown browser action: {act}"
+                )));
+            }
         }
 
         tokio::time::sleep(Duration::from_millis(120)).await;
         refresh_meta_from_dom(&handle, &self.events_tx).await;
-        let updated = handle.meta.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let updated = handle
+            .meta
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         Ok(BrowserActionResp {
             ok: true,
             needs_confirmation: false,
@@ -1463,7 +1671,12 @@ impl LiveBrowserManager {
     ) -> BrowserResult<VaultFillResult> {
         let handle = self.require_handle().await?;
         refresh_meta_from_dom(&handle, &self.events_tx).await;
-        let current_url = handle.meta.read().unwrap_or_else(|e| e.into_inner()).url.clone();
+        let current_url = handle
+            .meta
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .url
+            .clone();
 
         let secret = reveal_secret(vault, &self.data_dir, entry_id)
             .map_err(|e| BrowserError::Invalid(e.to_string()))?;
@@ -1675,10 +1888,11 @@ pub fn cleanup_stale_browser_profile(profile_dir: &Path) {
         if uid == 0 || uid == std::process::id() {
             continue;
         }
-        if is_chromium_process(proc_info) && cmdline_references_profile(proc_info.cmd(), &targets) {
-            if !pids_to_kill.contains(&uid) {
-                pids_to_kill.push(uid);
-            }
+        if is_chromium_process(proc_info)
+            && cmdline_references_profile(proc_info.cmd(), &targets)
+            && !pids_to_kill.contains(&uid)
+        {
+            pids_to_kill.push(uid);
         }
     }
 
@@ -1690,7 +1904,9 @@ pub fn cleanup_stale_browser_profile(profile_dir: &Path) {
         for _ in 0..12 {
             std::thread::sleep(Duration::from_millis(100));
             sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
-            let still_running = pids_to_kill.iter().any(|&p| sys.process(Pid::from_u32(p)).is_some())
+            let still_running = pids_to_kill
+                .iter()
+                .any(|&p| sys.process(Pid::from_u32(p)).is_some())
                 || sys.processes().iter().any(|(pid, info)| {
                     pid.as_u32() != std::process::id()
                         && is_chromium_process(info)
@@ -1796,19 +2012,25 @@ async fn send_cdp(handle: &LiveBrowserHandle, method: &str, params: Value) -> Br
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
-        return Err(BrowserError::Unavailable("Chromium session disconnected.".into()));
+        return Err(BrowserError::Unavailable(
+            "Chromium session disconnected.".into(),
+        ));
     }
     match tokio::time::timeout(Duration::from_secs(10), rx).await {
         Ok(Ok(Ok(v))) => Ok(v),
         Ok(Ok(Err(msg))) => Err(BrowserError::Engine(msg)),
-        Ok(Err(_)) => Err(BrowserError::Unavailable("Chromium closed the command channel.".into())),
+        Ok(Err(_)) => Err(BrowserError::Unavailable(
+            "Chromium closed the command channel.".into(),
+        )),
         Err(_) => {
             handle
                 .pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&id);
-            Err(BrowserError::Engine(format!("CDP call '{method}' timed out.")))
+            Err(BrowserError::Engine(format!(
+                "CDP call '{method}' timed out."
+            )))
         }
     }
 }
@@ -1906,6 +2128,60 @@ fn default_key_code(key: &str) -> String {
             }
             key.to_string()
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MouseEvent<'a> {
+    event_type: &'a str,
+    x: f64,
+    y: f64,
+    button: &'a str,
+    click_count: u32,
+    delta_x: f64,
+    delta_y: f64,
+}
+
+impl MouseEvent<'_> {
+    fn params(self) -> BrowserResult<Value> {
+        let Self {
+            event_type,
+            x,
+            y,
+            button,
+            click_count,
+            delta_x,
+            delta_y,
+        } = self;
+        let ev = match event_type {
+            "mousePressed" | "mouseReleased" | "mouseMoved" | "mouseWheel" => event_type,
+            _ => {
+                return Err(BrowserError::Invalid(
+                    "Unsupported mouse event type.".into(),
+                ));
+            }
+        };
+        let btn = match button {
+            "left" | "right" | "middle" | "none" => button,
+            _ => "left",
+        };
+        let eff_click_count = if ev == "mousePressed" || ev == "mouseReleased" {
+            click_count.max(1)
+        } else {
+            click_count
+        };
+        let mut params = json!({
+            "type": ev,
+            "x": x,
+            "y": y,
+            "button": if ev == "mouseMoved" || ev == "mouseWheel" { "none" } else { btn },
+            "clickCount": eff_click_count,
+        });
+        if ev == "mouseWheel" {
+            params["deltaX"] = json!(delta_x);
+            params["deltaY"] = json!(delta_y);
+        }
+        Ok(params)
     }
 }
 
@@ -2040,6 +2316,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mouse_events_keep_click_and_wheel_fields_separate() {
+        let down = MouseEvent {
+            event_type: "mousePressed",
+            x: 10.5,
+            y: 20.25,
+            button: "invalid",
+            click_count: 0,
+            delta_x: -5.0,
+            delta_y: 120.0,
+        };
+        assert_eq!(
+            down.params().unwrap(),
+            json!({
+                "type": "mousePressed", "x": 10.5, "y": 20.25, "button": "left", "clickCount": 1
+            })
+        );
+        let up = MouseEvent {
+            event_type: "mouseReleased",
+            button: "right",
+            click_count: 2,
+            ..down
+        };
+        assert_eq!(
+            up.params().unwrap(),
+            json!({
+                "type": "mouseReleased", "x": 10.5, "y": 20.25, "button": "right", "clickCount": 2
+            })
+        );
+        let moved = MouseEvent {
+            event_type: "mouseMoved",
+            ..down
+        };
+        assert_eq!(
+            moved.params().unwrap(),
+            json!({
+                "type": "mouseMoved", "x": 10.5, "y": 20.25, "button": "none", "clickCount": 0
+            })
+        );
+        let wheel = MouseEvent {
+            event_type: "mouseWheel",
+            ..down
+        };
+        assert_eq!(
+            wheel.params().unwrap(),
+            json!({
+                "type": "mouseWheel", "x": 10.5, "y": 20.25, "button": "none", "clickCount": 0,
+                "deltaX": -5.0, "deltaY": 120.0
+            })
+        );
+        let invalid = MouseEvent {
+            event_type: "unknown",
+            ..down
+        };
+        assert!(matches!(invalid.params(), Err(BrowserError::Invalid(_))));
+    }
+
+    #[test]
     fn key_event_mapping_handles_text_special_keys_and_vk_codes() {
         // Printable ASCII letter populates text, unmodifiedText, code, and VK
         let letter = build_key_event_params("keyDown", "a", "", "", 0).unwrap();
@@ -2078,7 +2411,10 @@ mod tests {
             ("ArrowDown", 40),
         ] {
             let ev = build_key_event_params("keyDown", k, "", "", 0).unwrap();
-            assert_eq!(ev["windowsVirtualKeyCode"], expected_vk, "VK mismatch for {k}");
+            assert_eq!(
+                ev["windowsVirtualKeyCode"], expected_vk,
+                "VK mismatch for {k}"
+            );
             assert!(ev.get("text").is_none(), "unexpected text for {k}");
         }
 
@@ -2097,10 +2433,18 @@ mod tests {
     fn browser_safety_policy_and_url_checks_work() {
         assert_eq!(
             evaluate_browser_action("click", "Pay now", "https://paypal.com/checkout", "", false),
-            BrowserVerdict::Deny("Blocked: paypal.com is a financial site. Read-only viewing is allowed.".into())
+            BrowserVerdict::Deny(
+                "Blocked: paypal.com is a financial site. Read-only viewing is allowed.".into()
+            )
         );
         assert_eq!(
-            evaluate_browser_action("get_value", "password", "https://github.com", "password", false),
+            evaluate_browser_action(
+                "get_value",
+                "password",
+                "https://github.com",
+                "password",
+                false
+            ),
             BrowserVerdict::Deny("Blocked: password fields cannot be read by automation.".into())
         );
         assert!(matches!(
@@ -2117,10 +2461,15 @@ mod tests {
         ));
 
         assert!(is_blocked_web_fetch("http://127.0.0.1:43127/api/health"));
-        assert!(is_blocked_web_fetch("http://169.254.169.254/latest/meta-data"));
+        assert!(is_blocked_web_fetch(
+            "http://169.254.169.254/latest/meta-data"
+        ));
         assert!(!is_blocked_web_fetch("https://example.com/docs"));
 
-        assert_eq!(normalize_browser_url("claude.ai").unwrap(), "https://claude.ai/");
+        assert_eq!(
+            normalize_browser_url("claude.ai").unwrap(),
+            "https://claude.ai/"
+        );
         assert_eq!(
             normalize_browser_url("localhost:3000").unwrap(),
             "http://localhost:3000/"
@@ -2170,7 +2519,12 @@ mod tests {
 
         let stale_pid = stale_child.id();
         std::fs::write(profile.join("browser.pid"), stale_pid.to_string()).unwrap();
-        for f in ["SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"] {
+        for f in [
+            "SingletonLock",
+            "SingletonCookie",
+            "SingletonSocket",
+            "lockfile",
+        ] {
             std::fs::write(profile.join(f), "stale").unwrap();
         }
 
@@ -2189,7 +2543,10 @@ mod tests {
             let _ = stale_child.kill();
             let _ = stale_child.wait();
         }
-        assert!(exited, "stale browser PID {stale_pid} should be killed during cleanup");
+        assert!(
+            exited,
+            "stale browser PID {stale_pid} should be killed during cleanup"
+        );
         for f in [
             "browser.pid",
             "SingletonLock",

@@ -1,60 +1,51 @@
-# VectoCode Brand & Press Kit
+# VectoCode brand kit
 
-Standalone vector logos, high-resolution icons, official hex colors, and sharing guidelines for **VectoCode**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/vectocode-on-dark.svg">
+  <img src="docs/assets/vectocode-on-light.svg" alt="VectoCode" width="370">
+</picture>
 
-Anyone writing about, reviewing, or sharing **VectoCode** can use these files directly from [`docs/assets/`](docs/assets).
+The Platinum mark is a brushed silver V. A small cut separates the tip of its right arm. The wordmark preserves the lettering and spacing from the original VectoCode banner as vector outlines. It requires no installed font.
 
----
+## Artwork
 
-## 1. Downloadable Brand Assets
+| Asset | Where to use it | Files |
+| :--- | :--- | :--- |
+| App icon | Desktops, launchers and avatars | [SVG](docs/assets/vectocode-logo.svg) · [1024 px PNG](docs/assets/vectocode-logo.png) |
+| Transparent mark | Dark backgrounds | [Brushed](docs/assets/vectocode-mark.svg) · [Compact](docs/assets/vectocode-compact.svg) |
+| Wordmark | Product headers and documentation | [On dark](docs/assets/vectocode-on-dark.svg) · [On light](docs/assets/vectocode-on-light.svg) |
+| Desktop icons | Windows, macOS and Linux | [ICO](crates/vectocode-desktop/icons/icon.ico) · [ICNS](crates/vectocode-desktop/icons/icon.icns) · [PNG](crates/vectocode-desktop/icons/icon.png) |
+| App visuals | Press and release notes | [Banner](docs/assets/vectocode-hero.png) · [Workbench with demo data](docs/assets/vectocode-workbench.png) |
 
-| Asset | Preview / Best Use | Format | Download |
-| :--- | :--- | :--- | :--- |
-| **App Icon (Obsidian Tile)** | GitHub avatars, favicons, desktop shortcuts | Vector SVG | [`vectocode-logo.svg`](docs/assets/vectocode-logo.svg) |
-| **High-Res Square Icon** | Social posts, thumbnails, app tiles | High-Res PNG | [`vectocode-logo.png`](docs/assets/vectocode-logo.png) |
-| **Hero Architecture Banner** | Repository homepage and launch posts | High-Res PNG (16:9) | [`vectocode-hero.png`](docs/assets/vectocode-hero.png) |
-| **Windows / macOS App Icons** | Native desktop executable, tray, and Mac bundles | ICO · ICNS · PNG | [`crates/vectocode-desktop/icons/`](crates/vectocode-desktop/icons) |
+Use the compact symbol below 58 pixels, where fine brushing can obscure the cut. Keep the mark upright and preserve its proportions. Leave at least one quarter of the mark’s width clear on each side. When a background is busy, use the app icon on its own dark tile.
 
----
+## Product colors
 
-## 2. Sharing & Attribution Guidelines
+| Role | Hex | Use |
+| :--- | :--- | :--- |
+| Canvas | `#0B0C0E` | Main conversation |
+| Navigation | `#131416` | Left sidebar |
+| Tools | `#111214` | Right pane |
+| Composer | `#1C1D20` | Message field and menus |
+| Elevated surface | `#24262A` | Secondary controls |
+| Platinum | `#D4E0ED` | Default highlight, actions and focus |
+| Primary text | `#EEF2F6` | Body copy and headings |
+| Secondary text | `#C3C9D1` | Labels and descriptions |
+| Addition | `#79C99C` | Added lines and successful checks |
+| Removal | `#ED918C` | Deleted lines and failed checks |
 
-VectoCode code and official brand assets are released alongside the [MIT License](LICENSE). You are free to feature our logos and visuals when linking to, teaching, or reviewing VectoCode.
+The Appearance settings let people change their highlight independently of the logo. Keep success, warning and error states distinguishable with words or icons as well as color.
 
-### Required Attribution
+## Typography
 
-When sharing VectoCode visuals in articles, videos, talks, or slides, include a clear credit line linking back to the project:
+Use Inter for the interface and Geist Mono for code, commands, paths and technical values. Write VectoCode with a capital V and C in prose. Use lowercase `vectocode` for commands and package names.
+
+## Sharing and attribution
+
+The project and its artwork are available under the [MIT License](LICENSE). Include a clear credit when sharing VectoCode visuals.
 
 ```text
 VectoCode by Roberto J. Bendana | https://github.com/robbendana/vectocode (MIT License)
 ```
 
-### Usage Rules
-
-* **Keep the Pulse Monolith mark intact:** Do not stretch, rotate, distort, or recolor the brushed platinum **V** monolith or the Signal Amber (`#F59E0B`) heartbeat pulse line.
-* **Keep breathing room:** Leave clean padding around the obsidian tile and wordmark so edges never look cramped.
-* **Write "VectoCode" as one word:** Capital **V** and capital **C** in titles and prose; lowercase `vectocode` in commands, crate names, and package identifiers.
-* **Label forks clearly:** If you publish a modified build or derivative product, credit Roberto J. Bendana for the original VectoCode project and use your own distinct app name and icon so users are never confused about the official release.
-
----
-
-## 3. Official Color Palette
-
-| Role | Name | Hex | Use |
-| :--- | :--- | :--- | :--- |
-| **Canvas** | Carbon Black | `#090A0D` | Primary dark background for the desktop app and hero tile |
-| **Surface** | Forged Slate | `#141720` | Elevated cards, workbench panels, and metallic tile bevels |
-| **Primary Metal** | Brushed Platinum | `#CBD5E1` | Monolith **V** facets, crisp outlines, and light accents |
-| **Brand Signal** | Pulse Amber | `#F59E0B` | Center heartbeat beam, focus highlights, and active signals |
-| **Ready Signal** | Clear Emerald | `#10B981` | Ready-to-ship badges and verified build checks |
-| **Telemetry Accent** | Cool Sky | `#38BDF8` | Active worktree and streaming status cues |
-| **Primary Ink** | Chalk White | `#F8FAFC` | Headings and high-contrast text on dark surfaces |
-| **Secondary Ink** | Muted Slate | `#94A3B8` | Subtitles, metadata, and quiet chrome |
-
----
-
-## 4. Typography & UI Labels
-
-* **Interface & Headings:** Inter (`500`–`600` weight, crisp matte contrast).
-* **Code, Diffs, Paths, and Commands:** Geist Mono (`Quick`, `VectoFlow`, `VectoHive`).
-* **Standard Triage Labels:** `Needs OK` · `Active` · `Ready to Ship`.
+Use a distinct name and icon for a published fork so people can tell it apart from an official release.

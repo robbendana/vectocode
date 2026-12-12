@@ -1,18 +1,22 @@
+import { showDetailedSteps } from "./appearance";
 import { esc, icon, markSvg } from "./dom";
-import { state, emit, on, activeThread, activeProject, toast } from "./state";
-import { buildComposer, composerEl, renderComposer, setDraft, submit } from "./composer";
+import { state, emit, on, activeThread, activeProject, toast, needsAttention } from "./state";
+import { buildComposer, composerEl, renderComposer, setDraft, focusPrompt } from "./composer";
 import { acts } from "./actions";
-import { patchThread, deleteThread, refreshThread, loadWork, loadThreads, loadProjects, selectProject, runSummaryText } from "./data";
+import { openThread, patchThread, deleteThread, refreshThread, loadWork, loadThreads, runSummaryText } from "./data";
 import { post } from "./api";
-import { askText, confirmBox, openAddProject } from "./overlays";
+import { askText, confirmBox, openAddProject, openRegisteredFolder, openRunHandoff, handoffModels } from "./overlays";
 import { canBrowse, pickFolder } from "./native";
 import { renderSettings } from "./settings-view";
 import { renderExtensions } from "./extensions-view";
 import { renderSchedules } from "./schedules-view";
 import type { Message, ThreadRun, VoiceTranscriptCard } from "./types";
-import { ox, selected, bigHtml, fitAll } from "./outputs";
+import { ox, selected, bigHtml, fitAll, openReviewWorkspace } from "./outputs";
+import { showPanel } from "./panels";
 import { renderMarkdownHtml } from "./markdown";
-import { fmtMinSec } from "./voice";
+import { fmtMinSec, liveVoiceMessages } from "./voice";
+import { translated } from "./i18n";
+import { modeLabel } from "./modes";
 
 const root = () => document.getElementById("center")!;
 let windowFocusedAt = 0;
@@ -26,17 +30,17 @@ function voiceTranscriptCardHtml(m: Message): string {
     : "";
   const sub = [startClock, dur].filter(Boolean).join(" · ");
   const title = card?.summaryTitle ?? (m.content || "Voice call summary");
-  const bullets = card?.bullets ?? [];
+  const bullets = card?.turns?.length ? [] : card?.bullets ?? [];
   return `<div class="vt-card" data-testid="voice-transcript-card" data-session-id="${esc(sid)}">
     <div class="vt-top-row">
       <div class="vt-top-left">
         <span class="vt-ic-box" aria-hidden="true">${icon("transcript", 16)}</span>
         <div class="vt-top-meta">
-          <div class="vt-title">Voice transcript</div>
+          <div class="vt-title">${esc(translated("Voice transcript"))}</div>
           ${sub ? `<div class="vt-sub">${esc(sub)}</div>` : ""}
         </div>
       </div>
-      <button class="vt-open-pill" data-testid="voice-transcript-open" data-act="open-transcript" data-session-id="${esc(sid)}">Open</button>
+      <button class="vt-open-pill" data-testid="voice-transcript-open" data-act="open-transcript" data-session-id="${esc(sid)}">${esc(translated("Open"))}</button>
     </div>
     <div class="vt-body">
       <div class="vt-sum">${esc(title)}</div>
@@ -54,9 +58,19 @@ function msgHtml(m: Message): string {
       return `<div class="divider-line voice-div" role="separator" data-testid="${stop ? "voice-divider-stop" : "voice-divider-start"}"><span class="vd-mid">${stop ? "" : icon("mic", 12)}<span>${c}</span></span></div>`;
     }
     case "voice_transcript": return voiceTranscriptCardHtml(m);
+    case "voice_turn": {
+      const human = m.role === "user";
+      const when = m.createdAt && Number.isFinite(Date.parse(m.createdAt))
+        ? new Date(m.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+      return `<div class="voice-line ${human ? "user-turn" : ""}" data-voice-line="${esc(m.id)}" data-interim="${!!m.meta?.interim}">
+        <div class="voice-byline">${icon(human ? "mic" : "wave", 13)}<b>${human ? esc(translated("You")) : "VectoCode"}</b>
+          <span>${esc(translated(m.meta?.interim ? "Transcribing…" : "Voice"))}</span><time>${esc(when)}</time></div>
+        <div class="${human ? "user-bubble" : "lead-text"}" data-voice-words>${c}</div>
+      </div>`;
+    }
     case "worker_trace": {
       const lines = (m.content ?? "").split("\n"); const who = m.meta?.worker && !(lines[0] ?? "").startsWith(m.meta.worker) ? `${esc(m.meta.worker)} ` : "";
-      return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false"><span class="arrow" aria-hidden="true">&#8627;</span><span class="ell">${who}${esc(lines[0])}</span></button><div class="detail">${esc(lines.slice(1).join("\n") || lines[0])}</div></div>`;
+      return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false">${icon("chevr", 13, "arrow")}<span class="ell">${who}${esc(lines[0])}</span></button><div class="detail">${esc(lines.slice(1).join("\n") || lines[0])}</div></div>`;
     }
     case "shell": return `<div class="viewer" role="region" aria-label="Command output"><div class="viewer-h"><span class="rf-path">${icon("term", 12)}<span class="ell">${esc(m.meta?.command ?? "command")}</span></span></div><pre>${c}</pre></div>`;
     case "review_checkpoint": return reviewCard(m);
@@ -68,7 +82,7 @@ function msgHtml(m: Message): string {
     default:
       if (m.role === "user") return `<div class="user-turn"><div class="user-bubble">${c}</div></div>`;
       if (m.role === "system") return `<div class="sys-line">${c}</div>`;
-      if (m.role === "worker") return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false"><span class="arrow" aria-hidden="true">&#8627;</span><span class="ell">${esc((m.content ?? "").split("\n")[0])}</span></button><div class="detail">${c}</div></div>`;
+      if (m.role === "worker") return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false">${icon("chevr", 13, "arrow")}<span class="ell">${esc((m.content ?? "").split("\n")[0])}</span></button><div class="detail">${c}</div></div>`;
       {
         const md = renderMarkdownHtml(m.content ?? "");
         return md ? `<div class="lead-text" style="white-space:normal">${md}</div>` : `<div class="lead-text">${c}</div>`;
@@ -85,21 +99,30 @@ function reviewCard(m: Message): string {
   if (m.meta?.decision) {
     const d = cleanTag(String(m.meta.decision)) || "reviewed";
     const cls = d === "approved" ? "green" : d === "rejected" ? "red" : "blue";
-    return `<div class="review-box"><div class="rev-head"><span class="ell">${esc(m.content)}</span><span class="badge ${cls}">${esc(d.replace(/_/g, " "))}</span></div>${m.meta.note ? `<div class="rev-note">${esc(m.meta.note)}</div>` : ""}<div class="btn-row"><button class="btn-ghost btn-sm" data-act="open-outputs">Open in Outputs</button></div></div>`;
+    return `<div class="review-box"><div class="rev-head"><span class="ell">${esc(m.content)}</span><span class="badge ${cls}">${esc(d.replace(/_/g, " "))}</span></div>${m.meta.note ? `<div class="rev-note">${esc(m.meta.note)}</div>` : ""}<div class="btn-row"><button class="btn-ghost btn-sm" data-act="open-outputs">Open Review</button></div></div>`;
   }
   const files: { path: string; added: number; removed: number }[] = m.meta?.files ?? [];
-  const tri = m.meta?.triageId ?? state.triage.find((t) => t.threadId === state.threadId && t.bucket === "Needs OK")?.id ?? "";
-  return `<div class="review-box armed" data-review="${esc(tri)}">
-    <div class="rev-head"><span class="ell">${esc(m.content || "Ready for your review")}</span><span class="badge vecto">Needs your OK</span></div>
+  const triageId = m.meta?.triageId;
+  const item = triageId
+    ? state.triage.find((entry) => entry.id === triageId)
+    : state.triage.find((entry) => entry.threadId === m.threadId && needsAttention(entry));
+  const tri = item?.id ?? "";
+  const pending = item && needsAttention(item);
+  const status = pending ? "Needs attention" : item?.status === "approved" ? "Approved" : item?.status === "rejected" ? "Rejected" : item?.status === "changes_requested" ? "Changes requested" : "Review";
+  return `<div class="review-box armed" data-review="${esc(tri)}" data-review-token="${esc(item?.reviewToken ?? "")}">
+    <div class="rev-head"><span class="ell">${esc(m.content || "Review this work")}</span><span class="badge ${pending ? "vecto" : ""}">${status}</span></div>
     ${files.length ? `<div class="rev-files">${files.map((f) => `<div class="rf-row"><span class="rf-path">${icon("file", 13)}<span class="mono ell">${esc(f.path)}</span></span><span class="rf-stat"><span class="rf-plus">+${f.added}</span><span class="rf-minus">-${f.removed}</span></span></div>`).join("")}</div>` : ""}
     ${m.meta?.proof ? `<div class="rev-note">${esc(m.meta.proof)}</div>` : ""}
-    <div class="btn-row"><button class="btn-cta btn-ok" data-act="review-act" data-action="approve" data-tri="${esc(tri)}">Approve &amp; apply</button><button class="btn-sec" data-act="review-act" data-action="request_changes" data-tri="${esc(tri)}">Ask for changes</button><button class="btn-ghost btn-danger" data-act="review-act" data-action="reject" data-tri="${esc(tri)}">Reject</button><button class="btn-ghost" data-act="show-changes">See what changed</button></div></div>`;
+    <div class="btn-row">${pending ? `<button class="btn-cta btn-ok" data-act="review-act" data-action="approve" data-tri="${esc(tri)}" ${item?.reviewToken === "unavailable" ? 'disabled title="Refresh and inspect this working copy before approving."' : ""}>Approve</button><button class="btn-sec" data-act="review-act" data-action="request_changes" data-tri="${esc(tri)}">Request changes</button><button class="btn-ghost btn-danger" data-act="review-act" data-action="reject" data-tri="${esc(tri)}">Reject</button>` : ""}<button class="btn-ghost" data-act="show-changes">See changes</button></div></div>`;
 }
 
 function runMetaHtml(r: ThreadRun): string {
   const prov = cleanTag(r.provider);
-  const label = [cleanTag(r.gear) || r.gear, prov].filter(Boolean).join(" · ");
-  return `<span class="run-meta-txt mono">${esc(label)}</span>` +
+  const label = [modeLabel(r.gear), prov].filter(Boolean).join(" · ");
+  return `${r.handoffSourceId ? '<span class="run-meta-txt" title="Uses the result of an earlier run in this conversation">Follow-up</span>' : ""}<span class="run-meta-txt mono">${esc(label)}</span>` +
+    (r.id.startsWith("run_fleet_") ? `<button class="btn-sec btn-sm" data-act="fleet-run" data-id="${esc(r.id)}">${translated("Map")}</button>` : "") +
+    (r.gear === "VectoFlow" && r.status === "running" ? `<button class="btn-sec btn-sm" data-act="run-plan" data-id="${esc(r.id)}">${translated("Plan")}</button>` : "") +
+    (r.status !== "running" ? `<button class="btn-sec btn-sm" data-act="run-checks" data-id="${esc(r.id)}">${translated("Checks")}</button>` : "") +
     (r.status === "running" ? `<button class="btn-sec btn-sm run-cancel" data-testid="run-cancel" data-act="run-cancel" data-id="${esc(r.id)}">Stop</button>` : "");
 }
 
@@ -112,11 +135,12 @@ function runBodyHtml(r: ThreadRun): string {
     }).join("")}</div>` : ""}` +
     `${tools.length ? `<div class="live-tools">${tools.map((t) => `<div class="live-tool-row" data-testid="live-tool-row" data-status="${esc(t.status)}"><span class="lt-dot" aria-hidden="true"></span><span class="mono lt-name">${esc(t.name)}</span><span class="lt-detail ell">${esc(t.detail)}</span><span class="lt-st">${esc(t.status)}</span></div>`).join("")}</div>` : ""}` +
     `<div class="live-run-delta" data-run-delta="${esc(r.id)}">${esc(r.outputText || (r.status === "running" ? "Working on your reply..." : r.error || "No details recorded yet."))}</div>` +
-    `${r.error ? `<div class="live-run-err">${esc(r.error)}</div>` : ""}`;
+    `${r.error ? `<div class="live-run-err">${esc(r.error)}</div>` : ""}` +
+    `${r.status === "completed" && r.outputText?.trim() && handoffModels(r).length ? `<button class="btn-sec btn-sm run-handoff" type="button" data-act="run-handoff" data-id="${esc(r.id)}">Continue with another model</button>` : ""}`;
 }
 
 function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: boolean): HTMLElement {
-  const open = state.runExpanded[r.id] ?? (r.status === "running");
+  const open = state.runExpanded[r.id] ?? (r.status === "running" || showDetailedSteps());
   const card = existing ?? document.createElement("div");
   card.className = `live-run-card ${open ? "open" : ""}`;
   card.dataset.runId = r.id;
@@ -127,7 +151,7 @@ function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: b
   if (!existing) {
     card.innerHTML = `<div class="live-run-head">
         <button class="live-run-toggle" data-act="toggle-run" data-id="${esc(r.id)}" aria-expanded="${open}">
-          <span class="arrow" aria-hidden="true">&#8627;</span>
+          ${icon("chevr", 13, "arrow")}
           <span class="ell" data-run-summary="${esc(r.id)}">${esc(runSummaryText(r))}</span>
         </button>
         <div class="live-run-meta">${runMetaHtml(r)}</div>
@@ -156,6 +180,51 @@ function htmlNodes(html: string): Node[] {
   return Array.from(tpl.content.childNodes);
 }
 
+// A saved card is the canonical, masked version of a finished session.
+// Project its turns into the timeline without creating more chat messages.
+function conversationWithVoice(messages: Message[]): Message[] {
+  const cards = new Set<string>();
+  const turns = new Set<string>();
+  const inline: Message[] = [];
+  for (const message of messages) {
+    const meta = message.meta;
+    const turnId = meta?.voiceTurnId ?? (message.kind === "voice_turn" && meta?.turnId);
+    if (turnId) turns.add(JSON.stringify([meta?.voiceSessionId ?? meta?.sessionId, message.role, turnId]));
+    if (message.kind !== "voice_transcript") continue;
+    const card: VoiceTranscriptCard | undefined = meta?.transcriptCard;
+    if (!card?.sessionId || !Array.isArray(card.turns)) continue;
+    cards.add(card.sessionId);
+    card.turns.forEach((turn, index) => {
+      if (!turn.text || !["user", "assistant"].includes(turn.role)) return;
+      const turnId = turn.turnId || String(index);
+      inline.push({ id: `voice-${card.sessionId}-${turn.role}-${turnId}`, kind: "voice_turn",
+        threadId: message.threadId, role: turn.role, content: turn.text,
+        createdAt: turn.timestamp || card.startedAt || message.createdAt,
+        meta: { sessionId: card.sessionId, turnId } });
+    });
+  }
+  for (const row of liveVoiceMessages()) if (!cards.has(row.meta?.sessionId)) inline.push(row);
+  for (const row of inline) {
+    const key = JSON.stringify([row.meta?.sessionId, row.role, row.meta?.turnId]);
+    if (!turns.has(key)) { messages.push(row); turns.add(key); }
+  }
+  return messages;
+}
+
+function updateVoiceLines(): void {
+  const col = document.getElementById("thread-col");
+  if (!col) return;
+  const rows = liveVoiceMessages();
+  // Leave running code, selections and keyboard focus intact between partials.
+  const last = rows.at(-1);
+  const partial = last?.meta?.interim && col.querySelector<HTMLElement>(`[data-interim="true"][data-voice-line="${CSS.escape(last.id)}"] [data-voice-words]`);
+  if (!partial) { renderThread(); return; }
+  const scroll = col.parentElement!;
+  const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+  partial.textContent = last!.content;
+  if (nearBottom) scroll.scrollTop = scroll.scrollHeight;
+}
+
 export function renderThread(): void {
   const col = document.getElementById("thread-col");
   if (!col) return;
@@ -166,8 +235,9 @@ export function renderThread(): void {
   const seenVt = new Set<string>();
   const seenVd = new Set<string>();
   const raw = [...state.messages, ...state.notes].filter((m) => {
+    if (m.kind?.startsWith("voice_") && m.threadId && m.threadId !== state.threadId) return false;
     if (m.kind === "voice_transcript") {
-      const sid = m.meta?.transcriptCard?.sessionId ?? m.id;
+      const sid = m.meta?.transcriptCard?.sessionId ?? m.meta?.sessionId ?? m.id;
       if (seenVt.has(sid)) return false;
       seenVt.add(sid); return true;
     }
@@ -179,15 +249,35 @@ export function renderThread(): void {
     }
     return true;
   });
-  const all = raw.sort((a, b) => (Date.parse(a.createdAt ?? "") || 0) - (Date.parse(b.createdAt ?? "") || 0));
+  const rank = (m: Message) => m.kind === "voice_divider" ? (m.meta?.phase === "stop" || m.meta?.event === "stop" || /^Stopped/i.test(m.content) ? 2 : -1)
+    : m.kind === "voice_transcript" ? 3 : 0;
+  const all = conversationWithVoice(raw).sort((a, b) =>
+    (Date.parse(a.createdAt ?? "") || 0) - (Date.parse(b.createdAt ?? "") || 0) || rank(a) - rank(b));
   const runs = state.runs;
   const primaryId = [...runs].reverse().find((r) => r.status === "running")?.id ?? runs[runs.length - 1]?.id ?? "";
   const placed = new Set<string>();
   const nodes: Node[] = [];
+  const authored = new Set(state.messages);
   for (const m of all) {
-    const before = runs.filter((r) => r.finalMessageId && r.finalMessageId === m.id && !placed.has(r.id));
+    const before = runs.filter((r) => !placed.has(r.id) && (r.finalMessageId === m.id ||
+      (m.kind === "voice_turn" && Date.parse(r.startedAt ?? "") <= Date.parse(m.createdAt ?? ""))));
     for (const r of before) { placed.add(r.id); nodes.push(runCardEl(existingCards.get(r.id), r, r.id === primaryId)); }
-    nodes.push(...htmlNodes(msgHtml(m)));
+    const parts = htmlNodes(msgHtml(m));
+    // Bind only saved author messages, never a live delta, tool trace, voice
+    // transcript or locally optimistic post that lacks a stable message ID.
+    if (authored.has(m) && m.id && !m.id.startsWith("local-") && (!m.threadId || m.threadId === state.threadId)
+        && (m.role === "assistant" || m.role === "user") && (m.kind === "chat" || m.kind === "plan")) {
+      const row = parts.find(n => n instanceof HTMLElement) as HTMLElement | undefined;
+      const text = row?.matches(".lead-text") ? row : row?.querySelector<HTMLElement>(".user-bubble");
+      if (text) {
+        text.dataset.replySource = m.id;
+        text.tabIndex = 0;
+        text.translate = false;
+        text.setAttribute("aria-keyshortcuts", "Enter");
+        text.setAttribute("aria-description", translated("Select a passage or press Enter to reply to this message."));
+      }
+    }
+    nodes.push(...parts);
   }
   const trailing = runs.filter((r) => !placed.has(r.id));
   for (const r of trailing) nodes.push(runCardEl(existingCards.get(r.id), r, r.id === primaryId));
@@ -198,11 +288,10 @@ export function renderThread(): void {
   if (t) {
     const head = document.getElementById("th-title");
     if (head) head.innerHTML = headTitle();
-    const gearBadge = document.querySelector<HTMLElement>(".thread-head .gear-badge");
-    if (gearBadge) gearBadge.textContent = t.gear;
     const pinBtn = document.querySelector<HTMLElement>('.thread-head [data-act="pin-thread"]');
     if (pinBtn) {
       const pinLbl = `${t.pinned ? "Unpin" : "Pin"} this chat`;
+      pinBtn.querySelector("span")!.textContent = t.pinned ? "Unpin" : "Pin";
       pinBtn.classList.toggle("on", !!t.pinned);
       pinBtn.setAttribute("aria-pressed", String(!!t.pinned));
       pinBtn.setAttribute("title", pinLbl);
@@ -211,6 +300,7 @@ export function renderThread(): void {
     const archBtn = document.querySelector<HTMLElement>('.thread-head [data-act="archive-thread"]');
     if (archBtn) {
       const archLbl = `${t.archived ? "Restore" : "Archive"} this chat`;
+      archBtn.querySelector("span")!.textContent = t.archived ? "Restore" : "Archive";
       archBtn.classList.toggle("on", !!t.archived);
       archBtn.setAttribute("aria-pressed", String(!!t.archived));
       archBtn.setAttribute("title", archLbl);
@@ -219,11 +309,37 @@ export function renderThread(): void {
   }
 }
 
+// Only real chats enter this window's history. A blank draft is never recreated in
+// another project when navigating between previously opened conversations.
+const visited: string[] = [];
+let position = -1;
+function recordVisit(id: string): void {
+  if (visited[position] === id) return;
+  visited.splice(position + 1, Infinity, id);
+  if (visited.length > 80) visited.shift();
+  position = visited.length - 1;
+}
+function historyIndex(direction: number): number {
+  if (!state.threadId && direction > 0) return -1;
+  const start = state.threadId ? position + direction : position;
+  for (let index = start; index >= 0 && index < visited.length; index += direction) {
+    if (visited[index] !== state.threadId && state.threads.some(t => t.id === visited[index])) return index;
+  }
+  return -1;
+}
+function arrows(): string {
+  return `<div class="chat-history">${[-1, 1].map(direction => {
+    const index = historyIndex(direction);
+    const title = direction < 0 ? "Previous chat" : "Next chat";
+    const target = state.threads.find(t => t.id === visited[index]);
+    return `<button type="button" class="wb-btn" data-act="chat-history" data-direction="${direction}" aria-label="${title}" title="${esc(target ? title + " · " + target.title : title)}" ${index < 0 ? "disabled" : ""}>${icon(direction < 0 ? "back" : "forward", 15)}</button>`;
+  }).join("")}</div>`;
+}
+
 function headTitle(): string {
   const t = activeThread(); const p = activeProject();
-  if (!t) return "";
-  const wt = t.worktree && t.worktree !== "main" ? `<span class="th-sub ell">· Safe copy: ${esc(t.worktree)}</span>` : "";
-  return `${icon("folder", 14)}<span class="ell">${esc(t.title)}</span><span class="th-sub ell">· ${esc(p?.name ?? "No project")}</span>${wt}`;
+  return `${p ? `<span class="th-sub ell" title="${esc(p.name)}">${esc(p.name)}</span><span class="th-slash" aria-hidden="true">/</span>` : ""}
+    <span class="ell" title="${esc(t?.title || "New Chat")}">${esc(t?.title || "New Chat")}</span>`;
 }
 
 function quickPillsHtml(): string {
@@ -246,37 +362,65 @@ function quickPillsHtml(): string {
 export function renderCenter(): void {
   const r = root();
   const comp = composerEl();
+  const layer = document.getElementById("settings-layer")!;
+  const settingsOpen = state.view === "settings" || state.view === "extensions";
+  document.querySelectorAll<HTMLElement>("#app > .winbar, #app > .workspace").forEach(el => { el.inert = settingsOpen; });
+  if (settingsOpen) {
+    if (layer.hidden) {
+      // Preserve the current conversation, scroll position and draft behind the dialog.
+      r.querySelector("#page")?.removeAttribute("id");
+      layer.innerHTML = `<div class="page-scroll" id="page" role="dialog" aria-modal="true" aria-label="Settings"></div>`;
+      layer.hidden = false;
+    }
+    const surface = layer.firstElementChild as HTMLElement;
+    surface.setAttribute("aria-label", state.view === "extensions" ? "Extensions" : "Settings");
+    if (state.view === "extensions") renderExtensions(surface);
+    else renderSettings(surface);
+    return;
+  }
+  const restoreScroll = !layer.hidden ? document.getElementById("thread-scroll")?.scrollTop : undefined;
+  if (!layer.hidden) {
+    layer.hidden = true;
+    layer.replaceChildren();
+  }
   document.body.classList.toggle("no-rp", state.view !== "chat");
   if (state.view !== "chat") {
     comp.remove();
     r.innerHTML = `<div class="page-scroll" id="page"></div>`;
     const page = document.getElementById("page")!;
-    if (state.view === "settings") renderSettings(page); else if (state.view === "extensions") renderExtensions(page); else renderSchedules(page);
+    renderSchedules(page);
     return;
   }
   const bigArt = ox.big ? selected() : null;
   if (bigArt) { comp.remove(); r.innerHTML = bigHtml(bigArt); requestAnimationFrame(() => fitAll(r)); return; }
   const t = activeThread();
   if (!t) {
-    r.innerHTML = `<div class="center-void"><div class="hero-lockup">${markSvg(32, "hero-glyph")}
+    r.innerHTML = `<div class="thread-head">${arrows()}<div class="th-title" id="th-title">${headTitle()}</div></div><div class="center-void"><div class="hero-lockup">${markSvg(32, "hero-glyph")}
       <h1 class="hero-title">What should we build today?</h1>
-      <div class="hero-hint">${icon("monitor", 14)}<span>Everything runs on your computer. No cloud account needed.</span></div></div>
+      <div class="hero-hint">${icon("monitor", 14)}<span>Choose a project or start a chat without one.</span></div></div>
       <div id="comp-host" class="comp-host" style="width:100%;display:flex;justify-content:center"></div>
       <div id="quick-pills-host" style="width:100%;display:flex;justify-content:center">${quickPillsHtml()}</div>
       <div class="hero-keys" aria-hidden="true"><span><kbd>/</kbd> quick actions</span><span><kbd>@</kbd> files</span><span><kbd>!</kbd> terminal command</span><span><kbd>Ctrl+K</kbd> search</span></div></div>`;
     document.getElementById("comp-host")!.appendChild(comp);
   } else {
-    r.innerHTML = `<div class="thread-head"><div class="th-title" id="th-title">${headTitle()}</div>
-      <div class="wb-right" style="gap:2px"><span class="gear-badge">${esc(t.gear)}</span>
-        <button class="wb-btn ${t.pinned ? "on" : ""}" data-act="pin-thread" aria-pressed="${!!t.pinned}" title="${t.pinned ? "Unpin" : "Pin"} this chat" aria-label="${t.pinned ? "Unpin" : "Pin"} this chat">${icon("pin", 14)}</button>
-        <button class="wb-btn" data-act="rename-thread" title="Rename conversation" aria-label="Rename conversation">${icon("edit", 14)}</button>
-        <button class="wb-btn ${t.archived ? "on" : ""}" data-act="archive-thread" aria-pressed="${!!t.archived}" title="${t.archived ? "Restore" : "Archive"} this chat" aria-label="${t.archived ? "Restore" : "Archive"} this chat">${icon("archive", 14)}</button>
-        <button class="wb-btn danger" data-act="delete-thread" title="Delete conversation" aria-label="Delete conversation">${icon("trash", 14)}</button></div></div>
+    recordVisit(t.id);
+    r.innerHTML = `<div class="thread-head">${arrows()}<div class="th-title" id="th-title">${headTitle()}</div>
+      <details class="chat-options">
+        <summary class="wb-btn" aria-label="Conversation options" title="Conversation options">${icon("more", 17)}</summary>
+        <div class="chat-actions">
+          <button class="wb-btn ${t.pinned ? "on" : ""}" data-act="pin-thread" aria-pressed="${!!t.pinned}" aria-label="${t.pinned ? "Unpin" : "Pin"} this chat">${icon("pin", 16)}<span>${t.pinned ? "Unpin" : "Pin"}</span></button>
+          <button class="wb-btn" data-act="rename-thread" aria-label="Rename conversation">${icon("edit", 16)}<span>Rename</span></button>
+          <button class="wb-btn ${t.archived ? "on" : ""}" data-act="archive-thread" aria-pressed="${!!t.archived}" aria-label="${t.archived ? "Restore" : "Archive"} this chat">${icon("archive", 16)}<span>${t.archived ? "Restore" : "Archive"}</span></button>
+          <button class="wb-btn danger" data-act="delete-thread" aria-label="Delete conversation">${icon("trash", 16)}<span>Delete</span></button>
+        </div>
+      </details>
+      ${t.projectId && t.projectId !== "default" ? `<span class="thread-branch" title="${esc(t.worktree && t.worktree !== "main" ? "Safe copy · " + t.worktree : "Main folder")}">${icon("branch", 16)}<span class="ell">${esc(t.worktree || "main")}</span></span>` : ""}
+    </div>
       <div class="thread-scroll" id="thread-scroll"><div class="thread-col" id="thread-col"></div></div>
       <div class="thread-dock" id="comp-host"></div>`;
     document.getElementById("comp-host")!.appendChild(comp);
     renderThread();
-    const sc = document.getElementById("thread-scroll")!; sc.scrollTop = sc.scrollHeight;
+    const sc = document.getElementById("thread-scroll")!; sc.scrollTop = restoreScroll ?? sc.scrollHeight;
   }
   renderComposer();
 }
@@ -285,10 +429,38 @@ export function initCenter(): void {
   const comp = buildComposer();
   void comp;
   on("nav", renderCenter);
+  acts["chat-history"] = async (button) => {
+    const index = historyIndex(button.dataset.direction === "-1" ? -1 : 1);
+    if (index < 0) return;
+    const previous = position;
+    position = index;
+    const id = visited[index];
+    const navigation = openThread(id);
+    if (state.threadId !== id) position = previous;
+    await navigation;
+  };
+  const openOptions = () => root().querySelector<HTMLDetailsElement>(".chat-options[open]");
+  document.addEventListener("click", (event) => {
+    const options = openOptions();
+    if (!options || (event.target as Element).closest(".chat-options summary")) return;
+    options.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    const options = openOptions();
+    if (event.key !== "Escape" || !options) return;
+    event.preventDefault();
+    options.open = false;
+    options.querySelector("summary")?.focus();
+  });
   on("thread", renderThread);
+  on("voice-lines", updateVoiceLines);
   on("projects", () => {
     const host = document.getElementById("quick-pills-host");
-    if (host && state.view === "chat" && !activeThread()) host.innerHTML = quickPillsHtml();
+    if (host && state.view === "chat" && !activeThread()) {
+      host.innerHTML = quickPillsHtml();
+      const title = document.getElementById("th-title");
+      if (title) title.innerHTML = headTitle();
+    }
   });
   on("outputs", () => { if (ox.big) renderCenter(); });
   acts["quick-pick-folder"] = async () => {
@@ -297,10 +469,7 @@ export function initCenter(): void {
     if (!p) return;
     const n = p.split(/[\\/]/).filter(Boolean).pop() || "project";
     try {
-      const res = await post<{ project: { id: string } }>("/api/projects", { name: n, path: p });
-      await loadProjects();
-      await selectProject(res.project.id);
-      toast(`Added ${n}.`);
+      await openRegisteredFolder(n, p);
     } catch (e) {
       toast((e as Error).message || "Could not add that folder.", true);
     }
@@ -308,8 +477,9 @@ export function initCenter(): void {
   acts["quick-prompt"] = (b) => {
     const prompt = b.dataset.prompt || "";
     if (!prompt) return;
-    setDraft(prompt);
-    void submit();
+    const current = document.querySelector<HTMLTextAreaElement>("#prompt")?.value ?? "";
+    setDraft(current ? `${current}\n\n${prompt}` : prompt);
+    focusPrompt();
   };
   window.addEventListener("blur", () => { windowFocusedAt = Number.MAX_SAFE_INTEGER; });
   window.addEventListener("focus", () => { windowFocusedAt = Date.now(); });
@@ -340,22 +510,27 @@ export function initCenter(): void {
       toast((e as Error).message, true);
     }
   };
+  acts["run-handoff"] = (button) => {
+    const run = state.runs.find((entry) => entry.id === button.dataset.id);
+    if (run && run.status === "completed") openRunHandoff(run);
+  };
   acts["rename-thread"] = async () => { const t = activeThread(); if (!t) return; const n = await askText("Rename conversation", "New name", { value: t.title, okLabel: "Save" }); if (n) await patchThread(t.id, { title: n }); renderCenter(); };
   acts["delete-thread"] = async () => { const t = activeThread(); if (!t) return; if (await confirmBox("Delete conversation?", `Delete "${t.title}" permanently from this device? Your project files stay untouched.`, "Delete")) await deleteThread(t.id); };
-  acts["open-outputs"] = () => { state.rpTab = "outputs"; state.rpOpen = true; document.body.classList.remove("rp-closed"); emit("nav", "rp"); };
-  acts["show-changes"] = () => { state.rpTab = "changes"; state.rpOpen = true; document.body.classList.remove("rp-closed"); emit("nav", "rp"); };
+  acts["open-outputs"] = () => openReviewWorkspace(state.threadId ?? undefined);
+  acts["show-changes"] = () => showPanel("changes");
   acts["review-act"] = async (b) => {
     // Window-focus protection: the click that brings the window back to the front must never approve anything.
     if (Date.now() - windowFocusedAt < 700) { toast("Click again to confirm. That click only brought the window forward."); return; }
     const action = b.dataset.action!; const id = b.dataset.tri || "";
+    const reviewToken = b.closest<HTMLElement>("[data-review-token]")?.dataset.reviewToken || undefined;
     if (!id) { toast("Open the Work tab to answer this one.", true); state.rpTab = "work"; state.rpOpen = true; emit("rp", "nav"); return; }
     let note = "";
     if (action === "request_changes") { const n = await askText("What should change?", "Describe what needs to change", { multiline: true, okLabel: "Send back" }); if (!n) return; note = n; }
     try {
-      await post(`/api/work/triage/${id}/action`, { action, note });
-      toast(action === "approve" ? "Approved and applied." : action === "reject" ? "Rejected." : "Sent back with your note.");
+      await post(`/api/work/triage/${id}/action`, { action, note, reviewToken });
+      toast(action === "approve" ? "Approved." : action === "reject" ? "Rejected." : "Sent back with your note.");
       await loadWork(); await loadThreads(); if (state.threadId) await refreshThread(state.threadId);
-    } catch (e) { toast((e as Error).message, true); }
+    } catch (e) { toast((e as Error).message, true); await loadWork(); }
   };
 }
 

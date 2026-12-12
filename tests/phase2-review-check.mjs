@@ -333,6 +333,7 @@ async function main() {
     // 3. Artifact decisions: changes_requested (note required), rejected, approved
     logStep("3/6 Testing POST /api/artifacts/:id/decision...");
     const emptyChangesRes = await apiJson(baseUrl, "POST", `/api/artifacts/${artifactId}/decision`, {
+      expectedVersion: 1,
       decision: "changes_requested",
       note: "",
       threadId,
@@ -340,6 +341,7 @@ async function main() {
     assert.equal(emptyChangesRes.status, 400, "changes_requested without note must return 400");
 
     const changesRes = await apiJson(baseUrl, "POST", `/api/artifacts/${artifactId}/decision`, {
+      expectedVersion: 1,
       decision: "changes_requested",
       note: "Apply pin #1 and #2 fixes",
       threadId,
@@ -348,6 +350,7 @@ async function main() {
     assert.equal(changesRes.json.artifact.status, "changes_requested");
 
     const approveRes = await apiJson(baseUrl, "POST", `/api/artifacts/${artifactId}/decision`, {
+      expectedVersion: 1,
       decision: "approved",
       note: "Looks crisp on desktop and phone",
       threadId,

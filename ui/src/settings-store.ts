@@ -22,7 +22,7 @@ export function readKey(obj: any, key: string): unknown {
   return cur;
 }
 
-const localKey = (scope: Scope) => `vc.layer.${scope}.${scope === "global" ? "-" : state.projectId ?? "-"}`;
+const localKey = (scope: Scope) => `vc.demo.layer.${scope}.${scope === "global" ? "-" : state.projectId ?? "-"}`;
 const localLayer = (scope: Scope): Flat => lsGet<Flat>(localKey(scope), {});
 
 export const scopeAllowed = (def: SettingDef, scope: Scope) => def.scopes.includes(scope);
@@ -67,22 +67,45 @@ export function effectiveByKey(key: string): unknown {
   return d ? effectiveOf(d).value : undefined;
 }
 
-export async function loadSettings(): Promise<void> {
-  try {
-    const r = await get<any>(`/api/settings${q({ project_id: state.projectId })}`);
-    sdata.effective = r.effective ?? {};
-    sdata.layers = { global: r.layers?.global ?? {}, project: r.layers?.project ?? {}, local: r.layers?.local ?? {} };
-    sdata.provenance = r.provenance ?? {};
-    sdata.fromServer = true;
-  } catch {
-    sdata.layers = { global: localLayer("global"), project: localLayer("project"), local: localLayer("local") };
-    sdata.effective = {}; sdata.provenance = {}; sdata.fromServer = false;
-  }
-  emit("settings");
+let requestVersion = 0;
+let loadedProject: string | null | undefined;
+let pendingWrite = Promise.resolve();
+export const settingsReady = () => loadedProject === state.projectId && (sdata.fromServer || state.demo);
+
+function applySettings(r: any) {
+  sdata.effective = r.effective;
+  sdata.layers = { global: r.layers.global ?? {}, project: r.layers.project ?? {}, local: r.layers.local ?? {} };
+  sdata.provenance = r.provenance ?? {};
+  sdata.fromServer = true;
+  loadedProject = state.projectId;
 }
 
-function setFlat(layer: Flat, key: string, value: unknown) {
-  if (value === null) delete layer[key]; else layer[key] = value;
+export async function loadSettings(): Promise<void> {
+  const projectId = state.projectId;
+  const version = ++requestVersion;
+  if (loadedProject !== projectId) {
+    loadedProject = undefined;
+    sdata.layers = { global: {}, project: {}, local: {} };
+    sdata.effective = {}; sdata.provenance = {}; sdata.fromServer = false;
+    emit("settings");
+  }
+  await pendingWrite;
+  if (version !== requestVersion || projectId !== state.projectId) return;
+  if (state.demo) {
+    sdata.layers = { global: localLayer("global"), project: localLayer("project"), local: localLayer("local") };
+    loadedProject = projectId;
+  } else {
+    try {
+      const r = await get<any>(`/api/settings${q({ project_id: projectId })}`);
+      if (version !== requestVersion || projectId !== state.projectId) return;
+      if (!r?.effective || !r.layers || (r.projectId ?? null) !== projectId) throw new Error("Unexpected settings response.");
+      applySettings(r);
+    } catch {
+      if (version !== requestVersion || projectId !== state.projectId) return;
+      loadedProject = undefined;
+    }
+  }
+  emit("settings");
 }
 
 export async function saveSetting(scope: Scope, key: string, value: unknown): Promise<boolean> {
@@ -90,8 +113,7 @@ export async function saveSetting(scope: Scope, key: string, value: unknown): Pr
 }
 
 export async function resetSetting(scope: Scope, key: string): Promise<boolean> {
-  if (scope === "global") return false;
-  return saveSettingsBatch(scope, { [key]: null }, "Reset to All projects default");
+  return saveSettingsBatch(scope, { [key]: null }, `Removed override from ${scopeLabel(scope)}`);
 }
 
 export async function saveSettingsBatch(
@@ -100,66 +122,77 @@ export async function saveSettingsBatch(
   customToast?: string,
 ): Promise<boolean> {
   const keys = Object.keys(values);
-  if (!keys.length) return false;
-  for (const key of keys) {
-    if (!PARITY_SETTINGS.some((s) => s.key === key)) return false;
+  const projectId = state.projectId;
+  if (!keys.length || !keys.every((key) => PARITY_SETTINGS.some((s) => s.key === key && scopeAllowed(s, scope)))) {
+    toast("Choose a supported scope for this setting.", true);
+    return false;
   }
-  if (needsProject(scope) && !state.projectId) {
+  if (needsProject(scope) && !projectId) {
     toast("Open a project folder first to customize settings for a single project.", true);
     return false;
   }
-  const prior = JSON.parse(JSON.stringify(sdata.layers[scope] ?? {}));
-  try {
-    const r = await put<any>(`/api/settings/${scope}`, { projectId: state.projectId, values });
-    if (r && r.effective) {
-      sdata.effective = r.effective;
-      sdata.layers = { global: r.layers?.global ?? sdata.layers.global, project: r.layers?.project ?? sdata.layers.project, local: r.layers?.local ?? sdata.layers.local };
-      sdata.provenance = r.provenance ?? {};
-      sdata.fromServer = true;
-    } else {
-      // engine acknowledged without returning the merged view (demo): keep a local copy so the screen stays honest
-      const flat = { ...localLayer(scope) };
-      const lay = { ...(sdata.layers[scope] ?? {}) } as Flat;
-      for (const [key, value] of Object.entries(values)) {
-        setFlat(flat, key, value);
-        setFlat(lay, key, value);
-      }
-      lsSet(localKey(scope), flat);
-      sdata.layers[scope] = lay;
-      sdata.fromServer = false;
-    }
-    for (const key of keys) mirrorToShell(key);
-    emit("settings");
-    toast(customToast ?? `Saved to ${scopeLabel(scope)}`);
-    return true;
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 0) {
-      const flat = { ...localLayer(scope) };
-      const lay = { ...(sdata.layers[scope] ?? {}) } as Flat;
-      for (const [key, value] of Object.entries(values)) {
-        setFlat(flat, key, value);
-        setFlat(lay, key, value);
-      }
-      lsSet(localKey(scope), flat);
-      sdata.layers[scope] = lay;
-      sdata.fromServer = false;
-      for (const key of keys) mirrorToShell(key);
-      emit("settings");
-      toast(`Saved on this PC (${scopeLabel(scope)}). It will sync when the engine is running.`, true);
-      return true;
-    }
-    sdata.layers[scope] = prior;
-    emit("settings");
-    toast(e instanceof Error ? e.message : "Could not save that setting.", true);
+  if (!settingsReady()) {
+    toast("Settings are unavailable. Reload them before editing.", true);
     return false;
   }
+
+  // Serialize edits to a shared layer. A delayed response belongs to the original project.
+  const layerAtEdit = sdata.layers[scope];
+  const save = pendingWrite.then(async () => {
+    try {
+      if (state.demo) {
+        if (state.projectId !== projectId) return false;
+        const flat = { ...localLayer(scope) };
+        for (const [key, value] of Object.entries(values)) {
+          if (value === null) delete flat[key]; else flat[key] = value;
+        }
+        lsSet(localKey(scope), flat);
+        sdata.layers[scope] = flat;
+      } else {
+        const patch = { ...values };
+        if (values.env && typeof values.env === "object") {
+          // The API patches this map by name. Omitting a deleted key would leave it on disk.
+          const entries = { ...values.env as Flat };
+          const layer = loadedProject === projectId ? sdata.layers[scope] : layerAtEdit;
+          for (const name of Object.keys(readKey(layer, "env") ?? {})) {
+            if (!Object.hasOwn(entries, name)) entries[name] = null;
+          }
+          patch.env = entries;
+        }
+        const r = await put<any>(`/api/settings/${scope}`, { projectId, values: patch });
+        if (!r?.effective || !r.layers || (r.projectId ?? null) !== projectId) throw new Error("Could not confirm the saved settings.");
+        if (projectId !== state.projectId || loadedProject !== projectId) return true;
+        ++requestVersion;
+        applySettings(r);
+      }
+      for (const key of keys) mirrorToShell(key);
+      emit("settings");
+      const overridden = keys.some((key) => values[key] !== null &&
+        PARITY_SETTINGS.find((d) => d.key === key)?.mergeStrategy === "override" &&
+        readKey(sdata.effective, key) !== values[key]);
+      toast(state.demo ? "Updated demo settings." : overridden
+        ? `Saved to ${scopeLabel(scope)}. A higher priority setting still applies.`
+        : customToast ?? `Saved to ${scopeLabel(scope)}`);
+      return true;
+    } catch (e) {
+      if (projectId === state.projectId) {
+        emit("settings");
+        toast(e instanceof ApiError && e.status === 0
+          ? "Could not confirm the change. Reconnect and reload settings."
+          : e instanceof Error ? e.message : "Could not save that setting.", true);
+      }
+      return false;
+    }
+  });
+  pendingWrite = save.then(() => {});
+  return save;
 }
 
 // a few settings change the shell itself right away
 function mirrorToShell(key: string): void {
   if (key === "workspaceDensity") applyDensity();
   if (key === "keepAwake") void applyKeepAwake(effectiveByKey("keepAwake") === true).then(() => void loadCaps());
-  if (key === "shieldMode" || key === "model" || key === "effort") {
+  if (!state.threadId && (key === "shieldMode" || key === "model" || key === "effort")) {
     const v = effectiveByKey(key) as string;
     if (key === "shieldMode" && v) state.shield = v as any;
     if (key === "model" && v) state.model = v;

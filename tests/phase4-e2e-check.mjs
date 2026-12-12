@@ -305,7 +305,7 @@ async function main() {
       baseUrl,
       "POST",
       `/api/companion/triage/${triageId}/action`,
-      { action: "approve", note: "Approved from phone" },
+      { action: "approve", note: "Approved from phone", reviewToken: overview.json.needsOk.find(i => i.id === triageId).reviewToken },
       authHeaders
     );
     assert.equal(approveRes.status, 200, `companion triage approve failed: ${approveRes.text}`);

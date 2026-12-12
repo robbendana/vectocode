@@ -2,6 +2,8 @@
 
 Open-source, local-first, harness-agnostic coding workbench (MIT). Runs locally on any user's machine with zero required cloud hosting or Docker, plugging into the user's own signed-in CLI subscriptions, API keys, or local models.
 
+Start with [the master specification](docs/MASTER-SPEC.md) for the current product decisions, implementation order, and links to the detailed designs.
+
 ## Core Rules
 - Keep answers short and in plain, everyday English (zero code jargon when talking to Rob).
 - Rust first for the core engine, Git worktrees, settings, keychain vault, PTY terminal, and CLI adapters; keep the desktop/browser UI layer thin.

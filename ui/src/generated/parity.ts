@@ -794,16 +794,23 @@ export const PARITY_COMMANDS: CommandDef[] = [
   "aliases": [],
   "category": "Execution Modes & Strategy",
   "args": "",
-  "description": "Switch to Quick single-pass execution in active worktree."
+  "description": "Choose Quick for a direct answer or edit"
  },
  {
   "name": "/flow",
+  "aliases": [],
+  "category": "Execution Modes & Strategy",
+  "args": "",
+  "description": "Choose VectoFlow to plan before building"
+ },
+ {
+  "name": "/orchestrator",
   "aliases": [
-   "/orchestrator"
+   "/orch"
   ],
   "category": "Execution Modes & Strategy",
   "args": "",
-  "description": "Activate VectoFlow two-phase Planner then Executor mode."
+  "description": "Choose Orchestrator to plan, build and check"
  },
  {
   "name": "/hive",
@@ -811,29 +818,29 @@ export const PARITY_COMMANDS: CommandDef[] = [
    "/swarm"
   ],
   "category": "Execution Modes & Strategy",
-  "args": "[task]",
-  "description": "Activate VectoHive parallel multi-AI team board with isolated worktrees."
+  "args": "[brief]",
+  "description": "Choose VectoHive and optionally post a team brief"
  },
  {
   "name": "/plan",
   "aliases": [],
   "category": "Execution Modes & Strategy",
   "args": "[task]",
-  "description": "Switch to read-only research and write a structured implementation plan for review."
+  "description": "Select Plan permissions and prepare a checklist"
  },
  {
   "name": "/goal",
   "aliases": [],
   "category": "Execution Modes & Strategy",
   "args": "<objective>",
-  "description": "Run a verified multi-step loop until completion criteria pass."
+  "description": "Prepare a goal checklist for VectoFlow"
  },
  {
   "name": "/boost",
   "aliases": [],
   "category": "Execution Modes & Strategy",
-  "args": "<task>",
-  "description": "Enable maximum verification depth and multi-angle review for complex changes."
+  "args": "[task]",
+  "description": "Request maximum effort in this chat"
  },
  {
   "name": "/grill",
@@ -842,28 +849,28 @@ export const PARITY_COMMANDS: CommandDef[] = [
   ],
   "category": "Execution Modes & Strategy",
   "args": "[idea]",
-  "description": "Run a structured one-question-at-a-time spec interview before building."
+  "description": "Get three questions to clarify an idea"
  },
  {
   "name": "/compact",
   "aliases": [],
   "category": "Context, Memory & Auto-Compacting",
   "args": "[focus]",
-  "description": "Compress thread history into a recovery checkpoint while keeping active plan and rules."
+  "description": "Save a context checkpoint and update estimated usage"
  },
  {
   "name": "/autocompact",
   "aliases": [],
   "category": "Context, Memory & Auto-Compacting",
-  "args": "[percent | tokens | off]",
-  "description": "Configure automatic context compaction threshold."
+  "args": "[percent | tokens | on | off]",
+  "description": "Show or set the threshold for context checkpoints"
  },
  {
   "name": "/context",
   "aliases": [],
   "category": "Context, Memory & Auto-Compacting",
   "args": "",
-  "description": "Show token breakdown across rules, memory, files, tools, chat, and remaining budget."
+  "description": "Inspect estimated context use for this chat"
  },
  {
   "name": "/clear",
@@ -872,7 +879,7 @@ export const PARITY_COMMANDS: CommandDef[] = [
   ],
   "category": "Context, Memory & Auto-Compacting",
   "args": "",
-  "description": "Start a clean thread in the active project workspace."
+  "description": "Start a fresh conversation in this project"
  },
  {
   "name": "/resume",
@@ -881,80 +888,80 @@ export const PARITY_COMMANDS: CommandDef[] = [
    "/conversation"
   ],
   "category": "Context, Memory & Auto-Compacting",
-  "args": "[id]",
-  "description": "Open thread picker or switch directly to a saved thread."
+  "args": "[id or title]",
+  "description": "Find a saved conversation in this project"
  },
  {
   "name": "/rename",
   "aliases": [],
   "category": "Context, Memory & Auto-Compacting",
   "args": "<title>",
-  "description": "Rename the active thread."
+  "description": "Rename the current conversation"
  },
  {
   "name": "/memory",
   "aliases": [],
   "category": "Context, Memory & Auto-Compacting",
   "args": "[note]",
-  "description": "Inspect or update project shared memory and autoMemoryEnabled notes."
+  "description": "Read project memory or append a note"
  },
  {
   "name": "/learn",
   "aliases": [],
   "category": "Context, Memory & Auto-Compacting",
-  "args": "[topic]",
-  "description": "Extract corrections and preferences from the session into project rules or a skill."
+  "args": "<note>",
+  "description": "Save a correction to project memory"
  },
  {
   "name": "/init",
   "aliases": [],
   "category": "Context, Memory & Auto-Compacting",
   "args": "",
-  "description": "Scan repo tech stack and generate starter AGENTS.md and .worktreeinclude suggestions."
+  "description": "Suggest starter rules for this project"
  },
  {
   "name": "/diff",
   "aliases": [],
-  "category": "Review, Safety Shield & Git Checkpoints",
+  "category": "Review, Permissions & Git Checkpoints",
   "args": "",
-  "description": "Open inline hunk diff view for the active worktree."
+  "description": "Open Changes for this worktree"
  },
  {
   "name": "/review",
   "aliases": [],
-  "category": "Review, Safety Shield & Git Checkpoints",
+  "category": "Review, Permissions & Git Checkpoints",
   "args": "",
-  "description": "Dispatch independent non-builder review on current worktree changes."
+  "description": "Ask for a human review in Needs attention"
  },
  {
   "name": "/rewind",
   "aliases": [],
-  "category": "Review, Safety Shield & Git Checkpoints",
-  "args": "[checkpoint_id]",
-  "description": "Restore files and thread state to an earlier checkpoint."
+  "category": "Review, Permissions & Git Checkpoints",
+  "args": "[checkpoint_id] [--confirm]",
+  "description": "List checkpoints or review a file restore"
  },
  {
   "name": "/shield",
   "aliases": [
    "/permissions"
   ],
-  "category": "Review, Safety Shield & Git Checkpoints",
-  "args": "[Guarded|Balanced|Full Auto|Plan]",
-  "description": "Switch Safety Shield mode or open permission rules."
+  "category": "Review, Permissions & Git Checkpoints",
+  "args": "[Careful|Balanced|Full Auto|Plan only]",
+  "description": "View permissions or change them for this chat"
  },
  {
   "name": "/model",
   "aliases": [],
   "category": "Models, Live Subscription Quota & Diagnostics",
   "args": "[provider:name]",
-  "description": "Switch active model or inspect available provider models."
+  "description": "View or change the model for this chat"
  },
  {
   "name": "/effort",
   "aliases": [],
   "category": "Models, Live Subscription Quota & Diagnostics",
   "args": "[low|medium|high|max]",
-  "description": "Set reasoning effort depth."
+  "description": "View or change the effort requested for this chat"
  },
  {
   "name": "/usage",
@@ -963,90 +970,90 @@ export const PARITY_COMMANDS: CommandDef[] = [
   ],
   "category": "Models, Live Subscription Quota & Diagnostics",
   "args": "",
-  "description": "Show live 3-plan subscription quota meters and BYOK spend."
+  "description": "Show usage reported by your providers"
  },
  {
   "name": "/status",
   "aliases": [],
   "category": "Models, Live Subscription Quota & Diagnostics",
   "args": "",
-  "description": "Show active branch, worktree, running workers, RAM heavy-build slots, and context/quota summary."
+  "description": "Show current permissions, worktree and capacity"
  },
  {
   "name": "/doctor",
   "aliases": [],
   "category": "Models, Live Subscription Quota & Diagnostics",
   "args": "",
-  "description": "Run local diagnostics for CLIs, Git worktrees, keychain vault, .worktreeinclude, and hooks."
+  "description": "Check your local tools, project setup and vault"
  },
  {
   "name": "/changelog",
   "aliases": [],
   "category": "Models, Live Subscription Quota & Diagnostics",
   "args": "",
-  "description": "Show built-in VectoCode release notes."
+  "description": "Read the release notes for VectoCode"
  },
  {
   "name": "/voice",
   "aliases": [],
   "category": "Voice Coordinator, Browser & Automations",
-  "args": "[on|off|speaker|speed|duplex]",
-  "description": "Toggle or configure Voice Coordinator settings."
+  "args": "[status|on|off|speaker|speed|duplex]",
+  "description": "Open Live Voice settings or control a session"
  },
  {
   "name": "/browser",
   "aliases": [],
   "category": "Voice Coordinator, Browser & Automations",
-  "args": "<task>",
-  "description": "Run isolated local browser check against allowlisted preview URLs."
+  "args": "[address]",
+  "description": "Open Browser with an optional address to review"
  },
  {
   "name": "/schedule",
   "aliases": [],
   "category": "Voice Coordinator, Browser & Automations",
-  "args": "[list|create|pause|resume]",
-  "description": "Manage timezone-pinned CRON_TZ scheduled tasks."
+  "args": "[list|create|pause ID|resume ID]",
+  "description": "Open Schedules or manage a scheduled task"
  },
  {
   "name": "/loop",
   "aliases": [],
   "category": "Voice Coordinator, Browser & Automations",
-  "args": "<interval> <task>",
-  "description": "Create a recurring in-session monitoring or test task."
+  "args": "[interval task]",
+  "description": "Open Schedules or save a paused recurring task"
  },
  {
   "name": "/settings",
   "aliases": [],
   "category": "Extensibility & Settings",
   "args": "[section]",
-  "description": "Open Settings panel directly to a section."
+  "description": "Open a section of Settings"
  },
  {
   "name": "/mcp",
   "aliases": [],
   "category": "Extensibility & Settings",
   "args": "",
-  "description": "Inspect or manage MCP servers and CLI inheritance."
+  "description": "Open MCP tools in Extensions"
  },
  {
   "name": "/hooks",
   "aliases": [],
   "category": "Extensibility & Settings",
   "args": "",
-  "description": "Inspect or toggle lifecycle hooks and disableAllHooks."
+  "description": "Open lifecycle automations in Settings"
  },
  {
   "name": "/plugins",
   "aliases": [],
   "category": "Extensibility & Settings",
   "args": "",
-  "description": "List progressive-disclosure skills, rules, and plugins."
+  "description": "Open Plugins in Extensions"
  },
  {
   "name": "/agents",
   "aliases": [],
   "category": "Extensibility & Settings",
-  "args": "",
-  "description": "List or configure specialist VectoHive roles and provider pairings."
+  "args": "[auto|plan|resume|evidence]",
+  "description": "Inspect assignments or direct a team run"
  }
 ];

@@ -1,18 +1,21 @@
 import { esc, icon, $ } from "./dom";
-import { state, on, toast } from "./state";
+import { state, emit, on, toast } from "./state";
 import { get, post, put, del, q, tryGet, ApiError } from "./api";
 import { acts } from "./actions";
+import { pluginsHtml, initPlugins, cancelPluginDraft } from "./plugins";
+import { connectorAccessHtml } from "./connector-access";
 import { confirmBox } from "./overlays";
 import { PARITY_SETTINGS } from "./generated/parity";
 import { effectiveOf, saveSetting } from "./settings-store";
 import type { Scope } from "./types";
 
 const TABS: [string, string][] = [
-  ["inherit", "Tools from other apps"],
-  ["mcp", "Extra Tools"],
-  ["plugins", "Bundles"],
+  ["access", "Model access"],
+  ["inherit", "Reuse CLI tools"],
+  ["mcp", "Extra tools"],
+  ["plugins", "Plugins"],
   ["skills", "Playbooks"],
-  ["rules", "House Rules"],
+  ["rules", "House rules"],
 ];
 
 interface PopularTool {
@@ -164,6 +167,10 @@ let skillDraft = { name: "", desc: "", body: "" };
 let skillBusy = false;
 let toolBusyId: string | null = null;
 let ruleBusyId: string | null = null;
+let loadVersion = 0;
+let skillsReady = false;
+let rulesReady = false;
+let memoryReady = false;
 let lastExtView = "";
 let lastExtProjectId: string | null = null;
 
@@ -195,7 +202,7 @@ function formatToolList(avail: string[], inherited: string[], enabled: boolean):
   const sample = (arr: string[]) => arr.slice(0, 4).join(", ") + (arr.length > 4 ? ` +${arr.length - 4} more` : "");
   if (enabled) {
     return inherited.length
-      ? `${inherited.length} active (${sample(inherited)})`
+      ? `${inherited.length} detected (${sample(inherited)})`
       : avail.length
         ? `${avail.length} available (${sample(avail)})`
         : "0 found on this computer";
@@ -208,14 +215,14 @@ function formatToolList(avail: string[], inherited: string[], enabled: boolean):
 function inheritHtml(): string {
   const keys = PARITY_SETTINGS.filter((s) => s.uiSection === "extensions");
   const labels: Record<string, [string, string]> = {
-    "cliInheritance.claude": ["Claude tools & connectors", "Let Claude use the tools and connectors already signed in to your Claude app."],
-    "cliInheritance.agy": ["Antigravity plugins & tools", "Let Antigravity use the plugins installed in your Antigravity app."],
-    "cliInheritance.codex": ["Codex tools", "Let Codex use the tools already configured in your Codex app."],
-    "cliInheritance.strictMcpConfig": ["Only use VectoCode's own tools", "Block tools from other apps and only use the Extra Tools listed here."],
+    "cliInheritance.claude": ["Claude tools & connectors", "Read the servers configured in Claude Code."],
+    "cliInheritance.agy": ["Antigravity plugins & tools", "Read tools configured in Antigravity."],
+    "cliInheritance.codex": ["Codex tools", "Read the servers configured in Codex."],
+    "cliInheritance.strictMcpConfig": ["Strict connector settings", "Claude always filters external servers by the approved model access rules."],
   };
   const inh = mcp?.inherited ?? {};
   const avail = mcp?.available ?? {};
-  return `<p class="view-lead">Reuse tools you already set up in Claude, Antigravity, or Codex. Off by default for every project. Turning one on here only affects ${state.projectId ? "this project" : "all projects until you open one"}. VectoCode never copies or shares your logins across different AI apps.</p>
+  return `<p class="view-lead">Discover existing tool configurations for ${state.projectId ? "this project" : "all projects"}. Review permissions separately in Model access. Sign-ins stay with their original apps.</p>
     <div class="hline-card">${keys.map((d) => {
       const [t, s] = labels[d.key] ?? [d.key, d.description];
       const v = effectiveOf(d);
@@ -224,7 +231,8 @@ function inheritHtml(): string {
       const summary = hasCount
         ? formatToolList(Array.isArray(avail[keyEnd]) ? avail[keyEnd] : [], Array.isArray(inh[keyEnd]) ? inh[keyEnd] : [], v.value === true)
         : "";
-      return `<div class="hrow" data-setting-key="${esc(d.key)}" data-testid="${esc(d.testId)}"><div class="txt"><div class="t">${esc(t)}${scopeTag(v.from)}</div><div class="s">${esc(s)}${summary ? `<br><span class="mono" style="font-size:11px;color:var(--text-3)">${esc(summary)}</span>` : ""}</div></div><div class="ctl"><button class="switch" role="switch" aria-label="${esc(t)}" aria-checked="${v.value === true}" data-act="ext-toggle" data-sv="${esc(d.key)}"></button></div></div>`;
+      const fixed = d.key === "cliInheritance.strictMcpConfig";
+      return `<div class="hrow" data-setting-key="${esc(d.key)}" data-testid="${esc(d.testId)}"><div class="txt"><div class="t">${esc(t)}${fixed?" · Always on":scopeTag(v.from)}</div><div class="s">${esc(s)}${summary ? `<br><span class="mono" style="font-size:11px;color:var(--text-3)">${esc(summary)}</span>` : ""}</div></div><div class="ctl"><button class="switch" role="switch" aria-label="${esc(t)}" aria-checked="${fixed||v.value === true}" data-act="ext-toggle" data-sv="${esc(d.key)}" ${fixed?"disabled":""}></button></div></div>`;
     }).join("")}</div>`;
 }
 
@@ -251,7 +259,7 @@ function isCatalogToolAdded(id: string): boolean {
 
 function mcpHtml(): string {
   const catalogHtml = `<div>
-    <div class="set-group-title">Popular tools (one click)</div>
+    <div class="set-group-title">Popular tools · Add to all projects</div>
     <div class="catalog-grid" data-testid="popular-tools-catalog">
       ${POPULAR_TOOLS.map((tool) => {
         const added = isCatalogToolAdded(tool.id);
@@ -261,7 +269,7 @@ function mcpHtml(): string {
             <div class="t">${esc(tool.title)}</div>
             <div class="s">${esc(tool.desc)}</div>
           </div>
-          <button type="button" class="${added ? "btn-sec on" : "btn-cta"} btn-sm" data-act="mcp-catalog-toggle" data-id="${esc(tool.id)}" ${busy ? "disabled" : ""}>${busy ? "Saving..." : added ? "Added &#10003;" : "+ Add"}</button>
+          <button type="button" class="${added ? "btn-sec on" : "btn-cta"} btn-sm" data-act="mcp-catalog-toggle" data-id="${esc(tool.id)}" ${toolBusyId ? "disabled" : ""}>${busy ? "Saving..." : added ? "Manage" : "+ Add"}</button>
         </div>`;
       }).join("")}
     </div>
@@ -303,7 +311,7 @@ function mcpHtml(): string {
       </details>
     </div>`;
   };
-  return `<p class="view-lead">Add extra capabilities for your AI helpers in one click—no JSON or command typing needed.</p>
+  return `<p class="view-lead">Add a tool, then choose which models can use it in Model access.</p>
     ${mcpErr ? `<div class="inline-err" role="alert">${esc(mcpErr)}</div>` : ""}
     ${catalogHtml}
     <div>
@@ -318,7 +326,7 @@ function findInstalledPlaybook(slug: string): any | null {
 
 function skillsHtml(): string {
   const starterHtml = `<div>
-    <div class="set-group-title">Starter playbooks (one click)</div>
+    <div class="set-group-title">Starter playbooks</div>
     <div class="catalog-grid" data-testid="starter-playbooks">
       ${STARTER_PLAYBOOKS.map((pb) => {
         const installed = findInstalledPlaybook(pb.slug);
@@ -327,7 +335,7 @@ function skillsHtml(): string {
             <div class="t">${esc(pb.name)}</div>
             <div class="s">${esc(pb.description)}</div>
           </div>
-          <button type="button" class="${installed ? "btn-sec on" : "btn-cta"} btn-sm" data-act="skill-starter-toggle" data-slug="${esc(pb.slug)}" ${skillBusy ? "disabled" : ""}>${installed ? "Added &#10003;" : "+ Add"}</button>
+          <button type="button" class="${installed ? "btn-sec on" : "btn-cta"} btn-sm" data-act="skill-starter-toggle" data-slug="${esc(pb.slug)}" ${skillBusy ? "disabled" : ""}>${installed ? "Remove…" : "+ Add"}</button>
         </div>`;
       }).join("")}
     </div>
@@ -380,7 +388,7 @@ function skillsHtml(): string {
     })
     .join("");
 
-  return `<p class="view-lead">Playbooks are reusable guides your AI helpers automatically follow when relevant—no hidden folders or Markdown files to create by hand.</p>
+  return `<p class="view-lead">Save a repeatable process for an assistant to follow when it applies.</p>
     ${starterHtml}
     <div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px">
@@ -394,16 +402,6 @@ function skillsHtml(): string {
     </div>`;
 }
 
-function pluginsHtml(): string {
-  const byScope = new Map<string, any[]>();
-  for (const s of skills) { const k = s.scope ?? "project"; byScope.set(k, [...(byScope.get(k) ?? []), s]); }
-  const rows = [...byScope.entries()].map(([k, v]) =>
-    `<div class="hrow"><div class="txt"><div class="t">${icon("layers", 14)}<span>${esc(k === "global" ? "All projects" : "This project")} bundle</span></div><div class="s">${esc(v.map((x) => x.name).join(", "))}</div></div><div class="ctl"><span class="badge green">${v.length} playbook${v.length === 1 ? "" : "s"}</span></div></div>`
-  ).join("");
-  return `<p class="view-lead">Bundles group related playbooks and rules together automatically by scope.</p>
-    <div class="hline-card">${rows || '<div class="hrow"><div class="txt"><div class="t">No bundles yet</div><div class="s">Playbooks you add or create appear grouped here.</div></div></div>'}</div>`;
-}
-
 function targetRuleDoc(): { source: string; content: string } {
   if (state.projectId) {
     const existing = rules.find((r) => r.source === "AGENTS.md") ?? rules.find((r) => r.scope === "project");
@@ -415,8 +413,7 @@ function targetRuleDoc(): { source: string; content: string } {
 
 function ruleStarterActive(starter: StarterRule): boolean {
   const doc = targetRuleDoc();
-  const hay = `${doc.content}\n${memory}`.toLowerCase();
-  return hay.includes(starter.bullet.toLowerCase()) || hay.includes(starter.label.toLowerCase());
+  return doc.content.split(/\r?\n/).some((line) => line.trim() === starter.bullet);
 }
 
 function rulesHtml(): string {
@@ -434,11 +431,11 @@ function rulesHtml(): string {
   </div>`;
 
   const ruleRows = rules.map((r, i) => `<div class="hrow stack"><div class="txt"><div class="t mono">${esc(r.source)} ${scopeTag(r.scope)}</div></div><textarea class="field" rows="6" id="rule-${i}" aria-label="${esc(r.source)}">${esc(r.content)}</textarea><div class="btn-row"><button class="btn-sec btn-sm" data-act="rule-save" data-i="${i}">Save ${esc(r.source)}</button></div></div>`).join("");
-  return `<p class="view-lead">House rules tell every AI helper how you like to work—your tone, safety habits, and reminders.</p>
+  return `<p class="view-lead">Set project conventions and shared instructions for your assistants.</p>
     ${starterChips}
     <div><div class="set-group-title">Rule files</div><div class="hline-card">${ruleRows || '<div class="hrow"><div class="txt"><div class="s">No rule files yet. Click any starter rule above to create one automatically.</div></div></div>'}</div></div>
     <div><div class="set-group-title">Shared project memory</div>
-    <div class="hline-card"><div class="hrow stack"><div class="txt"><div class="s">${state.projectId ? "Persistent notes your AI helpers remember across every chat in this project." : "Open a project folder to save project-specific memory notes."}</div></div><textarea class="field" rows="5" id="mem" aria-label="Project memory" ${state.projectId ? "" : "disabled"}>${esc(memory)}</textarea><div class="btn-row"><button class="btn-sec btn-sm" data-act="mem-save" ${state.projectId ? "" : "disabled"}>Save memory</button></div></div></div></div>`;
+    <div class="hline-card"><div class="hrow stack"><div class="txt"><div class="s">${state.projectId ? memoryReady ? "Notes saved for this project." : "Could not load project memory. Reopen Extensions to retry." : "Open a project folder to save project-specific memory notes."}</div></div><textarea class="field" rows="5" id="mem" aria-label="Project memory" ${memoryReady ? "" : "disabled"}>${esc(memory)}</textarea><div class="btn-row"><button class="btn-sec btn-sm" data-act="mem-save" ${memoryReady ? "" : "disabled"}>Save memory</button></div></div></div></div>`;
 }
 
 function syncExtDraftsFromDom(page: HTMLElement): void {
@@ -473,8 +470,13 @@ function syncExtDraftsFromDom(page: HTMLElement): void {
 }
 
 export function renderExtensions(page: HTMLElement): void {
-  syncExtDraftsFromDom(page);
-  const st = page.scrollTop;
+  if (page.getAttribute("aria-label") !== "Extensions") return;
+  const old = page.querySelector<HTMLElement>("#ext-content");
+  const tabChanged = old?.dataset.tab !== state.extTab;
+  const railLeft = page.querySelector<HTMLElement>(".sr-nav")?.scrollLeft ?? 0;
+  const railTop = page.querySelector<HTMLElement>(".sr-nav")?.scrollTop ?? 0;
+  if (lastExtProjectId === state.projectId) syncExtDraftsFromDom(page);
+  const st = tabChanged ? 0 : old?.scrollTop ?? 0;
   const ae = document.activeElement as HTMLElement | null;
   let focusSel: string | null = null;
   let focusVal = "";
@@ -497,15 +499,43 @@ export function renderExtensions(page: HTMLElement): void {
   }
 
   const t = state.extTab;
-  const body = t === "mcp" ? mcpHtml() : t === "plugins" ? pluginsHtml() : t === "skills" ? skillsHtml() : t === "rules" ? rulesHtml() : inheritHtml();
-  const countFor = (id: string) => (id === "skills" && skills.length ? ` <span class="mono" style="opacity:.65">${skills.length}</span>` : id === "rules" && rules.length ? ` <span class="mono" style="opacity:.65">${rules.length}</span>` : "");
-  page.innerHTML = `<div class="page-col">
-    <div class="view-sticky-head">
-      <div class="page-h"><h1>Extensions</h1><p>Add extra tools, reusable playbooks, and house rules for your AI helpers.</p></div>
-      <div class="snav" role="tablist">${TABS.map(([id, label]) => `<button role="tab" aria-selected="${t === id}" class="${t === id ? "on" : ""}" data-act="ext-tab" data-tab="${id}"><span>${label}</span>${countFor(id)}</button>`).join("")}</div>
+  const unavailable = (t !== "access" && lastExtProjectId !== state.projectId) || (t === "mcp" && !mcp) ||
+    (t === "skills" && !skillsReady) || (t === "rules" && !rulesReady);
+  const body = unavailable
+    ? '<div role="status">Could not read these settings yet. <button class="btn-sec btn-sm" data-act="ext-retry">Retry</button></div>'
+    : t === "access" ? connectorAccessHtml() : t === "mcp" ? mcpHtml() : t === "plugins" ? pluginsHtml() : t === "skills" ? skillsHtml() : t === "rules" ? rulesHtml() : inheritHtml();
+  const countFor = (id: string) => (id === "skills" && skills.length ? ` <span class="ext-count">${skills.length}</span>` : id === "rules" && rules.length ? ` <span class="ext-count">${rules.length}</span>` : "");
+const tabName = TABS.find(([id]) => id === t)?.[1] ?? "Extensions";
+  const symbols: Record<string, string> = {plugins:"plug",access:"layers",inherit:"term",mcp:"grid",skills:"book",rules:"edit"};
+  const section = (keys: string[]) => `<div class="sr-grp">${keys.map((id) => {
+    const label = TABS.find(([key]) => key === id)?.[1] ?? id;
+    return `<button type="button" class="sr-btn${id === t ? " on" : ""}" data-act="ext-tab" data-tab="${id}" role="tab" aria-selected="${t === id}" aria-controls="ext-content" id="ext-tab-${id}" tabindex="${t === id ? 0 : -1}">${icon(symbols[id],16)}<span>${esc(label)}</span>${countFor(id)}</button>`;
+  }).join("")}</div>`;
+  const heading = t === "plugins" || t === "access" ? "" : `<div class="set-pane-head"><h2>${esc(tabName)}</h2></div>`;
+  page.innerHTML = `<div class="settings-bar"><h1>Extensions</h1>
+      <button class="wb-btn" data-act="ext-close" aria-label="Close extensions" title="Close extensions (Esc)">${icon("x",18)}</button>
     </div>
-    ${body}</div>`;
-  page.scrollTop = st;
+    <div class="settings-shell ext-shell">
+      <aside class="settings-rail">
+        <nav class="sr-nav" role="tablist" aria-label="Extensions" aria-orientation="${window.matchMedia("(max-width:860px)").matches ? "horizontal" : "vertical"}">
+          ${section(["plugins","access"])}${section(["inherit","mcp"])}${section(["skills","rules"])}
+        </nav>
+      </aside>
+      <div class="settings-main" id="ext-content" role="tabpanel" aria-labelledby="ext-tab-${esc(t)}" tabindex="0" data-tab="${esc(t)}">
+        <div class="ext-detail" data-extension="${esc(t)}">${heading}${body}</div>
+      </div>
+    </div>`;
+  const scroll = page.querySelector<HTMLElement>("#ext-content")!;
+  scroll.scrollTop = st;
+  const rail = page.querySelector<HTMLElement>(".sr-nav")!;
+  rail.scrollLeft = railLeft;
+  rail.scrollTop = railTop;
+  const selectedTab = page.querySelector<HTMLElement>('.sr-btn[aria-selected="true"]');
+  if (tabChanged) selectedTab?.scrollIntoView({block:"nearest",inline:"nearest"});
+  if ((!focusSel && !page.contains(ae)) || tabChanged) {
+    selectedTab?.focus({preventScroll:true});
+    if (tabChanged) return;
+  }
   if (focusSel) {
     const el = page.querySelector<HTMLElement>(focusSel);
     if (el) {
@@ -524,69 +554,122 @@ export function renderExtensions(page: HTMLElement): void {
 
 async function load(): Promise<void> {
   const pid = state.projectId;
+  const version = ++loadVersion;
   const [m, s, r, mem] = await Promise.all([
     tryGet<any>(`/api/extensions/mcp${q({ project_id: pid })}`, null),
-    tryGet<any>(`/api/extensions/skills${q({ project_id: pid })}`, { skills: [] }),
-    tryGet<any>(`/api/extensions/rules${q({ project_id: pid })}`, { rules: [] }),
-    pid ? tryGet<any>(`/api/extensions/memory${q({ project_id: pid })}`, { content: "" }) : Promise.resolve({ content: "" }),
+    tryGet<any>(`/api/extensions/skills${q({ project_id: pid })}`, null),
+    tryGet<any>(`/api/extensions/rules${q({ project_id: pid })}`, null),
+    pid ? tryGet<any>(`/api/extensions/memory${q({ project_id: pid })}`, null) : Promise.resolve({ content: "" }),
   ]);
-  mcp = m; skills = s.skills ?? []; rules = r.rules ?? []; memory = mem.content ?? "";
+  if (version !== loadVersion || pid !== state.projectId || state.view !== "extensions") return;
+  skillsReady = Array.isArray(s?.skills);
+  rulesReady = Array.isArray(r?.rules);
+  memoryReady = !!pid && typeof mem?.content === "string";
+  mcp = m; skills = skillsReady ? s.skills : []; rules = rulesReady ? r.rules : []; memory = memoryReady ? mem.content : "";
   rerender();
 }
 function rerender(): void { const p = document.getElementById("page"); if (p && state.view === "extensions") renderExtensions(p); }
 
 export function initExtensions(): void {
+  let restoreTab = "";
+  const close = () => {
+    if (state.view !== "extensions") return;
+    state.view = "chat";
+    emit("nav");
+    const entry = restoreTab ? document.querySelector<HTMLElement>(`#sidebar [data-act="open-ext"][data-tab="${CSS.escape(restoreTab)}"]`) : null;
+    const opener = entry?.getClientRects().length ? entry : document.querySelector<HTMLElement>("#prompt");
+    restoreTab = "";
+    opener?.focus({preventScroll:true});
+  };
+  acts["ext-close"] = close;
+  document.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    if (target.id === "settings-layer" && state.view === "extensions") close();
+    else if (state.view !== "extensions") restoreTab = target.closest<HTMLElement>('#sidebar [data-act="open-ext"]')?.dataset.tab ?? "";
+  }, true);
+  document.addEventListener("keydown",(event) => {
+    if (state.view !== "extensions" || event.defaultPrevented || event.isComposing ||
+        document.querySelector(".overlay-bg,dialog[open],.pop,.menu.open")) return;
+    const page = document.querySelector<HTMLElement>('#settings-layer #page[aria-label="Extensions"]');
+    if (!page) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    } else if (event.key === "Tab") {
+      const focusable = Array.from(page.querySelectorAll<HTMLElement>("button,input,textarea,select,summary,a[href],[tabindex]"))
+        .filter(node => node.tabIndex >= 0 && !node.matches(":disabled") && node.getClientRects().length);
+      const first=focusable[0], last=focusable.at(-1);
+      if (!page.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    } else if ((event.target as HTMLElement)?.matches(".sr-btn") &&
+               ["ArrowDown","ArrowRight","ArrowUp","ArrowLeft","Home","End"].includes(event.key)) {
+      const tabs = Array.from(page.querySelectorAll<HTMLElement>(".sr-btn"));
+      const at = tabs.indexOf(event.target as HTMLElement);
+      if (at < 0) return;
+      event.preventDefault();
+      const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+        (at + (["ArrowDown","ArrowRight"].includes(event.key) ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[next]?.click();
+    }
+  });
+
+  on("plugins",rerender);
+  on("connector-definitions",()=>{ if(state.view==="extensions")void load(); });
+  initPlugins();
+  acts["ext-retry"] = () => load();
   on("nav", () => {
     const enteredFresh = lastExtView !== "extensions" || lastExtProjectId !== state.projectId;
     lastExtView = state.view;
     lastExtProjectId = state.projectId;
     if (state.view === "extensions") {
       if (enteredFresh) {
+        mcp = null; skills = []; rules = []; memory = "";
+        skillsReady = rulesReady = memoryReady = false;
+        mcpAddScope = null;
+        mcpAddDrafts = { global: { name: "", target: "", desc: "" }, project: { name: "", target: "", desc: "" } };
+        skillFormOpen = false;
+        skillDraft = { name: "", desc: "", body: "" };
         mcpErr = "";
         mcpDrafts = { global: null, project: null };
         mcpFoldOpen = { global: false, project: false };
       }
+      rerender();
       void load();
     } else {
+      ++loadVersion;
       mcpErr = "";
       mcpDrafts = { global: null, project: null };
       mcpFoldOpen = { global: false, project: false };
     }
   });
   on("settings", rerender);
-  acts["ext-tab"] = (b) => { state.extTab = b.dataset.tab!; rerender(); };
+  acts["ext-tab"] = (b) => {
+    if (state.extTab !== b.dataset.tab) cancelPluginDraft();
+    state.extTab = b.dataset.tab!;
+    rerender();
+  };
   acts["ext-toggle"] = async (b) => { const on = b.getAttribute("aria-checked") !== "true"; b.setAttribute("aria-checked", String(on)); await saveSetting(extScope(), b.dataset.sv!, on); await load(); };
 
   acts["mcp-catalog-toggle"] = async (b) => {
-    const id = b.dataset.id;
-    const tool = POPULAR_TOOLS.find((t) => t.id === id);
-    if (!tool) return;
+    const tool = POPULAR_TOOLS.find((t) => t.id === b.dataset.id);
+    if (!tool || toolBusyId || !mcp) return;
+    if (isCatalogToolAdded(tool.id)) {
+      const row = document.querySelector<HTMLElement>(`[data-act="mcp-remove"][data-name="${CSS.escape(tool.id)}"]`);
+      row?.scrollIntoView({ block: "center" });
+      row?.focus({ preventScroll: true });
+      toast("Choose the copy to remove under Installed tools.");
+      return;
+    }
+    if (mcpDrafts.global !== null) { toast("Save your pending global JSON changes first.", true); return; }
     toolBusyId = tool.id;
     rerender();
     try {
-      const inGlobal = Boolean(mcp?.global?.mcpServers?.[tool.id]);
-      const inProject = Boolean(mcp?.project?.mcpServers?.[tool.id]);
-      if (inGlobal || inProject) {
-        if (inGlobal) {
-          const next = { ...(mcp?.global?.mcpServers ?? {}) };
-          delete next[tool.id];
-          await put("/api/extensions/mcp", { scope: "global", projectId: state.projectId, mcpServers: next });
-          mcpDrafts.global = null;
-        }
-        if (inProject && state.projectId) {
-          const next = { ...(mcp?.project?.mcpServers ?? {}) };
-          delete next[tool.id];
-          await put("/api/extensions/mcp", { scope: "project", projectId: state.projectId, mcpServers: next });
-          mcpDrafts.project = null;
-        }
-        toast(`Removed ${tool.title}.`);
-      } else {
-        const next = { ...(mcp?.global?.mcpServers ?? {}) };
-        next[tool.id] = tool.config;
-        await put("/api/extensions/mcp", { scope: "global", projectId: state.projectId, mcpServers: next });
-        mcpDrafts.global = null;
-        toast(`Added ${tool.title}.`);
-      }
+      const next = { ...(mcp.global?.mcpServers ?? {}), [tool.id]: tool.config };
+      await put("/api/extensions/mcp", { scope: "global", projectId: state.projectId, mcpServers: next });
+      emit("connector-config");
+      toast(`Added ${tool.title} for all projects.`);
       await load();
     } catch (e) {
       toast(e instanceof ApiError && e.status === 0 ? "Saving tools needs the engine." : (e as Error).message, true);
@@ -613,7 +696,9 @@ export function initExtensions(): void {
     const desc = ($<HTMLInputElement>(`#mcp-new-desc-${sc}`)?.value ?? "").trim();
     if (!name) { toast("Enter a short name first.", true); return; }
     if (!target) { toast("Enter a web link or app command first.", true); return; }
+    if (mcpDrafts[sc] !== null) { toast("Save your pending JSON changes first.", true); return; }
     const existing = { ...(mcp?.[sc]?.mcpServers ?? {}) };
+    if (Object.hasOwn(existing, name)) { toast("That name is already in use. Choose another or edit the existing tool.", true); return; }
     if (/^https?:\/\//i.test(target)) {
       existing[name] = { type: "http", transport: "http", url: target, ...(desc ? { description: desc } : {}) };
     } else {
@@ -625,6 +710,7 @@ export function initExtensions(): void {
       mcpAddScope = null;
       mcpAddDrafts[sc] = { name: "", target: "", desc: "" };
       mcpDrafts[sc] = null;
+      emit("connector-config");
       toast(`Added ${name}.`);
       await load();
     } catch (e) { toast(e instanceof ApiError && e.status === 0 ? "Saving needs the engine." : (e as Error).message, true); }
@@ -632,11 +718,16 @@ export function initExtensions(): void {
   acts["mcp-remove"] = async (b) => {
     const sc = b.dataset.scope as "global" | "project";
     const name = b.dataset.name!;
+    const projectId = state.projectId;
+    if (mcpDrafts[sc] !== null) { toast("Save your pending JSON changes first.", true); return; }
+    if (!(await confirmBox("Remove tool?", `Remove "${name}" from ${sc === "global" ? "all projects" : "this project"}? Other copies will stay installed.`, "Remove"))) return;
+    if (projectId !== state.projectId || state.view !== "extensions") return;
     const existing = { ...(mcp?.[sc]?.mcpServers ?? {}) };
     delete existing[name];
     try {
       await put("/api/extensions/mcp", { scope: sc, projectId: state.projectId, mcpServers: existing });
       mcpDrafts[sc] = null;
+      emit("connector-config");
       toast(`Removed ${name}.`);
       await load();
     } catch (e) { toast((e as Error).message, true); }
@@ -650,7 +741,7 @@ export function initExtensions(): void {
     if (fold) mcpFoldOpen[sc] = fold.open;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(raw || "{}");
+      parsed = JSON.parse(raw);
     } catch {
       mcpErr = "That is not valid JSON yet. Check commas and quotes.";
       mcpFoldOpen[sc] = true;
@@ -658,10 +749,22 @@ export function initExtensions(): void {
       $<HTMLTextAreaElement>(`#mcp-${sc}`)?.focus();
       return;
     }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      mcpErr = "Enter an object with a name and configuration for each tool.";
+      mcpFoldOpen[sc] = true;
+      rerender();
+      $<HTMLTextAreaElement>(`#mcp-${sc}`)?.focus();
+      return;
+    }
+    const projectId = state.projectId;
+    const removed = Object.keys(mcp?.[sc]?.mcpServers ?? {}).filter((name) => !Object.hasOwn(parsed as object, name));
+    if (removed.length && !(await confirmBox("Remove tools?", `Remove ${removed.join(", ")} from ${sc === "global" ? "all projects" : "this project"}?`, "Remove and save"))) return;
+    if (projectId !== state.projectId || state.view !== "extensions") return;
     mcpErr = "";
     try {
-      await put("/api/extensions/mcp", { scope: sc, projectId: state.projectId, mcpServers: parsed });
+      await put("/api/extensions/mcp", { scope: sc, projectId, mcpServers: parsed });
       mcpDrafts[sc] = null;
+      emit("connector-config");
       toast(`Saved ${sc} tools.`);
       await load();
     } catch (e) {
@@ -738,6 +841,9 @@ export function initExtensions(): void {
     const pb = STARTER_PLAYBOOKS.find((x) => x.slug === slug);
     if (!pb) return;
     const installed = findInstalledPlaybook(pb.slug);
+    const projectId = state.projectId;
+    if (installed && !(await confirmBox("Remove playbook?", `Remove "${installed.name || pb.name}" from your ${installed.scope === "project" ? "project" : "global"} playbooks?`, "Remove"))) return;
+    if (projectId !== state.projectId || state.view !== "extensions") return;
     skillBusy = true;
     rerender();
     try {
@@ -776,7 +882,9 @@ export function initExtensions(): void {
     const slug = b.dataset.slug ?? "";
     const name = b.dataset.name ?? slug;
     if (!slug) return;
+    const projectId = state.projectId;
     if (!(await confirmBox("Remove playbook?", `Remove "${name}" from your ${scope === "project" ? "project" : "global"} playbooks?`, "Remove"))) return;
+    if (projectId !== state.projectId || state.view !== "extensions") return;
     skillBusy = true;
     rerender();
     try {
@@ -796,14 +904,18 @@ export function initExtensions(): void {
 
   acts["rule-chip-toggle"] = async (b) => {
     const starter = STARTER_RULES.find((x) => x.id === b.dataset.id);
-    if (!starter) return;
+    if (!starter || ruleBusyId) return;
+    if (rules.some((r, i) => $<HTMLTextAreaElement>(`#rule-${i}`)?.value !== r.content)) {
+      toast("Save your rule file edits first.", true);
+      return;
+    }
     ruleBusyId = starter.id;
     rerender();
     try {
       const target = targetRuleDoc();
       const lines = target.content ? target.content.split(/\r?\n/) : [];
       const existsIdx = lines.findIndex(
-        (l) => l.trim().toLowerCase() === starter.bullet.toLowerCase() || l.toLowerCase().includes(starter.label.toLowerCase())
+        (l) => l.trim() === starter.bullet
       );
       let nextContent: string;
       let added: boolean;

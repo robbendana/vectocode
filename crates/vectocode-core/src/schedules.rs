@@ -1,7 +1,9 @@
-use crate::db::{Db, DbResult, now_ms};
+mod timing;
+use crate::db::{Db, DbResult, normalize_project_id, now_ms};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+pub use timing::next_occurrence;
 
 #[derive(Debug, Error)]
 pub enum ScheduleError {
@@ -13,7 +15,7 @@ pub enum ScheduleError {
 
 pub type ScheduleResult<T> = Result<T, ScheduleError>;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleItem {
     pub id: String,
@@ -98,13 +100,7 @@ pub fn validate_cron_expr(expr: &str, kind: &str) -> ScheduleResult<()> {
     if kind == "loop" {
         return Ok(());
     }
-    let fields: Vec<&str> = expr.split_whitespace().collect();
-    if fields.len() != 5 {
-        return Err(ScheduleError::Invalid(
-            "Cron expression must have 5 fields (minute hour day month weekday).".into(),
-        ));
-    }
-    Ok(())
+    timing::check_calendar(expr)
 }
 
 pub fn parse_interval_secs(spec: &str) -> ScheduleResult<i64> {
@@ -127,7 +123,10 @@ pub fn parse_interval_secs(spec: &str) -> ScheduleResult<i64> {
         .trim()
         .parse()
         .map_err(|_| ScheduleError::Invalid(format!("Invalid interval '{spec}'.")))?;
-    let total = n.saturating_mul(mult);
+    let total = n
+        .checked_mul(mult)
+        .filter(|n| n.checked_mul(1000).is_some())
+        .ok_or_else(|| ScheduleError::Invalid("Choose a shorter interval.".into()))?;
     if total < 5 {
         return Err(ScheduleError::Invalid(
             "Loop interval must be at least 5 seconds.".into(),
@@ -142,7 +141,7 @@ pub fn list_schedules(db: &Db, project_id: Option<&str>) -> DbResult<Vec<Schedul
         if let Some(pid) = project_id.filter(|s| !s.trim().is_empty()) {
             let mut stmt = c.prepare(
                 "SELECT id, project_id, name, cron_expr, cron_tz, prompt, paused, worktree_branch, max_iterations, run_count, kind, interval_secs
-                 FROM schedules WHERE project_id = ?1 ORDER BY created_at DESC",
+                 FROM schedules WHERE project_id = ?1 OR (?1 = 'default' AND project_id = '') ORDER BY created_at DESC",
             )?;
             let rows = stmt.query_map(params![pid], map_schedule_row)?;
             for r in rows {
@@ -188,6 +187,12 @@ pub fn create_schedule(db: &Db, input: CreateScheduleInput) -> ScheduleResult<Sc
     }
     let tz = validate_cron_tz(&input.cron_tz)?;
     let kind = if input.kind == "loop" { "loop" } else { "cron" };
+    if kind == "loop" && input.interval_secs < 5 {
+        return Err(ScheduleError::Invalid(
+            "Choose an interval of at least 5 seconds.".into(),
+        ));
+    }
+    let project_id = normalize_project_id(Some(&input.project_id));
     validate_cron_expr(&input.cron, kind)?;
 
     let id = format!("sch_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -205,7 +210,7 @@ pub fn create_schedule(db: &Db, input: CreateScheduleInput) -> ScheduleResult<Sc
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'Quick', ?7, ?8, ?9, 0, ?10, ?11, ?12, ?12)",
             params![
                 id,
-                input.project_id,
+                project_id,
                 input.name.trim(),
                 input.cron.trim(),
                 tz,
@@ -223,7 +228,7 @@ pub fn create_schedule(db: &Db, input: CreateScheduleInput) -> ScheduleResult<Sc
 
     Ok(ScheduleItem {
         id,
-        project_id: input.project_id,
+        project_id,
         name: input.name.trim().to_string(),
         cron: input.cron.trim().to_string(),
         cron_tz: tz,
@@ -281,6 +286,11 @@ pub fn update_schedule(
         cur.max_iterations = mi.max(0);
     }
 
+    if cur.name.is_empty() || cur.prompt.is_empty() {
+        return Err(ScheduleError::Invalid(
+            "Schedule name and prompt are required.".into(),
+        ));
+    }
     let paused: i64 = if cur.enabled { 0 } else { 1 };
     let now = now_ms();
     db.with(|c| {

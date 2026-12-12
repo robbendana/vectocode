@@ -8,10 +8,12 @@ export interface PcmCaptureOpts {
   onVoiceActivity?: () => void;
 }
 
+let captureEpoch = 0;
 let capCtx: AudioContext | null = null;
 let capStream: MediaStream | null = null;
 let capSource: MediaStreamAudioSourceNode | null = null;
 let capNode: ScriptProcessorNode | null = null;
+let redirect: ((opts: PcmCaptureOpts) => void) | null = null;
 let micMuted = false;
 let agentMuted = false;
 let vadSpeaking = false;
@@ -41,20 +43,30 @@ export async function startPcmCapture(opts: PcmCaptureOpts): Promise<boolean> {
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return false;
   const Ctor = window.AudioContext || (window as any).webkitAudioContext;
   if (!Ctor) return false;
+  const epoch = captureEpoch;
   try {
-    capStream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    // Permission can resolve after End or after another capture has started.
+    if (epoch !== captureEpoch) {
+      stream.getTracks().forEach((track) => track.stop());
+      return false;
+    }
+    capStream = stream;
     try { capCtx = new Ctor({ sampleRate: 16000 }); } catch { capCtx = new Ctor(); }
     if (capCtx.state === "suspended") await capCtx.resume();
-    capSource = capCtx.createMediaStreamSource(capStream);
+    if (epoch !== captureEpoch) return false;
+    capSource = capCtx.createMediaStreamSource(stream);
     capNode = capCtx.createScriptProcessor(2048, 1, 1);
+    redirect = (next) => { capBuf = []; vadSpeaking = false; vadLastActive = 0; opts = next; };
     const muteGain = capCtx.createGain();
     muteGain.gain.value = 0;
     const ratio = (capCtx?.sampleRate ?? 16000) / 16000;
     const chunkSamples = 1600;
     const need = Math.max(chunkSamples, Math.round(chunkSamples * ratio));
     capNode.onaudioprocess = (ev) => {
+      if (epoch !== captureEpoch) return;
       if (micMuted) { capBuf = []; opts.onLevel(0); return; }
       const samples = ev.inputBuffer.getChannelData(0);
       for (let i = 0; i < samples.length; i++) capBuf.push(samples[i]);
@@ -83,12 +95,14 @@ export async function startPcmCapture(opts: PcmCaptureOpts): Promise<boolean> {
     muteGain.connect(capCtx.destination);
     return true;
   } catch {
-    stopPcmCapture();
+    if (epoch === captureEpoch) stopPcmCapture();
     return false;
   }
 }
 
 export function stopPcmCapture(): void {
+  ++captureEpoch;
+  redirect = null;
   vadSpeaking = false;
   capBuf = [];
   try { capNode?.disconnect(); } catch { /* none */ }
@@ -105,6 +119,14 @@ export function setPcmMicMuted(muted: boolean): void {
 
 export function isPcmCapturing(): boolean {
   return !!capStream && !!capNode;
+}
+
+// Transfer the existing stream to a local-only recording, with no overlap,
+// sample carryover or second permission request. Resuming starts a fresh input.
+export function redirectPcmCapture(next: PcmCaptureOpts): boolean {
+  if (!isPcmCapturing() || !redirect) return false;
+  redirect(next);
+  return true;
 }
 
 function decodeBase64(b64: string): ArrayBuffer {

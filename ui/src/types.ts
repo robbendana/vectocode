@@ -7,27 +7,38 @@ export interface Project { id: string; name: string; path?: string; defaultBranc
 export interface Worktree { id: string; name: string; branch: string; path?: string; isMain?: boolean; locked?: boolean }
 export interface Thread {
   id: string; projectId?: string | null; worktree?: string; title: string; gear: Gear; model?: string; effort?: string; shieldMode?: Shield;
+  provider?: string;
   pinned?: boolean; archived?: boolean; status?: "idle" | "running" | "waiting"; tokenCount?: number; tokenBudget?: number;
   planChecklist?: unknown[]; createdAt?: string; updatedAt?: string;
 }
 export interface Message { id: string; threadId?: string; role: "user" | "assistant" | "system" | "worker"; kind: string; content: string; meta?: Record<string, any>; createdAt?: string }
 export interface Steer { id: string; content: string; createdAt?: string }
-export interface TriageItem { id: string; projectId?: string; threadId?: string; title: string; summary?: string; bucket: Bucket; provider?: string; worktree?: string; status?: string; note?: string; createdAt?: string }
-export interface Lease { id: string; owner: string; pathPrefix: string; worktree?: string }
+export interface TriageItem { id: string; reviewToken?: string; projectId?: string; threadId?: string; title: string; summary?: string; bucket: Bucket; provider?: string; worktree?: string; status?: string; note?: string; createdAt?: string }
+export interface Lease { id: string; owner: string; pathPrefix: string; worktree?: string; runId?: string | null }
 export interface HivePost { seq: number; author: string; body: string; createdAt?: string }
 export interface PlanQuota { provider: string; label: string; status: string; fiveHourUsedPct: number | null; fiveHourRemainingPct?: number | null; fiveHourResetAt?: string | null; weeklyUsedPct: number | null; weeklyRemainingPct?: number | null; weeklyResetAt?: string | null; pacing?: string; paceNote?: string | null; detail?: string }
-export interface Quota { plans: PlanQuota[]; byok?: { todayUsd: number; totalUsd: number } }
+export interface ProviderUsage {
+  provider: string; runs: number; active: number; unavailable: number;
+  inputTokens: number | null; outputTokens: number | null; estimatedTokens: number | null;
+}
+export interface Quota {
+  plans: PlanQuota[];
+  byok?: { todayUsd: number | null; totalUsd: number | null };
+  inference?: { asOf: string; lastDay: ProviderUsage[]; all: ProviderUsage[] } | null;
+}
 export interface CommandItem { name: string; aliases: string[]; category: string; args: string; description: string; source?: string; filePath?: string }
 export interface Artifact { id: string; title: string; kind: string; path?: string; content?: string; createdAt?: string; threadId?: string; projectId?: string; status?: "pending" | "approved" | "changes_requested" | "rejected"; version?: number; previewUrl?: string | null }
-export type CommentKind = "thread_quote" | "file_selection" | "diff_hunk" | "artifact_pin";
+export type CommentKind = "thread_quote" | "file_selection" | "diff_hunk" | "artifact_pin" | "artifact_note";
+export interface ReviewAnchor { page?: number; paragraph?: number; startMs?: number; endMs?: number; durationMs?: number; region?: number[] }
 export interface ReviewComment {
-  id: string; projectId?: string | null; threadId?: string | null; targetKind: CommentKind; artifactId?: string | null; filePath?: string | null; hunkId?: string | null;
+  anchor?: ReviewAnchor | null; replyTo?: string | null; requestId?: string;
+  id: string; projectId?: string | null; threadId?: string | null; worktree?: string | null; targetKind: CommentKind; artifactId?: string | null; filePath?: string | null; hunkId?: string | null;
   lineStart?: number | null; lineEnd?: number | null; quoteText?: string | null; xPct?: number | null; yPct?: number | null; viewport?: "desktop" | "phone" | null;
   pinNumber?: number | null; version?: number | null; body: string; voiceTranscript?: string | null; status: "draft" | "sent" | "resolved"; createdAt?: string; updatedAt?: string;
 }
 export interface DiffHunk { id: string; header: string; patch: string; staged?: boolean }
 export interface DiffFile { path: string; status: string; added: number; removed: number; hunks: DiffHunk[] }
-export interface Checkpoint { id: string; ref: string; sha?: string; message?: string; createdAt?: string }
+export interface Checkpoint { id: string; ref: string; sha?: string; message?: string; createdAt?: string; legacy?: boolean }
 export interface Schedule { id: string; name: string; cron: string; cronTz: string; prompt: string; enabled: boolean; maxIterations?: number; runCount?: number; worktree?: string }
 export interface SysInfo { os?: string; totalRamGb?: number; availableRamGb?: number; ramHeavyBuildCap?: number; activeHeavyBuilds?: number; cpuCount?: number }
 export interface ProviderModel { id: string; label: string }
@@ -35,10 +46,14 @@ export interface Provider { id: string; name: string; kind: string; installed: b
 export interface LocalEndpoint { name: string; url: string; reachable: boolean; models: string[]; ramRecommendation?: string }
 export interface Secret { name: string; scope: string; projectId?: string | null; set: boolean; updatedAt?: string }
 export interface ContextInfo {
-  threadId?: string; model?: string; tokenCount: number; tokenBudget: number;
-  autoCompact?: { enabled: boolean; windowPercent: number; windowTokens: number | null; effectiveCeilingTokens: number };
-  breakdown?: { rulesTokens: number; memoryTokens: number; filesTokens: number; toolsTokens: number; chatTokens: number };
-  loadedRules?: string[]; envVars?: { key: string; value: string; layer: string }[]; shieldMode?: string; activeWorktree?: string;
+  threadId?: string; model?: string; provider?: string; tokenCount: number; tokenBudget: number;
+  usageSource?: "estimated" | "measured" | "unavailable";
+  budgetSource?: "codex_cache" | "model_option" | "app_default";
+  providerContextWindow?: number | null; running?: boolean; compactionError?: string | null;
+  lastCompaction?: { id: string; reason: string; beforeTokens: number; afterTokens: number; createdAt: string } | null;
+  autoCompact?: { enabled: boolean; windowPercent: number; windowTokens: number | null; effectiveCeilingTokens: number; source?: string };
+  breakdown?: { rulesTokens: number; memoryTokens: number; filesTokens: number | null; toolsTokens: number | null; chatTokens: number };
+  loadedRules?: string[]; envVars?: { key: string; layer: string }[]; shieldMode?: string; activeWorktree?: string;
 }
 export interface RunToolEvent { name: string; detail: string; status: "running" | "done" | "error" }
 export interface RunWorkerEvent { worker: string; provider?: string; worktree?: string; status: "running" | "completed" | "failed"; summary?: string }
@@ -48,15 +63,17 @@ export interface ThreadRun {
   outputText?: string; toolEvents?: RunToolEvent[]; workerEvents?: RunWorkerEvent[];
   tokensEstimate?: number; elapsedMs?: number; finalMessageId?: string | null; error?: string;
   startedAt?: string; finishedAt?: string;
+  handoffSourceId?: string | null;
 }
 export interface VoiceBridge { transport: string; ready: boolean; sampleRate: number; detail: string }
-export interface VoiceTurn { role: "user" | "assistant"; text: string; timestamp?: string }
+export interface VoiceTurn { role: "user" | "assistant"; text: string; timestamp?: string; turnId?: string }
 export interface VoiceTranscriptCard {
   sessionId: string; startedAt?: string; endedAt?: string; durationSec: number;
   summaryTitle: string; bullets: string[]; turns: VoiceTurn[];
 }
 export type VoiceClientAction =
   | { type: "set_gear"; gear: Gear | string }
+  | { type: "open_review"; threadId?: string; projectId?: string }
   | { type: "open_browser"; url?: string }
   | { type: "inspect_screen" }
   | { type: "expand_panel"; expanded: boolean }

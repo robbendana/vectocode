@@ -325,6 +325,7 @@ async function main() {
       [
         "--headless=new",
         "--disable-gpu",
+        "--disable-extensions", // Keep host extension errors out of the isolated test profile.
         "--no-first-run",
         "--no-default-browser-check",
         `--remote-debugging-port=${cdpPort}`,
@@ -366,7 +367,7 @@ async function main() {
     // Verify 3-column layout, 6 right-panel tabs (incl. Browser), expand button, & 30px terminal bar
     const layoutReport = await cdp.eval(`(() => {
       const text = document.body.innerText || '';
-      const tabLabels = ['Work', 'Files', 'Changes', 'Browser', 'Context', 'Outputs'];
+      const tabLabels = ['Work', 'Files', 'Changes', 'Browser', 'Context', 'Review'];
       const foundTabs = tabLabels.filter((lbl) => {
         return Array.from(document.querySelectorAll('button, [role="tab"]')).some(
           (el) => (el.textContent || '').trim() === lbl
@@ -417,7 +418,7 @@ async function main() {
     assert.ok(layoutReport.bodyLen > 40, "App rendered blank body");
     assert.deepEqual(
       layoutReport.foundTabs,
-      ["Work", "Files", "Changes", "Browser", "Context", "Outputs"],
+      ["Work", "Files", "Changes", "Browser", "Context", "Review"],
       `Missing right-panel tabs. Found: ${JSON.stringify(layoutReport.foundTabs)}`
     );
     assert.equal(layoutReport.overflow, false, `Desktop horizontal overflow: ${JSON.stringify(layoutReport)}`);
@@ -443,7 +444,7 @@ async function main() {
     let browserAudit = null;
     let expandAudit = null;
     let rpExpandedShot = null;
-    for (const tabName of ["Files", "Changes", "Browser", "Context", "Outputs", "Work"]) {
+    for (const tabName of ["Files", "Changes", "Browser", "Context", "Review", "Work"]) {
       await cdp.eval(`(() => {
         const btn = Array.from(document.querySelectorAll('button, [role="tab"]')).find(
           (el) => (el.textContent || '').trim() === ${JSON.stringify(tabName)}
@@ -526,7 +527,7 @@ async function main() {
     })()`);
     await new Promise((r) => setTimeout(r, 200));
 
-    // Verify Orchestrator gear appears in composer gear picker (#menu-gear)
+    // Verify the three branded modes and the legacy Conduct routing aliases.
     const gearMenuAudit = await cdp.eval(`(() => {
       const btn = document.querySelector('#gear-btn');
       if (btn) btn.click();
@@ -544,8 +545,8 @@ async function main() {
     })()`);
     assert.ok(gearMenuAudit.foundBtn && gearMenuAudit.foundMenu, `Composer gear button/menu missing: ${JSON.stringify(gearMenuAudit)}`);
     assert.ok(
-      gearMenuAudit.items.includes("Orchestrator") || gearMenuAudit.text.includes("Orchestrator"),
-      `Composer gear picker (#menu-gear) missing 'Orchestrator': ${JSON.stringify(gearMenuAudit)}`
+      ["VectoSpark", "VectoConduct", "VectoFleet"].every(label => gearMenuAudit.text.includes(label)) && gearMenuAudit.items.includes("Orchestrator"),
+      `Composer gear picker (#menu-gear) missing working modes: ${JSON.stringify(gearMenuAudit)}`
     );
 
     // Open '/' command menu
@@ -689,6 +690,64 @@ async function main() {
     await openSettingsSectionAndVerify("/vault|passwords|logins/i", ["vault"], '[data-testid="vault-passwords"]');
     const settingsVaultShot = await saveShot(cdp, outDir, "desktop-settings-vault.png");
 
+    // Only synthetic credentials. Keep every vault request inside the page and
+    // hold one reveal until the user has left the login list.
+    const vaultBoundaryAudit = await cdp.eval(`(async () => {
+      const savedFetch = window.fetch;
+      const q = selector => document.querySelector(selector);
+      const settings = () => q('#sidebar [data-act="nav"][data-view="settings"]').click();
+      const show = '[data-act="vp-toggle-secret"][data-id="visual-fixture"]';
+      const tick = () => new Promise(resolve => setTimeout(resolve, 25));
+      const until = async condition => {
+        for (let i = 0; i < 80; i++) { if (condition()) return; await tick(); }
+        throw new Error('Vault fixture did not settle');
+      };
+      let releaseReveal, releaseSave, saves = 0;
+      window.fetch = async (input, init) => {
+        const path = new URL(input.url || input, location.href).pathname;
+        if (path === '/api/passwords') return Response.json({entries:[{id:'visual-fixture', name:'Sample login'}]});
+        if (path === '/api/passwords/visual-fixture/secret') {
+          await new Promise(resolve => { releaseReveal = resolve; });
+          return Response.json({password:'synthetic'});
+        }
+        if (path === '/api/vault/secrets/VISUAL_SAMPLE') {
+          saves++;
+          await new Promise(resolve => { releaseSave = resolve; });
+          return Response.json({ok:true});
+        }
+        if (path.startsWith('/api/passwords') || path.startsWith('/api/vault/')) return Response.json({secrets:[]});
+        return savedFetch(input, init);
+      };
+      try {
+        settings();
+        await until(() => !!q(show));
+        q(show).click();
+        await until(() => !!releaseReveal);
+        q('[data-act="vp-tab"][data-tab="keys"]').click();
+        releaseReveal();
+        await tick();
+        q('[data-act="vp-tab"][data-tab="passwords"]').click();
+        const hidden = !q('[data-testid="vault-revealed-secret"]');
+        q('[data-act="vp-tab"][data-tab="keys"]').click();
+        for (const [id, value] of [['#vp-sec-name','VISUAL_SAMPLE'], ['#vp-sec-val','sample']]) {
+          q(id).value = value;
+          q(id).dispatchEvent(new Event('input', {bubbles:true}));
+        }
+        for (let i = 0; i < 2; i++) q('#vp-sec-val').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+        await until(() => !!releaseSave);
+        releaseSave();
+        await until(() => !q('#vp-sec-val').disabled);
+        return {hidden, savedOnce:saves === 1, cleared:q('#vp-sec-val').value === ''};
+      } finally {
+        releaseReveal?.();
+        releaseSave?.();
+        window.fetch = savedFetch;
+        q('[data-act="vp-tab"][data-tab="passwords"]')?.click();
+        settings();
+      }
+    })()`);
+    assert.ok(Object.values(vaultBoundaryAudit).every(Boolean), `Vault audit failed: ${JSON.stringify(vaultBoundaryAudit)}`);
+
     // Verify #settings-search live filtering narrows rows and clearing restores 1 visible pane
     const searchFilterAudit = await cdp.eval(`(() => {
       const input = document.querySelector('#settings-search');
@@ -820,45 +879,48 @@ async function main() {
     // 3) Outputs live sandboxed HTML preview + Desktop/Phone toggle + numbered pins + Send batch + Approve/Changes/Reject
     await cdp.eval(`(() => {
       const btn = Array.from(document.querySelectorAll('button, [role="tab"]')).find(
-        (el) => (el.textContent || '').trim() === 'Outputs'
+        (el) => (el.textContent || '').trim() === 'Review'
       );
       if (btn) btn.click();
     })()`);
     await new Promise((r) => setTimeout(r, 500));
 
-    const previewAudit = await cdp.eval(`(() => {
-      // Select Landing Preview artifact if not already selected
-      const item = Array.from(document.querySelectorAll('button, [role="button"], li, div')).find(
-        (el) => (el.textContent || '').trim().startsWith('Landing Preview')
+    const previewAudit = await cdp.eval(`(async () => {
+      // Select the specific artifact button, even when the Markdown fixture
+      // sorts first. A parent container with matching text is not clickable.
+      const started = performance.now();
+      let iframe;
+      while (performance.now() - started < 5000) {
+        iframe = document.querySelector('iframe[title="Landing Preview"][sandbox]');
+        if (iframe) break;
+        const item = Array.from(document.querySelectorAll('button[data-act="open-art"]')).find(
+          el => el.querySelector('strong')?.textContent.trim() === 'Landing Preview'
+        );
+        if (item && item.getAttribute('aria-pressed') !== 'true') item.click();
+        await new Promise(r => setTimeout(r, 60));
+      }
+      const sandbox = iframe ? (iframe.getAttribute('sandbox') || '') : '';
+      const hasPhoneToggle = Array.from(document.querySelectorAll('button')).some((b) =>
+        /phone|mobile/i.test(b.textContent || '')
       );
-      if (item) item.click();
-      return new Promise((resolve) => {
-        setTimeout(() => {
-          const iframe = document.querySelector('iframe[sandbox]');
-          const sandbox = iframe ? (iframe.getAttribute('sandbox') || '') : '';
-          const hasPhoneToggle = Array.from(document.querySelectorAll('button')).some((b) =>
-            /phone|mobile/i.test(b.textContent || '')
-          );
-          const hasApprove = Array.from(document.querySelectorAll('button')).some((b) =>
-            /^approve$/i.test((b.textContent || '').trim())
-          );
-          const hasChanges = Array.from(document.querySelectorAll('button')).some((b) =>
-            /request changes/i.test((b.textContent || '').trim())
-          );
-          const hasReject = Array.from(document.querySelectorAll('button')).some((b) =>
-            /^reject$/i.test((b.textContent || '').trim())
-          );
-          resolve({
-            hasIframe: !!iframe,
-            sandbox,
-            unsafeSameOrigin: sandbox.includes('allow-same-origin'),
-            hasPhoneToggle,
-            hasApprove,
-            hasChanges,
-            hasReject,
-          });
-        }, 350);
-      });
+      const hasApprove = Array.from(document.querySelectorAll('button')).some((b) =>
+        /^approve$/i.test((b.textContent || '').trim())
+      );
+      const hasChanges = Array.from(document.querySelectorAll('button')).some((b) =>
+        /request changes/i.test((b.textContent || '').trim())
+      );
+      const hasReject = Array.from(document.querySelectorAll('button')).some((b) =>
+        /^reject$/i.test((b.textContent || '').trim())
+      );
+      return {
+        hasIframe: !!iframe,
+        sandbox,
+        unsafeSameOrigin: sandbox.includes('allow-same-origin'),
+        hasPhoneToggle,
+        hasApprove,
+        hasChanges,
+        hasReject,
+      };
     })()`);
     assert.ok(previewAudit.hasIframe, "Outputs live HTML preview must render inside <iframe sandbox>");
     assert.equal(previewAudit.unsafeSameOrigin, false, "Preview iframe must NEVER include allow-same-origin");
@@ -1027,23 +1089,28 @@ async function main() {
             const colBtn = dock?.querySelector('[data-testid="voice-collapse-toggle"]');
             const endBtn = dock?.querySelector('[data-testid="voice-stop"]');
             const dockText = dock ? (dock.innerText || '') : '';
-            const iconBtnTexts = [micBtn, spkBtn, spdBtn, colBtn].map((b) => (b?.innerText || '').trim());
-            const forbidden = ['Interrupt', 'Hands-free', 'Push to speak', 'Status & tools', 'Mute Mic', 'Mute AI', 'Gemini Live WS', 'Readout', 'MIC', 'COORDINATOR']
+            const controlNames = [micBtn, spkBtn, spdBtn, colBtn, endBtn].map((b) => (b?.getAttribute('aria-label') || b?.innerText || '').trim());
+            const forbidden = ['Hands-free', 'Push to speak', 'Status & tools', 'Mute Mic', 'Mute AI', 'Gemini Live WS', 'Readout', 'MIC', 'COORDINATOR']
               .filter((w) => w === 'MIC' ? /\bMIC\b/.test(dockText) : dockText.toLowerCase().includes(w.toLowerCase()));
             const hasListeningPill = Array.from(dock?.querySelectorAll('.badge, .vd-pill, .pill') || [])
               .some((el) => /listening/i.test(el.textContent || ''));
             // Clear toasts so screenshots are unobstructed
             document.querySelectorAll('#toasts > *').forEach((n) => n.remove());
             const dockWidth = dock ? Math.round(dock.getBoundingClientRect().width) : 0;
-            const compEl = document.querySelector('.composer-stack, .prompt-box');
-            const composerWidth = compEl ? Math.round(compEl.getBoundingClientRect().width) : 0;
+            const centerWidth = Math.round(document.querySelector('#center')?.getBoundingClientRect().width || 0);
+            const width = Math.round(dock?.querySelector('.voice-view')?.getBoundingClientRect().width || 0);
+            const mark = dock?.querySelector('.voice-mark');
             resolve({
               dockFound: !!dock,
               dockWidth,
-              composerWidth,
+              centerWidth,
+              width,
+              visual: !!(mark && mark.width && mark.height),
+              canInterrupt: !!dock?.querySelector('[data-act="voice-barge"]'),
+              hasTranscript: !!dock?.querySelector('[aria-controls="voice-log"]'),
               dockHeight: dock ? Math.round(dock.getBoundingClientRect().height) : 0,
               hasAll5: !!(micBtn && spkBtn && spdBtn && colBtn && endBtn),
-              iconBtnTexts,
+              controlNames,
               forbidden,
               hasListeningPill,
               dockText: dockText.slice(0, 220),
@@ -1054,18 +1121,13 @@ async function main() {
     })()`);
     assert.ok(voiceDockState.dockFound, "[data-testid='voice-dock'] not found or failed to open");
     assert.ok(
-      voiceDockState.dockWidth > 0 &&
-        voiceDockState.dockWidth <= 480 &&
-        voiceDockState.composerWidth > 0 &&
-        voiceDockState.dockWidth <= voiceDockState.composerWidth - 80,
-      `Voice dock must be <= 480px and >= 80px narrower than composer (${voiceDockState.dockWidth}px vs composer ${voiceDockState.composerWidth}px)`
+      voiceDockState.width > 0 && voiceDockState.width <= 620 &&
+        voiceDockState.dockWidth <= voiceDockState.centerWidth && voiceDockState.visual &&
+        voiceDockState.canInterrupt && voiceDockState.hasTranscript,
+      `Expanded voice must fit its chat and show the voice mark, Interrupt and Transcript: ${JSON.stringify(voiceDockState)}`
     );
     assert.ok(voiceDockState.hasAll5, `Voice dock missing one of the 5 required header controls: ${JSON.stringify(voiceDockState)}`);
-    assert.deepEqual(
-      voiceDockState.iconBtnTexts,
-      ["", "", "", ""],
-      `First 4 voice header icon buttons must have zero visible text, got: ${JSON.stringify(voiceDockState.iconBtnTexts)}`
-    );
+    assert.ok(voiceDockState.controlNames.every(Boolean), "Every voice control must have an accessible name");
     assert.equal(
       voiceDockState.forbidden.length,
       0,
@@ -1081,7 +1143,8 @@ async function main() {
         setTimeout(() => {
           document.querySelectorAll('#toasts > *').forEach((n) => n.remove());
           const pop = document.querySelector('[data-testid="voice-speed-popover"]');
-          resolve({ hasPopover: !!pop, popText: pop?.innerText || '' });
+          resolve({ hasPopover: !!pop && !!pop.querySelector('#voice-live-speaker') &&
+            !!pop.querySelector('[data-testid="voice-speed-slider"]'), popText: pop?.innerText || '' });
         }, 150);
       });
     })()`);
@@ -1220,61 +1283,47 @@ async function main() {
     })()`);
     await new Promise((r) => setTimeout(r, 300));
 
-    const streamAudit = await cdp.eval(`(() => {
-      const ta = document.querySelector('textarea');
-      if (ta) {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-        setter.call(ta, 'Analyze src/app.ts and run checks');
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
+    // Wait for the tool event on the new run itself. A previous card may
+    // survive the send, and streaming updates can replace its DOM nodes.
+    const streamAudit = await cdp.eval(`(async () => {
+      const previous = new Set(Array.from(document.querySelectorAll('[data-run-id]'), el => el.dataset.runId));
+      const ta = document.querySelector('textarea#prompt');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, 'Analyze src/app.ts and run checks');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#send-btn').click();
+      const cardNow = () => document.querySelector('[data-testid="live-stream-card"]');
+      const toggleNow = () => cardNow()?.querySelector('[data-testid="live-stream-toggle"]');
+      const started = performance.now();
+      while (performance.now() - started < 10000) {
+        const card = cardNow();
+        const toggle = toggleNow();
+        if (card && toggle && !previous.has(card.dataset.runId) &&
+            card.querySelector('[data-testid="live-tool-row"]')) {
+          if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+          const initialText = card.innerText;
+          toggleNow().click();
+          const collapsed = toggleNow().getAttribute('aria-expanded') === 'false';
+          const toggledText = cardNow().innerText;
+          toggleNow().click();
+          return {
+            foundCard: true, foundToggle: true,
+            hasToolRow: !!cardNow().querySelector('[data-testid="live-tool-row"]'),
+            hasHiveLaunch: /vectofleet/i.test(document.querySelector('#rp')?.innerText || ''),
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            collapsedChanged: collapsed && initialText !== toggledText &&
+              toggleNow().getAttribute('aria-expanded') === 'true',
+            summaryLine: toggledText.slice(0, 120),
+          };
+        }
+        await new Promise(r => setTimeout(r, 60));
       }
-      const sendBtn = document.querySelector('.circle-send, button[aria-label*="send" i]');
-      if (sendBtn) sendBtn.click();
-      return new Promise((resolve) => {
-        let tries = 0;
-        const waitCard = () => {
-          const card = document.querySelector('[data-testid="live-stream-card"]');
-          const toggle = document.querySelector('[data-testid="live-stream-toggle"]');
-          if (card && toggle) {
-            setTimeout(() => {
-              // Ensure expanded so tool row is verified, toggle once to test collapse and back
-              const initialText = card.innerText || '';
-              toggle.click();
-              setTimeout(() => {
-                const toggledText = (document.querySelector('[data-testid="live-stream-card"]')?.innerText || '');
-                toggle.click();
-                setTimeout(() => {
-                  const finalCard = document.querySelector('[data-testid="live-stream-card"]');
-                  const hasToolRow = !!document.querySelector('[data-testid="live-tool-row"]');
-                  const hasHiveLaunch = /vectohive|launch/i.test(document.querySelector('#rp')?.innerText || '');
-                  const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
-                  resolve({
-                    foundCard: true,
-                    foundToggle: true,
-                    hasToolRow,
-                    hasHiveLaunch,
-                    overflow,
-                    collapsedChanged: initialText !== toggledText,
-                    summaryLine: toggledText.slice(0, 120),
-                    expandedLen: (finalCard?.innerText || '').length,
-                  });
-                }, 250);
-              }, 200);
-            }, 900);
-            return;
-          }
-          if (++tries >= 25) {
-            resolve({ foundCard: !!card, foundToggle: !!toggle });
-            return;
-          }
-          setTimeout(waitCard, 120);
-        };
-        waitCard();
-      });
+      return { foundCard: !!cardNow(), foundToggle: !!toggleNow(), summaryLine: cardNow()?.innerText.slice(0, 160) };
     })()`);
     assert.ok(streamAudit.foundCard && streamAudit.foundToggle, `Live stream card/toggle missing: ${JSON.stringify(streamAudit)}`);
     assert.ok(streamAudit.collapsedChanged, `Live stream toggle did not change state: ${JSON.stringify(streamAudit)}`);
     assert.ok(streamAudit.hasToolRow, `Missing [data-testid='live-tool-row']: ${JSON.stringify(streamAudit)}`);
-    assert.ok(streamAudit.hasHiveLaunch, `Missing VectoHive launcher in Work tab: ${JSON.stringify(streamAudit)}`);
+    assert.ok(streamAudit.hasHiveLaunch, `Missing VectoFleet launcher in Work tab: ${JSON.stringify(streamAudit)}`);
     assert.equal(streamAudit.overflow, false, "Horizontal overflow during live stream");
     const streamShot = await saveShot(cdp, outDir, "desktop-phase5-streaming.png");
     await collectRenderedActs(cdp, seenActs);
@@ -1559,36 +1608,108 @@ async function main() {
     await cdp.eval(`document.querySelectorAll('#toasts > *').forEach((n) => n.remove())`);
     const settingsShieldShot = await saveShot(cdp, outDir, "desktop-settings-shield.png");
 
+    // Inference is independent of subscription meters. Changing the time range
+    // should work without refreshing a plan or asking any model to run.
+    await openSettingsSectionAndVerify("/plans.*usage/i", ["providers"], '[data-testid="provider-inference"]');
+    const usageAudit = await cdp.eval(`(() => {
+      const period = () => document.getElementById('usage-period');
+      const select = value => {
+        period().value = value;
+        period().dispatchEvent(new Event('change', { bubbles: true }));
+        return period().value;
+      };
+      const bothPeriods = select('all') === 'all' && select('lastDay') === 'lastDay';
+      const pane = document.getElementById('sec-providers');
+      const text = pane.innerText;
+      return {
+        bothPeriods,
+        hasInference: text.includes('Inference by provider'),
+        unknownCost: text.includes('API key spend') && text.includes('Unknown') && !text.includes('$0.00')
+      };
+    })()`);
+    assert.ok(Object.values(usageAudit).every(Boolean), `Usage audit failed: ${JSON.stringify(usageAudit)}`);
+    await saveShot(cdp, outDir, "desktop-settings-usage.png");
+
+    // Use the disposable browser profile to exercise preview, validation,
+    // persistence, cancellation and an explicit reset to the original workspace.
+    await openSettingsSectionAndVerify("/appearance/i", ["appearance"], '[data-testid="appearance-editor"]');
+    await saveShot(cdp, outDir, "desktop-settings-appearance.png");
+    const appearanceAudit = await cdp.eval(`(() => {
+      const q = selector => document.querySelector('[data-testid="appearance-editor"] ' + selector);
+      const click = selector => q(selector).click();
+      const change = (selector, value) => {
+        const el = q(selector);
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const root = document.documentElement;
+      const stored = () => localStorage.getItem('vc.appearance.v1');
+      const initial = stored();
+      const originalMode = root.dataset.vcAppearance;
+      const result = {};
+      try {
+        click('[data-vap-mode=light]');
+        result.previewOnly = !!q('[data-vap-preview] [data-vc-appearance=light]')
+          && root.dataset.vcAppearance === originalMode && stored() === initial;
+        change('[data-vap-hex=foreground]', q('[data-vap-hex=background]').value);
+        result.blocksUnreadable = q('[data-vap-action=apply]').disabled;
+        click('[data-vap-action=cancel]');
+        result.cancelled = stored() === initial && root.dataset.vcAppearance === originalMode;
+        click('[data-vap-mode=dark]');
+        change('[data-vap-field=preset]', 'Graphite');
+        change('[data-vap-field=font]', 'System');
+        change('[data-vap-field=size]', '16');
+        change('[data-vap-field=contrast]', 'strong');
+        click('[data-vap-swatch="#FFFFFF"]');
+        click('[data-vap-action=apply]');
+        const saved = JSON.parse(stored() || '{}');
+        result.persisted = saved.mode === 'dark' && saved.dark?.accent === '#FFFFFF'
+          && saved.font === 'System' && saved.size === 16 && saved.contrast === 'strong'
+          && root.style.getPropertyValue('--vc-size') === '16px' && root.dataset.vcAppearance === 'dark';
+        click('[data-vap-action=reset]');
+        result.resetStaged = stored() !== null;
+        click('[data-vap-action=apply]');
+        result.restored = stored() === null && !root.dataset.vcAppearance;
+      } finally {
+        if (initial === null) localStorage.removeItem('vc.appearance.v1');
+        else localStorage.setItem('vc.appearance.v1', initial);
+        window.dispatchEvent(new StorageEvent('storage', {key:'vc.appearance.v1', newValue:initial}));
+        click('[data-vap-action=cancel]');
+      }
+      return result;
+    })()`);
+    assert.ok(Object.values(appearanceAudit).every(Boolean), `Appearance audit failed: ${JSON.stringify(appearanceAudit)}`);
+
     // Switch Appearance -> workspaceDensity to "focus" ("Calm & roomy") and confirm Weekly left stays visible
     await openSettingsSectionAndVerify("/appearance/i", ["appearance"], '[data-setting-key="workspaceDensity"]');
-    const focusDensityAudit = await cdp.eval(`(() => {
-      const focusBtn = document.querySelector('[data-act="set-enum"][data-sv="workspaceDensity"][data-val="focus"]');
-      if (!focusBtn) return { found: false };
-      focusBtn.click();
-      return new Promise((resolve) => {
-        setTimeout(() => {
-          const hasFocusClass = document.body.classList.contains('focus-density');
-          const quotaEl = document.querySelector('#sidebar .quota');
-          const foldBtn = document.querySelector('#sidebar [data-act="toggle-sb-quota"]');
-          const qRect = quotaEl ? quotaEl.getBoundingClientRect() : null;
-          const bRect = foldBtn ? foldBtn.getBoundingClientRect() : null;
-          const quotaVisible = !!(quotaEl && quotaEl.offsetParent !== null && getComputedStyle(quotaEl).display !== 'none' && qRect && qRect.height > 20);
-          const weeklyText = (foldBtn?.textContent || '').trim();
-          const btnWidth = bRect ? Math.round(bRect.width) : 0;
-          const stdBtn = document.querySelector('[data-act="set-enum"][data-sv="workspaceDensity"][data-val="engineering"]');
-          if (stdBtn) stdBtn.click();
-          setTimeout(() => {
-            resolve({
-              found: true,
-              hasFocusClass,
-              quotaVisible,
-              weeklyText,
-              btnWidth,
-              restoredStd: !document.body.classList.contains('focus-density'),
-            });
-          }, 200);
-        }, 250);
-      });
+    const focusDensityAudit = await cdp.eval(`(async () => {
+      // Saves are serialized and the settings panel is rebuilt on acknowledgement.
+      // Wait for the rendered choice and the shell to agree before measuring or switching back.
+      const focused = () => document.body.classList.contains('focus-density');
+      async function selectDensity(value) {
+        const selector = '[data-act="set-enum"][data-sv="workspaceDensity"][data-val="' + value + '"]';
+        const button = document.querySelector(selector);
+        if (!button || button.disabled) return false;
+        button.click();
+        const deadline = performance.now() + 10000;
+        while (performance.now() < deadline) {
+          if (document.querySelector(selector)?.getAttribute('aria-pressed') === 'true'
+              && focused() === (value === 'focus')) return true;
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+        throw new Error('Density did not settle on ' + value + '. Body classes: ' + document.body.className);
+      }
+      if (!await selectDensity('focus')) return { found: false };
+      const hasFocusClass = focused();
+      const quotaEl = document.querySelector('#sidebar .quota');
+      const foldBtn = document.querySelector('#sidebar [data-act="toggle-sb-quota"]');
+      const qRect = quotaEl ? quotaEl.getBoundingClientRect() : null;
+      const bRect = foldBtn ? foldBtn.getBoundingClientRect() : null;
+      const quotaVisible = !!(quotaEl && quotaEl.offsetParent !== null && getComputedStyle(quotaEl).display !== 'none' && qRect && qRect.height > 20);
+      const weeklyText = (foldBtn?.textContent || '').trim();
+      const btnWidth = bRect ? Math.round(bRect.width) : 0;
+      const restoredStd = await selectDensity('engineering') && !focused();
+      return { found: true, hasFocusClass, quotaVisible, weeklyText, btnWidth, restoredStd };
     })()`);
     assert.ok(
       focusDensityAudit.found && focusDensityAudit.hasFocusClass && focusDensityAudit.quotaVisible && /Weekly left|5-hour left/i.test(focusDensityAudit.weeklyText) && focusDensityAudit.btnWidth > 80 && focusDensityAudit.restoredStd,

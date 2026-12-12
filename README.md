@@ -1,33 +1,25 @@
 <p align="center">
-  <img src="docs/assets/vectocode-hero.png" alt="VectoCode: Local-First Multi-Agent AI Coding App supporting Claude Code, Codex, Antigravity, API Keys, Local Models, Orchestration Swarms, and Live Voice" width="760">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/vectocode-on-dark.svg">
+    <img src="docs/assets/vectocode-on-light.svg" alt="VectoCode" width="370">
+  </picture>
+</p>
+
+<p align="center"><strong>Work with coding agents in one conversation. Keep your files on your computer.</strong></p>
+
+<p align="center">VectoCode is an open-source workbench built in Rust and Tauri v2. Use Claude Code, Codex, Antigravity, API keys or local models. Give each task its own working copy, inspect changes and comment on exact lines.</p>
+
+<p align="center">
+  <a href="#download-vs-build-from-source">Get started</a> ·
+  <a href="#bring-your-own-ai-and-compliance-boundaries">Connect a provider</a> ·
+  <a href="#option-2-build-manually-from-source">Build from source</a> ·
+  <a href="LICENSE">MIT license</a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/vectocode-logo.png" alt="VectoCode Logo" width="56" height="56">
-</p>
-
-<h1 align="center">VectoCode</h1>
-
-<p align="center">
-  <strong>An open-source, local-first AI coding workbench built in Rust and Tauri v2.</strong><br>
-  Bring your own signed-in Claude Code, Codex, or Antigravity binaries, API keys, or local models with isolated Git worktrees, visual review, and live voice.
-</p>
-
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-F59E0B?style=flat-square" alt="MIT License"></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/core-Rust_%2B_Tauri_v2-161E2E?style=flat-square" alt="Rust and Tauri v2"></a>
-  <a href="#bring-your-own-ai-and-compliance-boundaries"><img src="https://img.shields.io/badge/BYOA-Claude_%C2%B7_Codex_%C2%B7_Antigravity_%C2%B7_Local-38BDF8?style=flat-square" alt="Bring Your Own AI"></a>
-  <a href="#download-vs-build-from-source-windows-and-macos"><img src="https://img.shields.io/badge/platforms-Windows_%C2%B7_macOS_(Source)-10B981?style=flat-square" alt="Windows and macOS"></a>
-</p>
-
-<p align="center">
-  <a href="#in-plain-english">In Plain English</a> ·
-  <a href="#how-it-works">How It Works</a> ·
-  <a href="#bring-your-own-ai-and-compliance-boundaries">Providers &amp; Policies</a> ·
-  <a href="#download-vs-build-from-source-windows-and-macos">Download &amp; Setup</a> ·
-  <a href="#automated-verification">Verification</a> ·
-  <a href="#the-vecto-open-source-suite">Vecto Suite</a> ·
-  <a href="#brand-kit-and-license">Brand Kit</a>
+  <img src="docs/assets/vectocode-workbench.png" width="1024" alt="VectoCode with projects on the left, an agent conversation in the center and a code review on the right.">
+  <br>
+  <em>Demo project · Review the changes and send a follow-up in the same thread.</em>
 </p>
 
 ---
@@ -50,23 +42,47 @@ Most AI coding tools trap your workflow inside one vendor app or run multiple ch
 
 ## How It Works
 
-### 1. Three Execution Gears (`Quick` · `VectoFlow` · `VectoHive`)
+### 1. Four execution modes
 
-* **Quick:** Single-pass streaming directly in your active folder or isolated worktree with live tool cards and instant cancellation.
-* **VectoFlow:** Two-stage **Planner → Builder** workflow that reviews scope before writing code in an isolated worktree.
-* **VectoHive:** Multi-AI team orchestration where workers claim disjoint folder leases, write updates to a shared board, and pass an independent verifier check before landing changes.
+* **Quick** streams a single pass in the active folder or working copy.
+* **VectoFlow** runs a Planner and a Builder in sequence.
+* **Orchestrator** creates a checklist, executes the task and records verification results.
+* **VectoHive** assigns separate folders to workers in isolated Git worktrees. Each working copy gets its own tracked Git check. Integration, project tests and approval remain separate.
+
+**Plan only** is a permission setting available alongside Careful, Balanced and Full Auto. Choose it with `/shield Plan only`. The configuration stores Plan only as `Plan` and Careful as `Guarded`.
 
 ### 2. Core Workbench Capabilities
 
 | Capability | What It Gives You |
 | :--- | :--- |
-| **5-Tier Settings &amp; 35 Slash Commands** | Managed defaults, global user config, project config, local overrides, and CLI flags with live precedence badges plus all `35` commands (`/quick`, `/flow`, `/hive`, `/plan`, `/compact`, `/autocompact`, `/shield`, `/usage`, `/doctor`, `/voice`, and more). |
+| **5-Tier Settings &amp; 36 Slash Commands** | Managed defaults, global user config, project config, local overrides, and CLI flags with live precedence badges plus all `36` commands (`/quick`, `/flow`, `/hive`, `/plan`, `/compact`, `/autocompact`, `/shield`, `/usage`, `/doctor`, `/voice`, and more). |
 | **Safe Local Checkpoints** | Plain-English Git isolation with `.worktreeinclude`, shared dependency links, setup/cleanup hooks, hunk-level staging/reverting, and clean undo checkpoints. |
-| **Interactive Visual Review** | Sandboxed Desktop (`1440×900`) &amp; Mobile (`390×844`) HTML previews, numbered visual pin bubbles, zero-cap local Range video/audio inspection, isolated `/browser` profile sessions, and `Approve / Request Changes / Reject` decisions. |
-| **Live Voice Command Center** | Cross-project spoken briefing (`Needs OK`, active work, and plan quota pacing) via `Gemini Live`, `OpenAI Realtime`, `xAI Realtime`, or `$0` local **Whisper + Piper** over 24 kHz PCM WebSockets with Safety Shield gating. |
+| **Interactive Visual Review** | In **Review**, choose **Add a review copy** for a file, or **Open review board** for an existing item. Jump to a page, pin a comment, compare versions and send selected notes to the active chat. HTML previews, images, local video and audio also support review. |
+| **Live Voice** | Ask for a workspace briefing, address specific projects or tasks, and review a plan before applying it. Keep the call and transcript in the original chat. Connect Gemini Live, OpenAI Realtime, xAI Realtime or local Whisper with Kokoro or Piper. |
 | **Native Desktop + Phone Companion** | Single-file Tauri v2 desktop wrapper around the local engine with native OS folder picker, optional background tray, keep-awake toggle, and paired mobile steering at `/?view=companion`. |
 
 ---
+
+### Dictate and hear replies without a speech key
+
+Open **Settings → Voice → Local speech** and choose **Local packs**. Install **Whisper** for dictation. To hear a completed answer after a dictated message, install **Kokoro** and enable **Read replies aloud after dictation**. Existing local server users can keep their Whisper and Piper setup. Dictation and playback run locally. Sending a message still shares its text with the selected chat model.
+
+Pack installation requires standard 64-bit CPython 3.10–3.14 on the system PATH, or 3.11–3.14 on Windows ARM64. The two downloads together are at most 292 MB. Allow 650 MiB free during installation. **Verify** checks the files and tests the engine offline. See [the local speech guide](docs/LOCAL-TOOLS.md#speech-packs) for supported languages and licensing.
+
+### Review a long document
+
+Import a PDF, Word DOCX, PowerPoint PPTX, ODT or ODP file up to 24 MiB. Enter a page or slide number to jump straight there, including beyond page 30. VectoCode stores a review copy while preserving the original. [Isolated page conversion](docs/LOCAL-TOOLS.md#document-and-slide-previews) needs Linux tools or an existing Windows WSL 2 environment. On other systems, import page images. Markdown and plain text open directly.
+
+### Direct multiple tasks by voice
+
+1. Start a call from an open chat and ask “What’s blocked, and what’s running across my projects?”
+2. Name each destination. For example, “Tell task Checkout in project Store to check retries and tell task Guide in project Docs to verify links.” Choose an exact match if more than one task has the same name.
+3. Say “Change step two to check local anchors” or “Undo that edit.” Use **Recheck plan** and then **Apply** on screen. Each task uses its own working copy, model and permissions. Provider calls may use quota. Requests that need human review stay pending.
+4. Say “Read progress” or “Go back to my chat.” A queued update reaches the next eligible step. A single-pass provider may already be processing its input. Ending the call leaves running tasks alone.
+
+A briefing counts projects with accessible conversations. It reads up to three priorities and lists up to 20 tasks. You can address another task directly by name. A review holds up to four instructions and expires after two minutes. A provider must supply a final input transcript for spoken workspace commands. Typed voice commands use the same dispatcher. Check the workbench for confirmed results.
+
+In **Changes**, the working copy and refresh controls share the top row with **More actions**. Use **Save checkpoint** above the file list. Select a checkpoint for **Restore**. Open section actions to comment, stage or unstage, or review a discard. Setup, push and recovery require explicit confirmation.
 
 ## Bring Your Own AI and Compliance Boundaries
 
@@ -81,7 +97,7 @@ VectoCode is built to respect every AI provider's terms and your privacy from co
 
 ---
 
-## Download vs. Build From Source (Windows and macOS)
+## Download vs. Build From Source
 
 ### What Users Download
 
@@ -89,14 +105,14 @@ VectoCode is built to respect every AI provider's terms and your privacy from co
 | :--- | :--- | :--- |
 | **Windows (x64)** | Standalone **`vectocode-desktop.exe`** (from Releases when published) or build from source below | True single-file Windows app (embeds both the web UI and the WebView2 loader DLL). Unsigned open-source builds trigger Windows SmartScreen once: click **More info → Run anyway**. |
 | **macOS (Apple Silicon / Intel)** | **Download the source repository and compile natively on your Mac** *(until signed `.dmg` releases are added)* | macOS `.app`/`.dmg` bundles **cannot** be cross-compiled from Windows because Tauri requires Apple's macOS/Xcode SDK. The Rust &amp; Tauri codebase already supports macOS Keychain (`apple-native`) and AppleScript folder pickers—simply build it on a Mac (see below). |
-| **Browser / Linux** | Run **`vectocode-server`** locally and open `http://127.0.0.1:4177` | Full workbench UI in Chrome, Edge, Safari, or Firefox on Windows, macOS, and Linux. |
+| **Linux** | Build the native desktop app or run **`vectocode-server`** locally | The desktop app uses WebKitGTK. The server opens the full workbench in your browser at `http://127.0.0.1:4177`. |
 
 ### Option 1: Let Your AI Harness Build It for You (macOS, Windows, or Linux)
 
-**No manual build juggling needed:** paste this single prompt into **Claude Code**, **OpenAI Codex**, or **Google Antigravity** on your Mac or Windows machine, and your AI harness will clone VectoCode, check your local toolchain, build the web UI and desktop app, and launch it for you:
+Paste this prompt into **Claude Code**, **OpenAI Codex**, or **Google Antigravity** on your machine to build and launch VectoCode:
 
 ```text
-Clone https://github.com/robbendana/vectocode into ~/vectocode (or C:\Tools\vectocode on Windows), read README.md, verify Node.js 22+, Git, and Rust (plus Xcode Command Line Tools on macOS or MinGW/MSVC on Windows), build the UI with npm --prefix ui install && npm --prefix ui run build, run cargo test --workspace, and launch VectoCode Desktop (cargo run --release -p vectocode-desktop) for my OS.
+Clone https://github.com/robbendana/vectocode into ~/vectocode (or C:\Tools\vectocode on Windows), read the build prerequisites in README.md for my OS, build the UI with npm --prefix ui install && npm --prefix ui run build, run cargo test --workspace, and launch VectoCode Desktop (cargo run --release -p vectocode-desktop).
 ```
 
 ### Option 2: Build Manually From Source
@@ -107,6 +123,18 @@ Clone https://github.com/robbendana/vectocode into ~/vectocode (or C:\Tools\vect
 * **Node.js 22+** and **npm**
 * **Git**
 * **Optional Provider CLIs:** Sign into `claude`, `codex`, or `agy` locally (or start Ollama / LM Studio on localhost)
+
+On Debian 13 or Ubuntu 24.04, install the Linux build tools and D-Bus headers for the server:
+
+```bash
+sudo apt install build-essential pkg-config libdbus-1-dev
+```
+
+For the native desktop app and the full workspace test suite, also install the desktop libraries:
+
+```bash
+sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev
+```
 
 <details open>
 <summary><b>macOS / Linux Build &amp; Launch Commands</b></summary>
@@ -157,6 +185,10 @@ Override the local port with `VECTOCODE_PORT` and the data folder with `VECTOCOD
 
 ---
 
+## Background coordination
+
+Use `/agents` in an existing conversation for run details, available model IDs and command examples. `/agents auto` selects an eligible connection from your list for one task. `/agents plan` can send a plan from one provider to a builder on another. Both require recent five-hour and weekly usage readings. Ordinary model selection stays manual. [Command syntax, recovery and Git checks](docs/API-CONTRACT.md#background-coordination)
+
 ## Automated Verification
 
 ```bash
@@ -165,16 +197,18 @@ node tests/parity-check.mjs
 node tests/phase2-review-check.mjs
 node tests/phase3-voice-check.mjs
 node tests/phase4-e2e-check.mjs
-node tests/phase5-hardening-check.mjs
+node tests/phase5-hardening-check.mjs --local-only
 node tests/visual-check.mjs
 ```
+
+The Phase 5 check needs release builds of the desktop and server. Omitting `--local-only` also calls a signed-in CLI and can use provider allowance. On POSIX systems, `python3 tests/engine-recovery.py target/release/vectocode-server` exercises restart, task isolation, usage routing, and cross-provider work using temporary local CLI fixtures.
 
 <details>
 <summary>Repository Layout</summary>
 
 | Path | Contents |
 | :--- | :--- |
-| `crates/vectocode-core/` | Local SQLite DB + additive migrations, 5-tier settings, OS Keychain vault &amp; masker, Git worktrees/checkpoints, 35 slash commands, CLI streaming adapters, quota tracker, review engine, voice bridge, schedules, and PTY shell |
+| `crates/vectocode-core/` | Local SQLite DB + additive migrations, 5-tier settings, OS Keychain vault &amp; masker, Git worktrees/checkpoints, 36 slash commands, CLI streaming adapters, quota tracker, review engine, voice bridge, schedules, and PTY shell |
 | `crates/vectocode-server/` | Axum local HTTP &amp; WebSocket server (`127.0.0.1` loopback), terminal/events/voice WS bridges, and embedded static UI serving |
 | `crates/vectocode-desktop/` | Tauri v2 desktop wrapper, embedded `ui/dist` extraction, Windows standalone WebView2 loader stub, single-instance focus handoff, tray menu, and native OS folder picker |
 | `ui/` | Lean TypeScript + Vite + xterm workbench UI (`Desktop`, `Mobile`, and `Phone Companion` views) |
@@ -199,12 +233,18 @@ VectoCode belongs to an ecosystem of free, MIT-licensed developer tools built ar
 
 ## Brand Kit and License
 
-Official VectoCode Pulse Monolith logos, hero banners, color hex values, and attribution rules live in [`BRAND.md`](BRAND.md) and [`docs/assets/`](docs/assets):
+The [brand kit](BRAND.md) includes the Platinum mark, colors and usage guidelines.
 
-| Asset | SVG | PNG / Binary |
-| :--- | :---: | :---: |
-| **Pulse Monolith App Icon** | [`vectocode-logo.svg`](docs/assets/vectocode-logo.svg) | [`vectocode-logo.png`](docs/assets/vectocode-logo.png) |
-| **Hero Architecture Card** | · | [`vectocode-hero.png`](docs/assets/vectocode-hero.png) |
-| **Desktop Bundle Icons** | · | [`icon.ico` · `icon.icns` · `icon.png`](crates/vectocode-desktop/icons) |
+| Asset | Vector | Other formats |
+| :--- | :--- | :--- |
+| App icon | [SVG](docs/assets/vectocode-logo.svg) | [1024 px PNG](docs/assets/vectocode-logo.png) |
+| VectoCode wordmark | [On dark](docs/assets/vectocode-on-dark.svg) · [On light](docs/assets/vectocode-on-light.svg) | [Banner](docs/assets/vectocode-hero.png) |
+| Desktop icons | [Compact mark](docs/assets/vectocode-compact.svg) | [ICO, ICNS and PNG](crates/vectocode-desktop/icons) |
 
-Released under the [MIT License](LICENSE) (Copyright © 2026 Roberto J. Bendana). When sharing VectoCode visuals, include: `VectoCode by Roberto J. Bendana | https://github.com/robbendana/vectocode (MIT License)`.
+Released under the [MIT License](LICENSE). Copyright © 2026 Roberto J. Bendana.
+
+Please credit shared visuals with the following line.
+
+```text
+VectoCode by Roberto J. Bendana | https://github.com/robbendana/vectocode (MIT License)
+```

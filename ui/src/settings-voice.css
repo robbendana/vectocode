@@ -1,0 +1,129 @@
+/* Settings → Voice. This surface uses the same typography, palette and focus
+   rings as the rest of the modal. The static speaker art never captures audio. */
+#sec-voice .sv-body { container-type: inline-size; color: var(--text); }
+#settings-layer #sec-voice > .set-pane-head p { display: none; }
+.sv-grid {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  gap: 7%;
+  padding: 9px 0 25px;
+}
+.sv-source, .sv-controls { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+#sec-voice .sv-body :is(h3,strong,label) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: var(--vc-size,14px);
+  font-weight: 520;
+  letter-spacing: -.012em;
+  line-height: 1.45;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#sec-voice .sv-body h3 { font-size: var(--vc-size,15px); font-weight: 560; }
+#sec-voice .sv-body p, .sv-unavailable p {
+  font-size: var(--vc-size,13px);
+  line-height: 1.5;
+  color: var(--text-2);
+  margin: 0;
+}
+#sec-voice .sv-body p[role=alert] { color: var(--text); font-weight: 540; }
+#sec-voice .sv-providers {
+  border-radius: 11px;
+  border: 1px solid var(--settings-edge);
+  background: color-mix(in srgb,var(--settings-control) 28%,transparent);
+  display: grid;
+  padding: 4px;
+  gap: 2px;
+}
+.sv-providers button {
+  display: grid;
+  grid-template-columns: 15px 1fr auto;
+  align-items: center;
+  border-radius: 7px;
+  gap: 11px;
+  min-height: 41px;
+  padding: 7px 12px;
+  text-align: left;
+  font-size: var(--vc-size,13.5px);
+  line-height: 1.4;
+  color: var(--settings-label);
+}
+.sv-providers button:hover { background: var(--settings-control); }
+.sv-providers button[aria-checked=true] { background: var(--settings-selection); color: var(--text); font-weight: 530; }
+.sv-providers button small,
+#sec-voice .sv-field span,
+.sv-signature span { color: var(--text-2); font-size: var(--vc-size,12.5px); font-weight: 400; }
+.sv-radio { border-radius: 50%; height: 15px; width: 15px; border: 1.25px solid var(--text-3); }
+.sv-providers button[aria-checked=true] .sv-radio { border: 4.5px solid var(--vc-accent-ink); }
+.sv-key { display: flex; flex-direction: column; gap: 8px; }
+.sv-key > div, .sv-field > div, .sv-duplex, .sv-start, .sv-start > span, .sv-route, .sv-unavailable {
+  display: flex; justify-content: space-between; gap: 10px; align-items: center;
+}
+#sec-voice .sv-key .field { flex: 1; min-width: 0; min-height: 36px; }
+#sec-voice .sv-key .btn-sec { min-height: 36px; padding-inline: 14px; }
+#sec-voice .sv-key .sv-link { display: inline-flex; align-items: center; gap: 5px; font-size: var(--vc-size,12.5px); color: var(--text-2); min-height: 24px; }
+#sec-voice .sv-key .sv-link:hover { text-decoration: underline; color: var(--text); }
+.sv-route { align-items: flex-start; justify-content: flex-start; border-top: 1px solid var(--settings-line); padding-top: 15px; }
+.sv-route > svg { flex: none; margin-top: 2px; color: var(--text-2); }
+#sec-voice .sv-route strong { font-size: var(--vc-size,13.5px); margin-bottom: 3px; }
+.sv-signature {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(70px,49%);
+  align-items: center;
+  gap: 12px;
+  min-height: 116px;
+  padding: 18px 20px;
+  border: 1px solid var(--settings-edge);
+  border-radius: 11px;
+  background: radial-gradient(ellipse 80% 165% at 78% 17%,color-mix(in srgb,var(--vc-accent-ink) 10%,transparent),transparent 92%),
+    linear-gradient(130deg,var(--settings-control),var(--settings-rail));
+}
+.sv-signature svg { color: var(--vc-accent-ink); width: 100%; }
+#sec-voice .sv-signature strong { display: block; font-weight: 560; font-size: calc(var(--vc-size,14px) + 10px); line-height: 1.2; letter-spacing: -.032em; margin-bottom: 5px; }
+.sv-signature strong::first-letter { text-transform: uppercase; }
+.sv-signature span { overflow-wrap: anywhere; }
+.sv-field { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+#sec-voice .sv-field .field { width: 100%; min-height: 36px; text-overflow: ellipsis; }
+#sec-voice .sv-filters { flex-wrap: wrap; }
+#sec-voice .sv-filters > * { flex: 1 1 150px; }
+#sec-voice .sv-field output { font-variant-numeric: tabular-nums; font-weight: 560; color: var(--vc-accent-ink); }
+#sec-voice #sv-speed { accent-color: var(--vc-accent-ink); width: 100%; cursor: pointer; min-height: 25px; margin: -3px 0; }
+#sec-voice .sv-field .sv-scale { font-variant-numeric: tabular-nums; margin-top: -4px; }
+#sec-voice .sv-scale span { font-size: var(--vc-size,11.5px); }
+.sv-duplex, .sv-start, #sec-voice .sv-local { padding: 16px 0; border-top: 1px solid var(--settings-line); border-radius: 0; }
+.sv-duplex > div { display: grid; gap: 3px; }
+.sv-duplex button { flex-shrink: 0; }
+#sec-voice .sv-local { margin: 0; background: none; }
+#sec-voice .sv-local summary { font-size: var(--vc-size,13.5px); color: var(--settings-label); }
+.sv-check { display: grid; gap: 12px; margin-top: 12px; }
+.sv-check > div:not(.sv-addresses), .sv-package > div:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sv-check > .sv-addresses { margin-block: 2px; }
+.sv-package { justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--settings-line); }
+.sv-package > div:first-child { flex: 1 1 220px; overflow-wrap: anywhere; }
+.sv-addresses .field { width: 100%; }
+.sv-check :is(button,meter)[hidden], .sv-start[hidden], .sv-check p:empty { display: none !important; }
+.sv-check meter { width: 120px; max-width: 100%; }
+.sv-check button { gap: 6px; }
+.sv-addresses { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-block: 14px 9px; }
+#sec-voice .sv-addresses label { min-width: 0; flex-direction: column; align-items: stretch; }
+.sv-start { color: var(--text-2); font-size: var(--vc-size,13px); padding-bottom: 0; }
+.sv-start button { flex-shrink: 0; gap: 8px; padding-inline: 15px; }
+.sv-start span { justify-content: flex-start; }
+.sv-start svg { flex: none; }
+.sv-unavailable { justify-content: flex-start; padding: 20px; border: 1px solid var(--settings-edge); border-radius: 11px; }
+@container (max-width: 715px) {
+  .sv-grid { grid-template-columns: 1fr; gap: 24px; }
+  .sv-addresses { grid-template-columns: 1fr; }
+  .sv-start { flex-wrap: wrap; }
+}
+@container (max-width: 350px) {
+  .sv-providers button { padding: 7px 6px; gap: 7px; grid-template-columns: 15px 1fr; }
+  .sv-providers button small { grid-column: 2; }
+  .sv-key > div { flex-wrap: wrap; }
+  .sv-start button { width: 100%; }
+}
+@media (forced-colors: active) {
+  .sv-providers button[aria-checked=true] .sv-radio { border-color: Highlight; }
+}

@@ -5,11 +5,16 @@ import { PARITY_COMMANDS } from "./generated/parity";
 
 const iso = (minsAgo: number) => new Date(Date.now() - minsAgo * 60000).toISOString();
 const now = () => new Date().toISOString();
+const cleanups = new Map<string, { id: string; reason: string; beforeTokens: number; afterTokens: number; createdAt: string }>();
 
 const projects: any[] = [
   { id: "proj_demo1", name: "northwind-app", path: "~/code/northwind-app", defaultBranch: "main", pinned: false, archived: false, createdAt: iso(9000), updatedAt: iso(1) },
   { id: "proj_demo2", name: "docs-site", path: "~/code/docs-site", defaultBranch: "main", pinned: false, archived: false, createdAt: iso(8000), updatedAt: iso(120) },
 ];
+const demoWorktrees = new Map(projects.map((project) => [project.id, [
+  { id: "wt_main", name: "main", branch: "main", isMain: true },
+  { id: "wt_2", name: "feature-auth", branch: "worktree/feature-auth", isMain: false },
+]]));
 const threads: any[] = [
   { id: "thr_d1", projectId: "proj_demo1", worktree: "main", title: "Fix the login button on mobile", gear: "VectoHive", model: "claude-sonnet-4-6", effort: "medium", shieldMode: "Balanced", pinned: true, archived: false, status: "waiting", tokenCount: 118000, tokenBudget: 200000, planChecklist: [], createdAt: iso(300), updatedAt: iso(1) },
   { id: "thr_d2", projectId: "proj_demo1", worktree: "feature-auth", title: "Add refresh-token rotation", gear: "VectoFlow", model: "gemini-2.5-pro", effort: "high", shieldMode: "Guarded", pinned: false, archived: false, status: "running", tokenCount: 44000, tokenBudget: 200000, planChecklist: [], createdAt: iso(200), updatedAt: iso(4) },
@@ -118,7 +123,7 @@ export async function demoApi(method: string, path: string, body: any): Promise<
     if (p === "/api/health") return { ok: true, version: "0.1.0", testAdapter: true };
     if (p === "/api/system/info") return { os: "windows", arch: "x86_64", totalRamGb: 16, availableRamGb: 8.4, ramHeavyBuildCap: 2, activeHeavyBuilds: 1, cpuCount: 12 };
     if (p === "/api/projects") return { projects };
-    if (m(/^\/api\/projects\/[^/]+\/worktrees$/)) return { worktrees: [{ id: "wt_main", name: "main", branch: "main", isMain: true }, { id: "wt_2", name: "feature-auth", branch: "worktree/feature-auth", isMain: false }] };
+    if (m(/^\/api\/projects\/[^/]+\/worktrees$/)) return { worktrees: demoWorktrees.get(p.split("/")[3]) ?? [] };
     if (m(/^\/api\/projects\/[^/]+\/files$/)) { const d = sp.get("path") ?? ""; return { worktree: sp.get("worktree"), path: d, entries: d ? (treeKids[d] ?? []) : treeRoot }; }
     if (m(/^\/api\/projects\/[^/]+\/file-content$/)) { const fp = sp.get("path") ?? ""; if (fp.includes(".env")) throw new ApiError("That file is protected.", 403, "forbidden"); return { path: fp, content: fp.endsWith(".css") ? ".login-button {\n  width: 100%;\n  max-width: 420px;\n}\n" : "# northwind-app\n\nSample project used for the demo.\n", binary: false, size: 100, redacted: false }; }
     if (m(/^\/api\/projects\/[^/]+\/diff$/)) return diff;
@@ -128,9 +133,13 @@ export async function demoApi(method: string, path: string, body: any): Promise<
     if (m(/^\/api\/threads\/[^/]+\/messages$/)) { const id = p.split("/")[3]; return { messages: messages[id] ?? [], queuedSteers: id === "thr_d2" ? [{ id: "s1", content: "Also keep the old token for 30 seconds", createdAt: iso(1) }] : [] }; }
     if (m(/^\/api\/threads\/[^/]+\/context$/)) {
       const id = p.split("/")[3]; const t = threads.find((x) => x.id === id);
-      return { threadId: id, tokenCount: t?.tokenCount ?? 0, tokenBudget: 200000, autoCompact: { enabled: true, windowPercent: 80, windowTokens: null, effectiveCeilingTokens: 160000 },
-        breakdown: { rulesTokens: 6200, memoryTokens: 3100, filesTokens: 41000, toolsTokens: 12400, chatTokens: Math.max(0, (t?.tokenCount ?? 0) - 62700) },
-        loadedRules: ["AGENTS.md", ".vectocode/rules/style.md"], envVars: [{ key: "NODE_ENV", value: "development", layer: "project" }, { key: "API_BASE", value: "http://localhost:3000", layer: "local" }, { key: "LOG_LEVEL", value: "info", layer: "global" }], shieldMode: t?.shieldMode ?? "Balanced", activeWorktree: t?.worktree ?? "main" };
+      const total = t?.tokenCount ?? 0;
+      const rules = Math.min(6200, total), memory = Math.min(3100, total - rules);
+      return { threadId: id, model: t?.model, tokenCount: total, tokenBudget: 200000, usageSource: "estimated",
+        budgetSource: "app_default", providerContextWindow: null, running: t?.status === "running", lastCompaction: cleanups.get(id) ?? null,
+        autoCompact: { enabled: true, windowPercent: 80, windowTokens: null, effectiveCeilingTokens: 160000 },
+        breakdown: { rulesTokens: rules, memoryTokens: memory, filesTokens: null, toolsTokens: null, chatTokens: total - rules - memory },
+        loadedRules: ["AGENTS.md", ".vectocode/rules/style.md"], envVars: [{ key: "NODE_ENV", layer: "project" }, { key: "API_BASE", layer: "local" }, { key: "LOG_LEVEL", layer: "global" }], shieldMode: t?.shieldMode ?? "Balanced", activeWorktree: t?.worktree ?? "main" };
     }
     if (p === "/api/work/triage") return { items: triage };
     if (p === "/api/hive/leases") return { leases: [{ id: "l1", owner: "builder-1", pathPrefix: "src/auth", worktree: "feature-auth" }, { id: "l2", owner: "ui-check", pathPrefix: "src/login", worktree: "main" }] };
@@ -141,7 +150,7 @@ export async function demoApi(method: string, path: string, body: any): Promise<
       { provider: "claude", label: "Claude", status: "ok", fiveHourUsedPct: 12, fiveHourResetAt: new Date(Date.now() + 3 * 3600e3).toISOString(), weeklyUsedPct: 24, weeklyResetAt: new Date(Date.now() + 4 * 86400e3).toISOString(), pacing: "on_track" },
       { provider: "antigravity", label: "Antigravity", status: "ok", fiveHourUsedPct: 58, fiveHourResetAt: null, weeklyUsedPct: 41, weeklyResetAt: null, pacing: "fast" },
       { provider: "codex", label: "Codex", status: "unavailable", fiveHourUsedPct: null, weeklyUsedPct: null, pacing: "unknown", detail: "Not signed in" },
-    ], byok: { todayUsd: 0, totalUsd: 0 } };
+    ], byok: { todayUsd: null, totalUsd: null }, inference: null };
     if (p === "/api/providers") return { providers: [
       { id: "claude", name: "Claude CLI", kind: "cli_subscription", installed: true, authenticated: true, models: ["claude-sonnet-4-6", "claude-opus-4-6"] },
       { id: "agy", name: "Antigravity CLI", kind: "cli_subscription", installed: true, authenticated: true, models: ["gemini-2.5-pro", "gemini-2.5-flash"] },
@@ -149,6 +158,10 @@ export async function demoApi(method: string, path: string, body: any): Promise<
     if (p === "/api/artifacts") return { artifacts };
     if (p === "/api/schedules") return { schedules };
     if (p === "/api/vault/secrets") return { secrets: [{ name: "OPENAI_API_KEY", scope: "global", projectId: null, set: true, updatedAt: iso(500) }] };
+    if (p === "/api/extensions/access") return {
+      provider: sp.get("provider") ?? "claude", model: sp.get("model") ?? "claude-sonnet-4-6",
+      entries: [], warnings: ["Demo mode. Start the local engine to discover and manage MCP servers."],
+    };
     if (p === "/api/extensions/mcp") return { global: { mcpServers: {} }, project: { mcpServers: { github: { command: "npx", args: ["-y", "@modelcontextprotocol/server-github"] } } }, inherited: { claude: [], agy: [], codex: [] } };
     if (p === "/api/extensions/skills") return { skills: [{ name: "release-notes", description: "Turns merged changes into plain release notes.", path: ".vectocode/skills/release-notes/SKILL.md", scope: "project" }] };
     if (p === "/api/extensions/rules") return { rules: [{ source: "AGENTS.md", scope: "project", content: "# Rules\n- Keep answers short.\n- Never touch main directly.\n" }] };
@@ -165,6 +178,13 @@ export async function demoApi(method: string, path: string, body: any): Promise<
       { id: "mcp_builtin", name: "VectoCode Built-in MCP", category: "Automation", description: "Expose browser, computer use, vault login and connectors to AI helpers.", connected: false, status: "disconnected", account: null, detail: "Ready to register", fields: [], actions: [] },
     ] };
   } else if (method === "POST") {
+    if (m(/^\/api\/projects\/[^/]+\/worktrees$/)) {
+      const id = p.split("/")[3];
+      const worktree = { id: "wt_" + body.name, name: body.name, branch: "worktree/" + body.name, isMain: false };
+      const worktrees = demoWorktrees.get(id) ?? [{ id: "wt_main", name: "main", branch: "main", isMain: true }];
+      demoWorktrees.set(id, [...worktrees, worktree]);
+      return { worktree, hookResults: [] };
+    }
     if (p === "/api/system/pick-folder") return { canceled: false, path: "~/code/picked-project" };
     if (p === "/api/desktop/keep-awake") return { enabled: !!body.enabled, applied: true };
     if (p === "/api/companion/pair") { companion.on = true; return { pairingCode: "VC4829", token: "vcc_demo_token_0123456789", expiresAt: new Date(Date.now() + 86400e3).toISOString(), companionUrl: "/?view=companion" }; }
@@ -214,19 +234,21 @@ export async function demoApi(method: string, path: string, body: any): Promise<
       if (voiceState.active) demoVoiceTurns.push({ role: "assistant", text: res.spokenResponse, timestamp: now() });
       return res;
     }
-    if (p === "/api/media/extract") return { path: body.path, kind: "video", sizeBytes: 542180400, durationSeconds: 94, extractor: "ffmpeg", keyframes: [{ timestampSec: 0, label: "00:00", path: null }, { timestampSec: 31, label: "00:31", path: null }, { timestampSec: 62, label: "01:02", path: null }], transcriptExcerpt: "", providerRoutingNote: "Extracted local metadata and keyframes for Claude, Codex and Antigravity. Gemini BYOK supports direct video upload." };
+    if (p === "/api/media/extract") return { path: body.path, kind: "video", sizeBytes: 542180400, durationSeconds: 94, extractor: "ffmpeg", keyframes: [{ timestampSec: 0, label: "00:00", path: null }, { timestampSec: 31, label: "00:31", path: null }, { timestampSec: 62, label: "01:02", path: null }], transcriptExcerpt: "", providerRoutingNote: "Sample timestamps. The demo does not read files or contact a model." };
     if (p === "/api/review/comments") { const c = { id: "rc_" + Math.random().toString(36).slice(2, 7), status: "draft", createdAt: now(), updatedAt: now(), ...body }; if (c.targetKind === "artifact_pin" && !c.pinNumber) c.pinNumber = comments.filter((x) => x.artifactId === c.artifactId && x.targetKind === "artifact_pin").length + 1; comments.push(c); return { comment: c }; }
     if (p === "/api/review/comments/send-batch") { const ids: string[] = body.commentIds ?? []; comments.forEach((c) => { if (ids.includes(c.id)) c.status = "sent"; }); const m = { id: "m" + Math.random(), role: "user", kind: "review_feedback", content: "Please address these review notes:\n" + comments.filter((c) => ids.includes(c.id)).map((c) => `- ${c.targetKind === "artifact_pin" ? "Pin #" + c.pinNumber : "Note"}: ${c.body}`).join("\n"), createdAt: now() }; (messages[body.threadId] ??= []).push(m); return { ok: true, sentCount: ids.length, message: m, comments }; }
     if (m(/^\/api\/artifacts\/[^/]+\/decision$/)) { const a: any = artifacts.find((x) => x.id === p.split("/")[3]); if (a) a.status = body.decision; return { artifact: a, decision: { decision: body.decision, note: body.note } }; }
     if (p === "/api/preview/validate-url") { const ok = /^https?:\/\/(localhost|127\.0\.0\.1)/.test(body.url); return { allowed: ok, reason: ok ? "Localhost preview URL permitted." : "That address is not on your allowlist.", normalizedUrl: ok ? body.url : null }; }
     if (p === "/api/artifacts") { const a = { id: "art_" + Math.random().toString(36).slice(2, 6), status: "pending", version: 1, createdAt: now(), ...body }; artifacts.push(a); return { artifact: a }; }
-    if (p === "/api/media/inspect") return { path: body.path, name: body.path.split("/").pop(), sizeBytes: 542180400, mime: "video/mp4", kind: "video", localOnlyCap: false, streamUrl: "about:blank", providerRoutingNote: "Zero VectoCode file size cap. Gemini BYOK Files API accepts raw video up to 2 GB/20 GB; CLI adapters use local frame/transcript extraction." };
+    if (p === "/api/media/inspect") return { path: body.path, name: body.path.split("/").pop(), sizeBytes: 542180400, mime: "video/mp4", kind: "video", localOnlyCap: false, streamUrl: "about:blank", providerRoutingNote: "Sample recording. Open a real project to review a local clip." };
     if (p === "/api/browser/session") return { session: { id: "brw_1", url: body.url, dryRun: true, status: "running" } };
     if (p === "/api/threads") { const t = { id: "thr_" + Math.random().toString(36).slice(2, 7), pinned: false, archived: false, status: "idle", tokenCount: 0, tokenBudget: 200000, planChecklist: [], createdAt: now(), updatedAt: now(), ...body }; threads.unshift(t); messages[t.id] = []; return { thread: t }; }
     if (m(/^\/api\/threads\/[^/]+\/runs\/[^/]+\/cancel$/)) {
       const parts = p.split("/"); const id = parts[3], rid = parts[5];
       const r = (demoRuns[id] ?? []).find((x) => x.id === rid);
       if (r) { r.status = "canceled"; r.finishedAt = now(); }
+      const thread = threads.find((t) => t.id === id);
+      if (thread && !(demoRuns[id] ?? []).some((run) => run.status === "running")) thread.status = "idle";
       return { ok: true, run: { id: rid, status: "canceled" } };
     }
     if (m(/^\/api\/threads\/[^/]+\/runs$/)) {
@@ -239,7 +261,7 @@ export async function demoApi(method: string, path: string, body: any): Promise<
     }
     if (p === "/api/hive/runs") {
       const ws = (body.workers ?? []).map((w: any, i: number) => ({ name: w.name, provider: w.provider, folder: w.folder, worktree: "wt-" + w.name, leaseId: "lease_d" + i }));
-      triage.unshift({ id: "tri_h" + Math.random().toString(36).slice(2, 5), projectId: body.projectId, threadId: body.threadId, title: body.goal || "VectoHive parallel run", summary: `${ws.length} workers · verified by @verifier`, bucket: "Ready to Ship", provider: ws[0]?.provider ?? "claude", worktree: ws[0]?.worktree ?? "main", status: "pending", createdAt: now() });
+      triage.unshift({ id: "tri_h" + Math.random().toString(36).slice(2, 5), projectId: body.projectId, threadId: body.threadId, title: body.goal || "VectoHive parallel run", summary: `${ws.length} simulated workers`, bucket: "Ready to Ship", provider: ws[0]?.provider ?? "claude", worktree: ws[0]?.worktree ?? "main", status: "pending", createdAt: now() });
       return { run: { id: "run_hive_" + Math.random().toString(36).slice(2, 5), projectId: body.projectId, threadId: body.threadId, gear: "VectoHive", status: "running", workers: ws } };
     }
     if (m(/^\/api\/threads\/[^/]+\/messages$/)) {
@@ -250,7 +272,17 @@ export async function demoApi(method: string, path: string, body: any): Promise<
       return { userMessage: u, assistantMessage: a, autoCompacted: false, compaction: null, thread: t };
     }
     if (m(/^\/api\/threads\/[^/]+\/steer$/)) return { queued: { id: "s" + Math.random(), content: body.content, status: "queued", createdAt: now() } };
-    if (m(/^\/api\/threads\/[^/]+\/compact$/)) { const id = p.split("/")[3]; const t = threads.find((x) => x.id === id); const before = t?.tokenCount ?? 0; if (t) t.tokenCount = 18000; const dm = { id: "c" + Math.random(), role: "system", kind: "compaction", content: `Auto-compacted at ${before} tokens -> 18000 tokens, active plan preserved`, createdAt: now() }; (messages[id] ??= []).push(dm); return { compaction: { beforeTokens: before, afterTokens: 18000, dividerMessage: dm }, thread: t }; }
+    if (m(/^\/api\/threads\/[^/]+\/compact$/)) {
+      const id = p.split("/")[3], t = threads.find((x) => x.id === id);
+      if (!t || t.status === "running") throw new ApiError("Wait for an idle chat.", 409, "busy");
+      const beforeTokens = t.tokenCount ?? 0, afterTokens = Math.min(beforeTokens, 18000);
+      const compaction = { id: "c" + Math.random(), reason: "manual", beforeTokens, afterTokens, createdAt: now() };
+      const dm = { id: compaction.id, role: "system", kind: "compaction", content: `Compacted from ${beforeTokens} to ${afterTokens} tokens`, createdAt: compaction.createdAt };
+      t.tokenCount = afterTokens;
+      cleanups.set(id, compaction);
+      (messages[id] ??= []).push(dm);
+      return { compaction: { ...compaction, dividerMessage: dm }, thread: t };
+    }
     if (m(/^\/api\/work\/triage\/[^/]+\/action$/)) { const it = triage.find((x) => x.id === p.split("/")[4]); if (it) { it.bucket = body.action === "approve" ? "Ready to Ship" : body.action === "reject" ? "Active" : "Active"; it.status = body.action; } return { item: it }; }
     if (p === "/api/commands/execute") {
       const input: string = body.input ?? "";

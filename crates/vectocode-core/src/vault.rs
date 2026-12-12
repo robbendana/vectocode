@@ -75,8 +75,10 @@ impl SecretVault {
         let env_isolated = std::env::var("VECTOCODE_DATA_DIR")
             .ok()
             .is_some_and(|v| !v.trim().is_empty());
-        let use_file_fallback =
-            force_file_fallback || env_isolated || crate::adapters::is_test_adapter_mode() || cfg!(test);
+        let use_file_fallback = force_file_fallback
+            || env_isolated
+            || crate::adapters::is_test_adapter_mode()
+            || cfg!(test);
         let vault = Self {
             data_dir,
             use_file_fallback,
@@ -471,9 +473,8 @@ impl SecretVault {
         if raw.trim().is_empty() {
             return Ok(VaultIndex::default());
         }
-        serde_json::from_str(&raw).map_err(|e| {
-            VaultError::Backend(format!("corrupt vault index ({}): {e}", p.display()))
-        })
+        serde_json::from_str(&raw)
+            .map_err(|e| VaultError::Backend(format!("corrupt vault index ({}): {e}", p.display())))
     }
 
     fn save_index(&self, idx: &VaultIndex) -> VaultResult<()> {
@@ -502,11 +503,7 @@ impl SecretVault {
                 key.copy_from_slice(&bytes);
                 return Ok(key);
             }
-            if self
-                .enc_path()
-                .metadata()
-                .is_ok_and(|m| m.len() > 0)
-            {
+            if self.enc_path().metadata().is_ok_and(|m| m.len() > 0) {
                 return Err(VaultError::Backend(
                     "vault.key is empty while vault.enc exists".into(),
                 ));
@@ -607,9 +604,8 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
-static BEARER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(Bearer\s+)[A-Za-z0-9._\-]{20,}").unwrap()
-});
+static BEARER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(Bearer\s+)[A-Za-z0-9._\-]{20,}").unwrap());
 
 static TOKEN_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
@@ -734,13 +730,21 @@ mod tests {
         assert_eq!(listed[0].name, "TEST_SECRET");
 
         assert_eq!(
-            vault.get_runtime_secret("TEST_SECRET", None).unwrap().as_deref(),
+            vault
+                .get_runtime_secret("TEST_SECRET", None)
+                .unwrap()
+                .as_deref(),
             Some(secret_val)
         );
 
         let proj_secret = "proj-only-gemini-key";
         vault
-            .set_secret("GEMINI_API_KEY", proj_secret, Some("project"), Some("proj_123"))
+            .set_secret(
+                "GEMINI_API_KEY",
+                proj_secret,
+                Some("project"),
+                Some("proj_123"),
+            )
             .unwrap();
         assert_eq!(
             vault.get_runtime_secret("GEMINI_API_KEY", None).unwrap(),
@@ -757,10 +761,7 @@ mod tests {
         let masker = vault.masker();
         assert_eq!(masker.mask("Bearer super-secret-value-123"), "Bearer ***");
         let synthetic_tok = ["ghp", "_abcdefghijklmnopqrstuvwxyz1234"].concat();
-        assert_eq!(
-            masker.mask(&format!("token {synthetic_tok}")),
-            "token ***"
-        );
+        assert_eq!(masker.mask(&format!("token {synthetic_tok}")), "token ***");
 
         assert!(vault.delete_secret("TEST_SECRET", None).unwrap());
         assert_eq!(vault.get_runtime_secret("TEST_SECRET", None).unwrap(), None);
@@ -777,7 +778,12 @@ mod tests {
             .set_secret("OPENAI_API_KEY", "sk-global-111", Some("global"), None)
             .unwrap();
         vault
-            .set_secret("OPENAI_API_KEY", "sk-proj-a-222", Some("project"), Some("proj_a"))
+            .set_secret(
+                "OPENAI_API_KEY",
+                "sk-proj-a-222",
+                Some("project"),
+                Some("proj_a"),
+            )
             .unwrap();
 
         assert_eq!(
@@ -816,7 +822,11 @@ mod tests {
         );
 
         // Deleting with Some("proj_b") must not touch global secret either.
-        assert!(!vault.delete_secret("OPENAI_API_KEY", Some("proj_b")).unwrap());
+        assert!(
+            !vault
+                .delete_secret("OPENAI_API_KEY", Some("proj_b"))
+                .unwrap()
+        );
         assert_eq!(
             vault
                 .get_runtime_secret_scoped("OPENAI_API_KEY", Some("global"), None)
@@ -827,7 +837,12 @@ mod tests {
 
         // Re-add project secret and delete strictly global scope.
         vault
-            .set_secret("OPENAI_API_KEY", "sk-proj-a-333", Some("project"), Some("proj_a"))
+            .set_secret(
+                "OPENAI_API_KEY",
+                "sk-proj-a-333",
+                Some("project"),
+                Some("proj_a"),
+            )
             .unwrap();
         assert!(
             vault
@@ -858,7 +873,10 @@ mod tests {
         std::fs::write(dir1.join("vault-index.json"), "{not valid json").unwrap();
         let v1 = SecretVault::new(dir1.clone(), true);
         assert!(v1.list_secrets(None).is_err());
-        assert!(v1.set_secret("KEY_A", "val_a", Some("global"), None).is_err());
+        assert!(
+            v1.set_secret("KEY_A", "val_a", Some("global"), None)
+                .is_err()
+        );
         assert_eq!(
             std::fs::read_to_string(dir1.join("vault-index.json")).unwrap(),
             "{not valid json"
@@ -869,15 +887,24 @@ mod tests {
         std::fs::create_dir_all(&dir2).unwrap();
         std::fs::write(dir2.join("vault.key"), "AQID").unwrap(); // valid base64, wrong length (3 bytes)
         let v2 = SecretVault::new(dir2.clone(), true);
-        assert!(v2.set_secret("KEY_B", "val_b", Some("global"), None).is_err());
-        assert_eq!(std::fs::read_to_string(dir2.join("vault.key")).unwrap(), "AQID");
+        assert!(
+            v2.set_secret("KEY_B", "val_b", Some("global"), None)
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir2.join("vault.key")).unwrap(),
+            "AQID"
+        );
         let _ = std::fs::remove_dir_all(&dir2);
 
         let dir3 = std::env::temp_dir().join(format!("vc-vault-bad-enc-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir3).unwrap();
         std::fs::write(dir3.join("vault.enc"), "{bad enc json").unwrap();
         let v3 = SecretVault::new(dir3.clone(), true);
-        assert!(v3.set_secret("KEY_C", "val_c", Some("global"), None).is_err());
+        assert!(
+            v3.set_secret("KEY_C", "val_c", Some("global"), None)
+                .is_err()
+        );
         assert_eq!(
             std::fs::read_to_string(dir3.join("vault.enc")).unwrap(),
             "{bad enc json"

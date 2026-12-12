@@ -85,7 +85,7 @@ Request:
   "path": "/path/to/git/repo"
 }
 ```
-Response `201`: `{ "project": { ... } }` (runs startup orphan worktree cleanup for the repo).
+New projects return `201` with `{ "project": { ... } }`. If the same physical folder is already registered, the engine returns `200` with `{ "project": { ... }, "alreadyOpen": true }` and the existing project ID. An archived project stays archived until the user explicitly restores it. Registration leaves project files and worktree metadata in place.
 
 ### `DELETE /api/projects/:id`
 Deletes VectoCode database registration only (never deletes user repo files on disk).
@@ -138,10 +138,10 @@ Response `201`:
   ]
 }
 ```
-If a hook exits with code `2`, returns `409` `{ "error": "...", "code": "hook_blocked" }`.
+Exit code `2` or an expired hook timeout blocks creation with `409 hook_blocked`. A timeout reports exit code `124` and `blocked: true`. Inspect partial changes before retrying. A blocked setup keeps its worktree when local files would be lost.
 
 ### `DELETE /api/projects/:id/worktrees/:wt_id`
-Runs `WorktreeRemove` hook and removes the isolated worktree.
+Runs the `WorktreeRemove` hook and asks Git to remove a clean, unlocked safe copy managed by this project. The branch and its commits remain available. Local edits, new files, and ignored files block removal, except for small unchanged copies explicitly listed in `.worktreeinclude` that still exist in the original folder.
 Response `200`: `{ "ok": true, "id": "wt_123" }`
 
 ### `GET /api/projects/:id/files?worktree=...&path=...`
@@ -171,12 +171,13 @@ Response `200`:
 Rejects `..` path traversal and secret files (`.env`, `.env.local`, `.pem`, `.key`) with `403`.
 
 ### `GET /api/projects/:id/diff?worktree=...`
-Executes `git diff --no-ext-diff -c diff.external= -c core.autocrlf=false` against base/HEAD and parses unified hunks (secrets masked).
+Reads staged and unstaged tracked changes with external diff and text conversion disabled. Secrets are masked. File status `protected` hides private filenames and text, while `binary` indicates no text section is available. `untrackedCount` counts additional new files that Git does not ignore, without listing their paths. A failed read returns an error.
 Response `200`:
 ```json
 {
   "worktree": "main",
   "base": "HEAD",
+  "untrackedCount": 1,
   "files": [
     {
       "path": "src/app.ts",
@@ -197,14 +198,22 @@ Response `200`:
 ```
 
 ### `POST /api/projects/:id/diff/stage-hunk`
+Stages a matching unstaged section. All three section actions require a current patch for the selected path and an idle checkout. Refresh the diff after each action.
+Request: `{ "worktree": "...", "path": "src/app.ts", "patch": "@@ ..." }`
+Response `200`: `{ "ok": true }`
+
+### `POST /api/projects/:id/diff/unstage-hunk`
+Removes a staged section from the index and keeps the edits in the working file.
 Request: `{ "worktree": "...", "path": "src/app.ts", "patch": "@@ ..." }`
 Response `200`: `{ "ok": true }`
 
 ### `POST /api/projects/:id/diff/revert-hunk`
+Discards the selected unstaged section from the working file. Save a checkpoint first to make the edit recoverable.
 Request: `{ "worktree": "...", "path": "src/app.ts", "patch": "@@ ..." }`
 Response `200`: `{ "ok": true }`
 
 ### `GET /api/projects/:id/checkpoints?worktree=...`
+Lists up to 50 recent saves for the selected project, folder and branch. Older saves without checkout metadata remain available in their original project with `legacy: true`. Show a warning that their original folder is unknown before confirming.
 Response `200`:
 ```json
 {
@@ -214,6 +223,7 @@ Response `200`:
       "ref": "refs/vectocode/checkpoints/thr_1/1",
       "sha": "a1b2c3d4",
       "message": "Checkpoint before refactor",
+      "legacy": false,
       "createdAt": "2026-12-10T12:15:00Z"
     }
   ]
@@ -221,12 +231,32 @@ Response `200`:
 ```
 
 ### `POST /api/projects/:id/checkpoints`
+Saves files and staged content without changing the selected branch or staging area. An optional thread must belong to the project.
 Request: `{ "worktree": "...", "threadId": "thr_1", "message": "Save checkpoint" }`
 Response `201`: `{ "checkpoint": { ... } }`
 
 ### `POST /api/projects/:id/rewind`
-Request: `{ "worktree": "...", "checkpointId": "ckpt_1" }`
-Response `200`: `{ "ok": true, "restoredRef": "refs/vectocode/checkpoints/thr_1/1" }`
+Request: `{ "worktree": "...", "checkpointId": "ckpt_1", "confirmed": true }`
+Response `200`: `{ "ok": true, "checkpointId": "ckpt_1", "restoredRef": "refs/vectocode/checkpoints/thr_1/1", "recoveryCheckpoint": { ... } }`
+
+Missing confirmation returns `409 confirmation_required`. A missing checkpoint or a different project or checkout returns `404 checkpoint_not_found`. The engine verifies the saved Git reference and records a **Before rewind** checkpoint before restoring files. Select that checkpoint to recover the previous working and staged versions. Unrelated newer untracked files stay in place. An ignored file or directory blocking a restore stops the operation. The branch and conversation history stay unchanged. Restoring an older save or a save from a different commit leaves changes unstaged.
+
+A restore can stop after some files have changed. In that case the error identifies the recovery checkpoint. Inspect the files and staging area, resolve the lock or storage issue, then select **Before rewind** to recover the saved work.
+
+`/rewind` lists the same checkpoints. `/rewind <id>` returns `rewind_confirmation_required` without changing files. `/rewind <id> --confirm` performs the restore.
+
+### GitHub actions for a project
+
+Use `GET /api/projects/:id/github?worktree=...` for the selected branch and repository. Pass the same `worktree` and `ownerRepo` when submitting an action. A branch or repository that changed since the selection requires a refresh.
+
+| POST route under `/api/projects/:id/github` | Action |
+| --- | --- |
+| `/push` | Push the selected `branch` to GitHub. Local edits stay on the device. A rejected push stops for review without retrying as a forced update. |
+| `/latest` | Fetch the selected `branch`. Only a clean checkout that can move forward safely updates its files. |
+| `/pr` | Supply `head`, `base`, `title`, `body`, and optional `draft` to request a review of already published commits. The engine checks the local tracking reference and the current GitHub branch tip before posting. |
+| `/create-repo` | Supply `name`, `worktree` and `branch` to create a private repository and send the selected commit history. An existing origin is preserved. |
+
+When `reviewsAvailable` is false, the open review count is unknown. If GitHub does not confirm a push or review request, inspect the remote branch or open reviews before retrying. A private repository awaiting installation access returns `state: "needs_allow"`. Grant access and retry with the same name. VectoCode checks the repository ID, account, visibility, branch and local commit before sending history.
 
 ### `POST /api/projects/:id/setup-scripts/run`
 Request: `{ "worktree": "..." }`
@@ -325,7 +355,7 @@ Request:
   "simulateTokens": 0
 }
 ```
-(`simulateTokens` is optional; when provided in test environments or naturally accumulated, triggers real `autoCompact` check against active `autoCompact` window.)
+Only the deterministic test adapter accepts a synthetic `simulateTokens` increment. All normal usage estimates derive from message content.
 Response `200`:
 ```json
 {
@@ -333,12 +363,13 @@ Response `200`:
   "assistantMessage": { ... },
   "autoCompacted": false,
   "compaction": null,
+  "compactionError": null,
   "thread": { ... }
 }
 ```
 
 ### `POST /api/threads/:id/steer`
-Queues a mid-run steering message safely without dropping keystrokes.
+Queues a trimmed correction for an active, unarchived chat and project. The queue stores the working copy and any matching active checkout key. An empty correction fails. A queued correction may wait for the next turn.
 Request: `{ "content": "Keep existing API signature" }`
 Response `202`:
 ```json
@@ -354,6 +385,9 @@ Response `202`:
 ```
 
 ### `POST /api/threads/:id/compact`
+Saves a bounded, masked excerpt of the original request, recent turns, focus and selected project metadata. The full messages remain in SQLite. Saving rotates the native CLI session. A fresh matching provider, model and checkout can use the latest checkpoint and subsequent turns. Existing native resumes and explicit handoffs avoid duplicate injection. A busy, missing or already checkpointed target returns a conflict. A focus guides what to retain and may be shortened.
+
+Direct, streaming and team coordinator results check the threshold after saving the answer. A failure preserves the result and reports `compactionError` and `compaction.failed` for retry. Worker traffic and billing totals stay separate from the retained conversation estimate.
 Request: `{ "focus": "Preserve migration plan", "reason": "manual" }`
 Response `200`:
 ```json
@@ -362,7 +396,7 @@ Response `200`:
     "id": "cmp_1",
     "threadId": "thr_1",
     "beforeTokens": 165000,
-    "afterTokens": 18000,
+    "afterTokens": 850,
     "preservedPlan": ["Step 1"],
     "preservedRules": ["Never drop columns"],
     "preservedFiles": ["src/db.rs"],
@@ -371,7 +405,7 @@ Response `200`:
       "id": "msg_cmp_1",
       "role": "system",
       "kind": "compaction",
-      "content": "Auto-compacted at 165000 tokens -> 18000 tokens, active plan preserved",
+      "content": "Context checkpoint · estimated usage 165000 → 850 tokens",
       "createdAt": "2026-12-10T12:03:00Z"
     }
   },
@@ -380,28 +414,39 @@ Response `200`:
 ```
 
 ### `GET /api/threads/:id/context`
-Response `200`:
+Usage is a local estimate of retained chat text, using roughly four UTF-8 bytes per token. File and tool counts are unknown. Rules and memory estimates describe material available to the chat. The default checkpoint threshold is 80% of the active model budget. An explicit token threshold takes precedence and is capped at 98% of the budget. A matching Codex model cache supplies `codex_cache` and a provider window. An explicit Claude `[1m]` option supplies `model_option`. Other budgets are local planning defaults with `providerContextWindow` set to null.
+
+A successful request returns HTTP 200.
 ```json
 {
   "threadId": "thr_1",
-  "tokenCount": 18000,
+  "model": "local:example",
+  "provider": "local",
+  "tokenCount": 850,
   "tokenBudget": 200000,
+  "usageSource": "estimated",
+  "budgetSource": "app_default",
+  "providerContextWindow": null,
+  "running": false,
+  "lastCompaction": { "id": "cmp_1", "reason": "manual", "beforeTokens": 165000, "afterTokens": 850, "createdAt": "2026-12-10T12:03:00Z" },
+  "compactionError": null,
   "autoCompact": {
     "enabled": true,
     "windowPercent": 80,
     "windowTokens": null,
-    "effectiveCeilingTokens": 160000
+    "effectiveCeilingTokens": 160000,
+    "source": "default"
   },
   "breakdown": {
     "rulesTokens": 1200,
     "memoryTokens": 800,
-    "filesTokens": 4200,
-    "toolsTokens": 1800,
-    "chatTokens": 10000
+    "filesTokens": null,
+    "toolsTokens": null,
+    "chatTokens": 850
   },
   "loadedRules": ["AGENTS.md"],
   "envVars": [
-    { "key": "NODE_ENV", "value": "development", "layer": "project" }
+    { "key": "NODE_ENV", "value": "***", "layer": "project" }
   ],
   "shieldMode": "Balanced",
   "activeWorktree": "main"
@@ -439,6 +484,7 @@ Response `200`:
   "leases": [
     {
       "id": "lease_1",
+      "runId": null,
       "projectId": "proj_abc123",
       "owner": "builder-1",
       "pathPrefix": "crates/vectocode-core",
@@ -455,6 +501,7 @@ Request: `{ "projectId": "proj_abc123", "owner": "builder-1", "pathPrefix": "cra
 Response `201`: `{ "lease": { ... } }`
 
 ### `DELETE /api/hive/leases/:id`
+Only manual reservations can be released here. A team-owned reservation (`runId` set) returns `409` until its workers finish and release it. An absent or previously released reservation returns `404 lease_not_found`.
 Response `200`: `{ "ok": true, "id": "lease_1" }`
 
 ### `GET /api/work/triage?project_id=...`
@@ -482,7 +529,10 @@ Response `200`:
 `bucket`: `"Needs OK" | "Active" | "Ready to Ship"`
 
 ### `POST /api/work/triage/:id/action`
-Request: `{ "action": "approve", "note": "" }` (`action`: `"approve" | "request_changes" | "reject"`; `note` required for `"request_changes"`).
+For a file-backed approval, send the opaque `reviewToken` from the displayed item. A fresh token represents that working copy and branch, tracked and staged edits and bounded nonignored untracked content. A changed or missing token returns `409`. An unavailable snapshot blocks approval. Resolve hidden, unsupported or oversize inputs and inspect the comparison again. This check identifies the files observed immediately before recording approval. It does not lock files against subsequent writes.
+
+The desktop can answer a pending Needs OK or Ready to Ship request in its original active project and thread. A second decision or a stale target returns `409`. Reload Work before deciding again.
+Request: `{ "action": "approve", "note": "", "reviewToken": "<from the displayed item>" }` (`action`: `"approve" | "request_changes" | "reject"`; `note` required for `"request_changes"`).
 Response `200`: `{ "item": { ... } }`
 
 ---
@@ -490,7 +540,7 @@ Response `200`: `{ "item": { ... } }`
 ## 5. Slash Commands & Mentions
 
 ### `GET /api/commands?project_id=...`
-Returns all 35 built-in commands (with aliases and plain-English descriptions) plus custom commands discovered in `.vectocode/commands/*.md` and `~/.vectocode/commands/*.md`.
+Returns all 36 built-in commands (with aliases and plain-English descriptions) plus custom commands discovered in `.vectocode/commands/*.md` and `~/.vectocode/commands/*.md`.
 Response `200`:
 ```json
 {
@@ -517,6 +567,10 @@ Response `200`:
 ```
 
 ### `POST /api/commands/execute`
+A specified thread must match its project and working copy. Stale targets fail before any mutation. Alias names are reserved. `/orch` selects `/orchestrator`. Text after a mode switch is returned in `data.draft`. `/boost` changes only this chat or the next selection. `/browser` stages a validated address. `/voice` opens settings and `/loop` opens a form.
+
+For `!` requests include the currently displayed `composerShield`. Plan mode and explicit denials block execution. A response with `kind` equal to `shell_confirmation_required` means no command ran. After the user approves the displayed command and working copy, resubmit the same request with `shellConfirmed` set to true. The engine checks the policy again. These checks govern the direct command and do not provide operating-system isolation.
+
 Executes any built-in slash command, alias, custom `.vectocode/commands/*.md` command, `! <cmd>` direct worktree shell command, or `?` shortcut list.
 Request:
 ```json
@@ -672,7 +726,11 @@ Response `200`: `{ "masked": "Bearer ***" }`
 ## 8. Quota & Providers
 
 ### `GET /api/quota`
-Returns structured 3-plan subscription quota status (`claude`, `antigravity`, `codex`) plus BYOK totals with non-blocking timeout/fallback.
+Returns subscription windows and a separate VectoCode inference summary across projects on this computer. `inference.lastDay` covers provider steps started in the previous 24 hours and any still active. `inference.all` covers retained run records. The timestamp `asOf` dates this summary. Subscription windows have independent refresh schedules.
+
+Each row counts distinct runs for one provider. A run with a separate planner or several workers can appear under multiple providers. `active` counts provider steps still in progress. `unavailable` counts finished or interrupted steps with no token counts. `inputTokens` and `outputTokens` sum adapter reports. `estimatedTokens` covers other completed steps and identifiable older single-provider estimates. Historical mixed-provider runs without a reliable split are excluded. Counts exclude voice, external sessions and calls outside the run engine. A null count means no observation. The entire inference field is null if the local summary cannot be read.
+
+API spend remains unknown until authoritative billing data is available. Neither token estimates nor subscription percentages establish a monetary charge.
 Response `200`:
 ```json
 {
@@ -718,8 +776,17 @@ Response `200`:
     }
   ],
   "byok": {
-    "todayUsd": 0.0,
-    "totalUsd": 0.0
+    "todayUsd": null,
+    "totalUsd": null
+  },
+  "inference": {
+    "asOf": "2026-12-10T14:26:00Z",
+    "lastDay": [
+      { "provider": "codex", "runs": 1, "active": 0, "inputTokens": 164, "outputTokens": 89, "estimatedTokens": null, "unavailable": 0 }
+    ],
+    "all": [
+      { "provider": "codex", "runs": 1, "active": 0, "inputTokens": 164, "outputTokens": 89, "estimatedTokens": null, "unavailable": 0 }
+    ]
   }
 }
 ```
@@ -779,12 +846,67 @@ Response `200`:
 
 ## 9. Extensions, Hooks, Schedules & Artifacts
 
+### `GET /api/extensions/access?project_id=...&provider=...&model=...&thread_id=...`
+
+Returns `{provider, model, entries, warnings}` based on local settings and saved approvals. The optional thread ID takes precedence over the preview provider and model. A conflicting project ID fails. A Plan thread cannot use external servers.
+
+Each entry includes an opaque `id`, a `fingerprint`, a display name, source, owner, kind, transport, compatible providers, global and project rules, effective scope, source preference, state and reason. The report omits commands, arguments, endpoints, environment and headers. `allowed` means assigned for an eligible run. `configured` indicates a provider-managed plugin. `blocked` and `unavailable` explain an access or transport restriction. Reading this report never connects to a provider or launches a tool.
+
+### `PUT /api/extensions/access`
+
+Example request
+
+```json
+{"id":"global:Blender","fingerprint":"<current fingerprint>","projectId":"sample","scope":"project","mode":"selected","models":["codex:example","agy:example"]}
+```
+
+`scope` is `global` or `project`. A project definition supports only its own project. `selected` requires at least one provider-qualified model. `all` includes future supported models. `off` denies access and `inherit` removes the override. Omit the model list for those three modes. Device-local project rules take precedence over all-projects rules. Edited definitions require fresh approval. A project settings file by itself cannot enable CLI reuse.
+
+### `POST /api/extensions/access/custom`
+
+Accepts `{name, scope, projectId?, config}` for a new VectoCode server. Supported plain transports include `{"command":"uvx","args":["blender-mcp"]}` and `{"type":"http","url":"https://example.invalid/mcp"}`. Keep credentials out of all fields. Returns `{ok:true,id}`. New servers start with no model grants.
+
+### `DELETE /api/extensions/access/custom?id=...&fingerprint=...&project_id=...`
+
+Removes the current VectoCode custom definition and its device-local approvals. An outdated fingerprint fails. CLI-owned configurations and the built-in bridge have separate lifecycle controls. Successful edits affect subsequent launches. Stop any running work separately.
+
+### `GET /api/extensions/plugins?project_id=...`
+
+Returns `{ "plugins": [...] }`. Each row includes `scope`, `manifest`, `revision`, `enabled` and `excluded`. Omit the project to list workspace entries in No project. An active project also sees its own local plugins and its exclusions from workspace plugins. Effective availability requires `enabled` and no exclusion. The slash catalog includes the effective entries, subject to the precedence of built-ins, aliases and custom Markdown commands.
+
+### `POST /api/extensions/plugins`
+
+Use `{ "projectId": "default", "scope": "workspace", "action": "save", "id": "release", "manifest": { ... } }` to create a workspace plugin. See [the plugin format and scope table](PLUGINS.md). The explicit scope is `workspace` or `project`. A project-only operation needs the actual active project’s ID. Every existing-record change requires the revision shown in the list as `expectedRevision`.
+
+* `save` stores a new or replacement manifest disabled. The ID must match the definition and cannot conflict across scopes.
+* `enable`, `disable` and `remove` act on the identified scope. Omit `manifest` for these operations.
+* `exclude` and `inherit` require `scope: "workspace"` plus the selected project ID. They only change that project’s participation. An exclusion survives updates and global toggles.
+* A valid change returns `200` with `{ "ok": true }` and broadcasts `plugins.updated`. Invalid definitions return `400`. A collision, stale revision or inactive target returns `409`. Refresh the list before retrying.
+
+Via `POST /api/commands/execute`, an effective plugin entry returns `kind: "plugin_draft"` with `data.draft`, `pluginId`, `entry`, `scope` and `revision`. The server performs no shell execution, model invocation or connector authorization. Sending remains a separate chat action.
+
 ### `GET /api/extensions/mcp?project_id=...`
 Response `200`: `{ "global": { "mcpServers": {} }, "project": { "mcpServers": {} }, "inherited": { "claude": [], "agy": [], "codex": [] } }`
 
 ### `PUT /api/extensions/mcp`
 Request: `{ "scope": "global|project", "projectId": "...", "mcpServers": { ... } }`
 Response `200`: `{ "ok": true }`
+
+### Which tools reach a model
+
+Direct replies, streamed work and team workers resolve the effective project and model permissions before each provider launch. A worker checks again after waiting for capacity. Plan and the direct local model adapter receive no managed MCP servers. A permission change applies to the next invocation. Stop a running job separately to interrupt its current access.
+
+| Provider | Launch behavior |
+| --- | --- |
+| Claude Code | Uses strict MCP selection and a private per-call configuration file for approved servers. Disabling inheritance also disables Claude.ai server discovery. |
+| Codex | Supplies per-call configuration overrides. Native entries remain in the signed-in CLI. When no native server is approved the launch replaces the server table. Custom overrides include only the approved plain command and arguments or HTTP URL. |
+| Antigravity | Starts with a separate profile per call, including separate Windows and Unix home variables. Approved servers are written in the Gemini and Antigravity configuration locations. The next invocation uses the conversation context saved by VectoCode. |
+| Local OpenAI-compatible endpoint | Sends chat content only. The direct adapter has no MCP client. |
+
+A tool assignment permits the CLI to attempt a connection. Success depends on the installed CLI, authentication and the server itself. The launch tests use synthetic local processes. They do not establish a live provider connection or start Blender.
+
+Each call uses a fresh private launch folder when required. Normal completion, failure and cancellation remove the folder. After an abrupt shutdown, a later launch checks the ownership record and lock before removing unchanged MCP configuration files. Unrecognized files and edited copies stay in place.
+
 
 ### `GET /api/extensions/skills?project_id=...`
 Response `200`:
@@ -829,16 +951,23 @@ Request: `{ "projectId": "proj_abc123", "worktree": "main", "event": "PreToolUse
 Response `200`: `{ "exitCode": 0, "blocked": false, "stdout": "ok\n", "stderr": "" }`
 
 ### `GET /api/schedules?project_id=...`
+The response also includes `activity` keyed by schedule ID. Each entry contains the last ten runs and a nullable timer with its model, remaining count and next due time. The owner key stays with the starting window.
 Response `200`: `{ "schedules": [ { "id": "sch_1", "projectId": "...", "name": "...", "cron": "0 9 * * *", "cronTz": "UTC", "prompt": "...", "enabled": false, "worktree": "main", "maxIterations": 10, "runCount": 0 } ] }`
 
 ### `POST /api/schedules`
-Schedules start paused (`enabled: false`) unless explicitly enabled.
+A saved definition is inert, including legacy rows marked enabled. Supply the chosen `worktree`. A loop uses `kind` equal to `loop` and a positive `intervalSecs`. A calendar schedule uses five cron fields and an IANA time zone.
 Request: `{ "projectId": "...", "name": "...", "cron": "0 9 * * *", "cronTz": "UTC", "prompt": "...", "enabled": false, "maxIterations": 10 }`
 Response `201`: `{ "schedule": { ... } }`
 
 ### `PATCH /api/schedules/:id`
 Request: `{ "enabled": true, "cron": "...", "cronTz": "...", "prompt": "..." }`
 Response `200`: `{ "schedule": { ... } }`
+
+### `POST /api/schedules/:id/action`
+- `run` requires the complete current definition in `expected`, an explicit `model` and `shield`, and `confirmed` set to true. It launches one run and returns its chat and run IDs.
+- `start` requires `expected`, `confirmed` and a local model. It starts a window-owned timer in Plan mode with a limit of 1–100 iterations. The reply includes `owner` and `timer`.
+- `poll` and `stop` require the returned `owner`. Polling launches a due occurrence only after the previous run finishes successfully. Sleep or silence of 90 seconds expires the timer. Closing the engine discards all timers. Changing a definition or checkout invalidates the old consent.
+- Pausing a timer leaves its running task intact. Stop the specific run separately to cancel it. Review and confirm again after a conflict.
 
 ### `DELETE /api/schedules/:id`
 Response `200`: `{ "ok": true, "id": "sch_1" }`
@@ -879,8 +1008,10 @@ Interactive PTY session (`portable-pty` ConPTY on Windows) rooted in the selecte
 - **Server -> Client (JSON text frames):**
   - `{ "type": "ready", "shell": "powershell" }`
   - `{ "type": "output", "data": "..." }` (always masked by `SecretMasker`)
-  - `{ "type": "exit", "code": 0 }`
+  - `{ "type": "exit", "code": 0 }` or `{ "type": "exit", "code": null }` if the process status remains unavailable
   - `{ "type": "error", "message": "..." }`
+
+A missing project or worktree produces an error before shell startup. Closing the socket requests shell shutdown. Check separately for detached jobs. Windows sessions use PowerShell while Windows setup hooks run through `cmd /C`. Unix sessions prefer Bash and fall back to `sh`. Unix hooks use `sh -c`.
 
 ### `WS /ws/events`
 Broadcasts real-time workspace events to UI clients:
@@ -899,6 +1030,12 @@ Broadcasts real-time workspace events to UI clients:
 ### Artifact Status Extension (Additive)
 `GET /api/artifacts` and `POST /api/artifacts` include `status` (`"pending" | "approved" | "changes_requested" | "rejected"`, default `"pending"`), optional `previewUrl`, and `version` (integer, default `1`).
 
+### Review copies and page requests
+
+Use `POST /api/review/assets` to save a review copy or revision. Documents use `kind: "pages"` and decks use `kind: "slides"`. The local upload accepts `fileName` and `dataUrl` and limits decoded binary input to 24 MiB. The server renders the first page, stores the private source copy and records the document’s full page count. `GET /api/artifacts/{id}/versions` lists revisions.
+
+Request any one-based physical page using `GET /api/artifacts/{id}/versions/{version}/pages/{page}` before reading its PNG at `GET /api/artifacts/{id}/versions/{version}/media/{page}`. The first request populates or refreshes the local rendering cache and returns page metadata and any extracted text. For example, `/api/artifacts/demo/versions/2/pages/38` selects page 38 of revision 2 directly. The matching image path ends in `/media/38`. A missing conversion tool, encrypted input, hidden executable content or unsupported format yields a local error. [Preview requirements and limits](LOCAL-TOOLS.md#document-and-slide-previews)
+
 ### `GET /api/review/comments?project_id=...&thread_id=...&artifact_id=...&status=...`
 All query parameters are optional filters (`status`: `"draft" | "sent" | "resolved"`).
 Response `200`:
@@ -909,6 +1046,7 @@ Response `200`:
       "id": "rc_1",
       "projectId": "proj_abc123",
       "threadId": "thr_1",
+      "worktree": "main",
       "targetKind": "artifact_pin",
       "artifactId": "art_1",
       "filePath": null,
@@ -934,12 +1072,13 @@ Response `200`:
 `viewport`: `"desktop" | "phone"` (optional for non-pin targets; normalized `xPct` and `yPct` in `0..=100` for `artifact_pin`).
 
 ### `POST /api/review/comments`
-Creates a draft (or immediately sent) review comment. Text fields (`body`, `quoteText`, `voiceTranscript`) pass through `SecretMasker`. For `artifact_pin`, the backend validates `xPct` and `yPct` (`0..=100`) and auto-assigns sequential `pinNumber` (`1, 2, 3...`) per `artifactId` when omitted.
+The optional `worktree` records the working copy. Omitting it uses the conversation’s current copy or `main` for an unattached note. An artifact note must reference the current positive version (defaults to 1) and its owner. Notes on unowned artifacts can use a selected conversation in the same project. `409 review_changed` signals a stale version or mismatched target. An initial status of `sent` labels a note but does not itself post a message. Use draft and send-batch for delivery. Text fields (`body`, `quoteText`, `voiceTranscript`) pass through `SecretMasker`. For `artifact_pin`, the backend validates `xPct` and `yPct` (`0..=100`) and auto-assigns sequential `pinNumber` (`1, 2, 3...`) per `artifactId` when omitted.
 Request:
 ```json
 {
   "projectId": "proj_abc123",
   "threadId": "thr_1",
+  "worktree": "main",
   "targetKind": "artifact_pin",
   "artifactId": "art_1",
   "filePath": null,
@@ -959,6 +1098,7 @@ Request:
 Response `201`: `{ "comment": { ... } }`
 
 ### `PATCH /api/review/comments/:id`
+A sent or resolved note can only be marked resolved. Editing a stale revision or restoring sent content to draft returns `409`.
 Updates `body`, `voiceTranscript`, `status` (`"draft" | "sent" | "resolved"`), `xPct`, `yPct`, or `viewport`.
 Request: `{ "body": "Updated note", "status": "draft" }`
 Response `200`: `{ "comment": { ... } }`
@@ -987,20 +1127,23 @@ Response `200`:
     "role": "user",
     "kind": "review_feedback",
     "content": "Please address these review notes:\n- Pin #1 (desktop, 42.5%, 28.0%): Increase contrast on primary button\n...",
-    "meta": { "commentIds": ["rc_1", "rc_2"] },
+    "meta": { "commentIds": ["rc_1", "rc_2"], "worktree": "main" },
     "createdAt": "2026-12-10T14:36:00Z"
   },
   "comments": [ { ... } ]
 }
 ```
-Returns `400` if `commentIds` is empty or `threadId` is missing/not found.
+The selection must contain unique IDs of existing drafts in one project, conversation and working copy. Unassigned drafts acquire that owner on successful send. The engine saves all notes and one message in one transaction. A missing conversation, empty selection or duplicate ID returns `400`. Missing, stale, previously sent, cross-owner or legacy file/diff notes without a recorded working copy return `409 review_changed`. Refresh before retrying. Reattach legacy file/diff notes to the intended copy.
 
 ### `POST /api/artifacts/:id/decision`
+Include the positive `expectedVersion` shown by the preview. Omission returns `400`. Send `expectedStatus` too to detect competing decisions on that version. If either supplied value changed, the server returns `409 review_changed`. The artifact’s owning conversation is used when omitted. An unrelated owner is refused. The stored decision, status and any message commit together.
 Records a review decision (`approved`, `changes_requested`, `rejected`) on an artifact, updates `artifacts.status`, inserts a row into `review_decisions`, posts a structured decision message to `threadId` (if provided), and emits WS `artifact.updated`. (`note` is required when `decision` is `"changes_requested"`.)
 Request:
 ```json
 {
   "decision": "changes_requested",
+  "expectedVersion": 1,
+  "expectedStatus": "pending",
   "note": "Fix spacing on mobile header",
   "threadId": "thr_1"
 }
@@ -1022,6 +1165,7 @@ Response `200`:
   },
   "decision": {
     "id": "dec_1",
+    "version": 1,
     "artifactId": "art_1",
     "projectId": "proj_abc123",
     "threadId": "thr_1",
@@ -1078,7 +1222,7 @@ Response `200`:
   "kind": "video",
   "localOnlyCap": false,
   "streamUrl": "/api/media/stream?project_id=proj_abc123&worktree=main&path=assets%2Fdemo.mp4",
-  "providerRoutingNote": "Zero VectoCode file size cap. Gemini BYOK Files API accepts raw video up to 2 GB/20 GB; CLI adapters use local frame/transcript extraction."
+  "providerRoutingNote": "Review timed clips locally. Only selected excerpts and supported images can be shared with a model."
 }
 ```
 `kind`: `"document" | "audio" | "video" | "image" | "other"`
@@ -1144,7 +1288,7 @@ UI supports switching interface labels between English (`en`) and Spanish (`es`)
 
 ## 12. Phase 3 Live Voice Command Center & Local Media Extraction
 
-All voice transcripts, spoken coordinator replies, summaries, and errors pass through `SecretMasker`. BYOK keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, etc.) are read exclusively from the OS Keychain vault (`vault.rs`) and NEVER returned over REST or WebSockets. Local Whisper/Piper URLs are SSRF-guarded (`127.0.0.1` / `localhost` / `[::1]` only).
+All voice transcripts, spoken coordinator replies, summaries, and errors pass through `SecretMasker`. BYOK keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, etc.) are read exclusively from the OS Keychain vault (`vault.rs`) and NEVER returned over REST or WebSockets. Local Whisper, Kokoro and Piper URLs are SSRF-guarded (`127.0.0.1` / `localhost` / `[::1]` only).
 
 ### `GET /api/voice/status`
 Response `200`:
@@ -1158,6 +1302,17 @@ Response `200`:
     "speed": 1.0,
     "localWhisperUrl": "http://127.0.0.1:8178",
     "localPiperUrl": "http://127.0.0.1:5000",
+    "localKokoroUrl": "http://127.0.0.1:8880",
+    "localVoiceSource": "built_in",
+    "localTtsEngine": "kokoro",
+    "localPackSpeaker": "af_heart",
+    "localKokoroSpeaker": "af_heart",
+    "localPiperSpeaker": "en_US-lessac-medium",
+    "localOnlyDictation": true,
+    "readRepliesAfterDictation": false,
+    "localWhisperReady": true,
+    "localKokoroReady": true,
+    "localPiperReady": false,
     "keychainConfigured": {
       "gemini_live": false,
       "openai_realtime": false,
@@ -1168,6 +1323,7 @@ Response `200`:
   "state": {
     "active": false,
     "sessionId": null,
+    "activeSpeaker": null,
     "sessionState": "idle",
     "activeProjectId": null,
     "lastTranscript": "",
@@ -1182,17 +1338,37 @@ Response `200`:
 `speed`: clamped/validated within `0.75..=1.75`
 
 ### `PUT /api/voice/config`
-Updates any subset of voice config fields (`enabled`, `provider`, `duplex`, `speaker`, `speed`, `localWhisperUrl`, `localPiperUrl`). Rejects non-loopback `localWhisperUrl`/`localPiperUrl` with `400` (`ssrf_blocked`) and unknown `provider` with `400`. Persists across restarts.
+Update a subset of the configuration shown above. Readiness and keychain flags are read-only. The existing `local_whisper_piper` provider ID supports both the installed pair and local servers. `localVoiceSource` accepts `built_in` or `http`. Installed speech uses Whisper and Kokoro. Local servers can set `localTtsEngine` to `kokoro` or `piper`. Set the speaker for each independently with `localPackSpeaker`, `localKokoroSpeaker` and `localPiperSpeaker`. Invalid engines, non-loopback service URLs and unknown providers fail with `400`. Changes persist across restarts. End a live session before switching its engine.
+
+During a call, send `sessionId` and `expectedProvider` with the speaker or speed. A mismatch fails before the engine saves either value. Changes to these fields leave the microphone and connection alone. The saved speaker appears in `config.speaker`. The speaker assigned to this call appears in `state.activeSpeaker`. A connected Gemini, OpenAI or xAI call keeps its speaker through reconnects. The next call uses the saved speaker. Local replies request the saved voice on the next utterance. An HTTP Piper service must support the requested `voice` identifier. The CLI picker offers configured and installed catalog models. Browser fallback offers on-device speech voices where available.
+
+The client applies `speed` once when starting new audio. Audio already queued keeps its rate. Local synthesis uses a neutral rate. Missing packs never authorize cloud playback.
 Request:
 ```json
 {
   "provider": "local_whisper_piper",
   "duplex": true,
-  "speaker": "Kore",
+  "localVoiceSource": "built_in",
+  "localTtsEngine": "kokoro",
+  "localPackSpeaker": "af_heart",
+  "localOnlyDictation": true,
+  "readRepliesAfterDictation": true,
   "speed": 1.15
 }
 ```
 Response `200`: Same payload shape as `GET /api/voice/status`.
+
+### `GET /api/voice/packs` and `POST /api/voice/packs`
+
+The read path checks local status without running a model or downloading files. It returns `whisper` and `kokoro` records with `installed`, `ready`, `detail`, `license`, `requires` and `downloadBytes`, plus a `voices` array of `id`, `label` and `language`. Download sizes are upper bounds for the supported platforms.
+
+Send a desktop-local request such as `{"pack":"kokoro","action":"verify"}`. The pack is `whisper` or `kokoro`. The action is `install`, `verify` or `remove`. Only `install` downloads the pinned resources. It stages and verifies the runtime and model, runs an offline smoke test, then activates the pack. Verify rechecks the local files and runs the engine. Remove deletes that owned pack for all projects on this computer. Success returns the new status. Invalid actions and setup failures return `400 voice_pack`. Requests from another origin return `403 voice_pack_local_only`.
+
+### `POST /api/voice/transcribe` and `POST /api/voice/synthesize`
+
+For local dictation, send `{"wavBase64":"…","localOnly":true,"builtIn":true}`. The body limit is 8 MiB including base64. Installed Whisper accepts mono 16-bit PCM WAV between 8 and 48 kHz for up to two minutes, subject to the request limit. Success returns `{"text":"…"}`. A local failure returns an error without trying a remote provider.
+
+For read-back, send `{"text":"Open the project.","engine":"built_in"}`. This route accepts 1–1,200 characters. Use `http` for the configured loopback service. The result includes `engine`, `speaker` and `wavBase64`, a mono 24 kHz WAV. Playback speed is set by the client. See [local tools](LOCAL-TOOLS.md) for packaging and verification limits.
 
 ### `GET /api/voice/snapshot`
 Cross-project live voice front-desk readout aggregating ALL open projects, active threads, triage counts, and live 3-plan quota status.
@@ -1214,20 +1390,20 @@ Response `200`:
   "readyToShipCount": 0,
   "quotas": {
     "plans": [ ... ],
-    "byok": { "todayUsd": 0.0, "totalUsd": 0.0 }
+    "byok": { "todayUsd": null, "totalUsd": null }
   },
   "spokenSummary": "You have 1 open project, 1 Needs OK item waiting for your decision, and Claude 5-hour usage is at 14%."
 }
 ```
 
 ### `POST /api/voice/session/start`
-Starts a live voice coordinator session (verifying OS Keychain key for realtime providers or `$0` local Whisper+Piper readiness; deterministic under `VECTOCODE_TEST_ADAPTER=1`), records in `voice_sessions`, emits WS `voice.state`.
-Request (optional fields): `{ "projectId": "proj_abc123", "provider": "local_whisper_piper" }`
+Starts a live voice coordinator session (verifying OS Keychain key for realtime providers or local Whisper and selected output engine readiness; deterministic under `VECTOCODE_TEST_ADAPTER=1`), records in `voice_sessions`, emits WS `voice.state`.
+An optional `threadId` binds the call and its transcript to that chat. Supply the matching `projectId` and the selected voice `provider`.
 Response `200`: Same payload shape as `GET /api/voice/status` (with `state.active: true`, `state.sessionState: "listening"`, `state.sessionId: "vs_..."`).
 (Returns `400` with plain-English message if a BYOK realtime provider is chosen without a Keychain secret and `VECTOCODE_TEST_ADAPTER!=1`.)
 
 ### `POST /api/voice/session/stop`
-Stops the active voice coordinator session, sets `state.active: false`, `state.sessionState: "idle"`, emits WS `voice.state`.
+Send the active `sessionId` to prevent a late stop from ending another call. The response may include `transcriptCard`. The transcript belongs to the original chat even after navigation. Ending voice leaves ongoing coding tasks intact.
 Response `200`: Same payload shape as `GET /api/voice/status`.
 
 ### `POST /api/voice/barge-in`
@@ -1235,10 +1411,12 @@ Triggers full-duplex barge-in on an active session (`speaking`/`thinking` -> `in
 Response `200`: Same payload shape as `GET /api/voice/status`.
 
 ### `POST /api/voice/dispatch`
-Voice Front Desk -> Coding Brain bridge. Evaluates `transcript` (scrubbed by `SecretMasker`) against live workspace state and active `shieldMode`:
-- Status/readout questions (`status`, `what's waiting`, `quota`, `needs ok`, `progress`, etc.) return `action: "status_reply"` straight from `/api/voice/snapshot` without mutating code.
-- External/risky intents (`push`, `deploy`, `publish`, `merge`, `delete`, `rm -rf`) or any execution when `shieldMode` is `Guarded` or `requireConfirmOnExternal` is triggered NEVER push/deploy silently: creates a `Needs OK` triage item in `triage_items`, emits `voice.triage_alert`, and returns `action: "needs_ok_gated"`.
-- Scoped coding tasks under `Balanced` / `Full Auto` dispatch cleanly to the target thread (`threadId` or creates/uses active project thread) and return `action: "thread_dispatched"`.
+A final text turn goes through the workspace dispatcher after secret masking. Live workbench clients include `target` with `sessionId`, `worktree`, `model`, `effort` and `shieldMode`. A stale bound target fails. The first task from a call without a thread can create a chat and bind it for subsequent turns. A spoken address or screen inspection opens controls for explicit review.
+
+- A status question returns `status_reply`. A recognized risky operation can create a `needs_ok_gated` review. Guarded execution also requires review.
+- `thread_dispatched` prepares a `run_thread` client action. The client must obtain a run ID before reporting that work started. `run_steered` means an update was queued. A stop request cancels only a uniquely identified running task in the selected chat.
+- An approval or rejection requires an explicit `triageItemId` with the current `reviewToken` when available, a matching project, thread and working copy and a pending Needs OK item. An ambiguous or stale choice returns `triage_selection_required`.
+
 Request:
 ```json
 {
@@ -1263,10 +1441,40 @@ Response `200`:
   }
 }
 ```
-`action`: `"status_reply" | "thread_dispatched" | "needs_ok_gated"`
+The frontend executes a client action once, from the HTTP response or a direct `voice.dispatch` frame. Broadcast `voice.reply` events update presentation only.
+
+### `POST /api/voice/workspace`
+
+Control a workspace plan in the active voice session. Use the latest `sessionId` and `planId` from its response. The server rejects unknown fields. To resolve an ambiguous step, pass a candidate conversation from that step.
+
+```json
+{
+  "sessionId": "session_example",
+  "planId": "plan_example",
+  "action": "choose",
+  "step": "1",
+  "threadId": "thread_example"
+}
+```
+
+| Action | When available | Result |
+| --- | --- | --- |
+| `choose` | A step has multiple matching conversations | Checks the supplied candidate against the live task. Returns a revised plan. |
+| `refresh` | Briefing, review or result | Refreshes the briefing or results. During review, checks all destinations and returns a new plan ID with `isChecked` set. |
+| `progress` | Result | Reads the current outcome for background refresh. Unchanged results and intermediate progress return only `workspace`. |
+| `apply` | Checked plan under review | Consumes the current revision, checks the live targets again and attempts the displayed steps in order. |
+| `cancel` | Choosing or reviewing steps | Discards the plan. Existing tasks continue. |
+
+The response contains `workspace`. A spoken update also returns `replyTurnId` and `replyCreatedAt`. A quiet progress check adds no transcript turn. The service announces a changed result when no step is still working. Read the state of each step in `workspace.steps`. A failure stops later steps. Earlier successful actions can remain active. Inspect their receipts before a retry.
+
+Briefings count accessible, nonarchived conversations, including those without a project. A briefing speaks up to three priorities and displays up to twenty items. An exact task name can identify another eligible chat outside that list. A change plan accepts up to four steps. Resolve a single target for each step. Combine instructions to the same conversation and avoid starting tasks together on the same working copy.
+
+Review checks the saved settings, destination, working copy and active run owner when applicable. A guarded or risky instruction creates a Needs OK request. Its result means approval is pending. A stop action targets a specific run. An ordinary resume starts a continuation. Reopen interrupted work through the existing recovery controls to verify its previous process first.
+
+Selecting a candidate or editing an instruction produces a new revision and clears the prior check. Edits use a numbered correction through voice dispatch. A choose or review draft expires after two minutes without a revision. Rechecking alone does not extend this deadline. A changed destination, superseded plan, ended session or expired draft requires a fresh review. Keep status and navigation requests separate from plans to change work.
 
 ### `WS /ws/voice`
-Full-duplex real-time voice coordinator control channel.
+The local PCM commit and text transcript paths accept the same `target`, `triageItemId` and `reviewToken` as HTTP dispatch. A configured realtime bridge transports audio, transcripts and spoken replies. A provider transcript alone does not authorize workspace operations.
 - **Client -> Server (JSON text frames):**
   - `{ "type": "audio_transcript", "text": "...", "projectId": "...", "threadId": "...", "gear": "Quick" }`
   - `{ "type": "barge_in" }`
@@ -1282,31 +1490,49 @@ Full-duplex real-time voice coordinator control channel.
   - `{ "type": "pong" }`
 
 ### `POST /api/media/extract`
-Local document / audio / 500 MB+ video extraction endpoint (for Claude, Codex, and Antigravity adapters when upstream limits apply; Gemini BYOK uses direct ingestion). Rejects `..` path traversal and secret files (`.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa`) with `403`. Runs local `ffprobe`/`ffmpeg` for duration and timestamped keyframes when installed, with graceful pure-Rust metadata fallback when absent.
-Request:
+Reads a window of a seekable local recording from the selected working copy. The server does not upload the original. The inspect, stream and extraction routes reject linked paths, traversal and protected files with `403`. Text documents return a masked excerpt from the first 4 KiB.
+
+This request selects one image and up to 30 seconds of local transcription.
+
 ```json
 {
   "projectId": "proj_abc123",
   "worktree": "main",
   "path": "assets/demo.mp4",
-  "maxFrames": 4
+  "startSec": 30,
+  "windowSec": 30,
+  "maxFrames": 1,
+  "transcribe": true
 }
 ```
-Response `200`:
+The following example abbreviates the JPEG and source identifier.
+
 ```json
 {
   "path": "assets/demo.mp4",
   "kind": "video",
-  "sizeBytes": 36,
-  "durationSeconds": null,
-  "extractor": "ffmpeg|rust_fallback",
+  "sizeBytes": 542180400,
+  "sourceVersion": "opaque-version",
+  "durationSeconds": 94,
+  "startSec": 30,
+  "endSec": 60,
+  "nextStartSec": 60,
+  "hasAudio": true,
+  "extractor": "ffmpeg",
   "keyframes": [
-    { "timestampSec": 0.0, "label": "00:00", "path": null }
+    { "timestampSec": 30, "label": "00:00:30.000", "path": null, "dataUrl": "data:image/jpeg;base64,..." }
   ],
-  "transcriptExcerpt": "",
-  "providerRoutingNote": "Extracted local metadata/keyframes for Claude/Codex/Antigravity; Gemini BYOK supports direct video upload."
+  "transcriptStatus": "ready",
+  "transcriptSegments": [{ "startSec": 30, "endSec": 45, "text": "Open the project." }],
+  "transcriptExcerpt": "[30.00–45.00s] Open the project.",
+  "warnings": [],
+  "providerRoutingNote": "The source stays local. Only explicitly selected excerpts and supported images can be included when you send a message."
 }
 ```
+
+Send the returned `sourceVersion` and use `nextStartSec` as the next `startSec` until it is null. A changed file returns `409`. A new seek can use any nonnegative position before the end. The defaults are a 30-second window and six samples. Each request allows 1–90 seconds and 1–12 samples. There is no fixed limit on the number of successive windows or the original recording size.
+
+Sample times are seek positions. Transcript times are clip boundaries of up to 15 seconds. Word timings are unavailable. A verified local Whisper pack is required for transcription. Check `transcriptStatus` for `ready`, `silent`, `no_audio`, `disabled` or `unavailable` and inspect `warnings` for incomplete samples. Missing decoders, unreadable media and invalid positions return an actionable error. A busy decoder returns `409`. Model delivery requires a separate explicit send and a compatible destination.
 
 ---
 
@@ -1384,6 +1610,7 @@ Response `200`:
 ```
 
 ### `GET /api/companion/overview`
+A short pairing code only grants access to this overview. All companion decisions and steering require the full bearer token.
 Requires `Authorization: Bearer <token>` (or `X-Companion-Code: <pairingCode>` when pairing/exchanging, OR valid active token; returns `401` if missing, invalid, expired, or revoked). NEVER returns vault secrets.
 Response `200`:
 ```json
@@ -1407,7 +1634,8 @@ Response `200`:
       "threadId": "thr_1",
       "title": "Landing Preview",
       "kind": "html",
-      "status": "pending"
+      "status": "pending",
+      "version": 1
     }
   ],
   "activeThreads": [
@@ -1422,12 +1650,13 @@ Response `200`:
   ],
   "quotas": {
     "plans": [ ... ],
-    "byok": { "todayUsd": 0.0, "totalUsd": 0.0 }
+    "byok": { "todayUsd": null, "totalUsd": null }
   }
 }
 ```
 
 ### `POST /api/companion/triage/:id/action`
+Only pending requests on the originating active checkout can be answered. For a file-backed approval include the `reviewToken` from this overview. Live Voice also supplies the displayed token when answering a selected pending request. Artifact requests require `"kind": "artifact"` and the `expectedVersion` returned by the overview. Stale or repeated decisions return `409`. Refresh the overview and review the new state.
 Requires valid companion bearer token (`401` if missing/invalid/revoked). Approves, requests changes on, or rejects a `Needs OK` triage item (or artifact if `kind: "artifact"`).
 Request: `{ "action": "approve|request_changes|reject", "note": "" }`
 Response `200`: `{ "ok": true, "item": { ... } }`
@@ -1453,10 +1682,60 @@ Response `202`:
 
 ## 14. Phase 5 Live Streaming Runs, Real Multi-Worker VectoHive & Raw PCM Audio Piping
 
+### Background coordination
+
+Use the current composer in an open conversation. The same commands work via `POST /api/commands/execute` with `projectId`, `threadId`, `worktree`, and `input`. Replace angle brackets with actual IDs. The double hyphen separates the assignment from the task.
+
+| Input | Effect |
+| --- | --- |
+| `/agents` | Show the latest run ID and stage, assigned roles, leases and examples of model IDs from local discovery. |
+| `/agents auto <first> <second> -- <task>` | Ask the first eligible model in the supplied order. One to 24 candidates are allowed. |
+| `/agents plan <planner> build <first> <second> -- <task>` | Request a native planning restriction on Claude or Codex, pass a bounded plan to another provider, then check the resulting checkout. |
+| `/agents evidence <run>` | Recheck the saved Git fingerprints against the corresponding working files, including separate worker results. |
+| `/agents resume <run> <model> --stopped -- <next step>` | Explicitly confirm the previous tools have stopped and continue a recoverable interruption in the same checkout. |
+
+#### Assignment policy
+
+`POST /api/threads/:id/route` previews an assignment with no model call. Pass the following object as its body, or as `routing` on `POST /api/threads/:id/runs` alongside `content` and `gear`. Use actual model IDs from `GET /api/providers`. The names here are examples.
+
+```json
+{
+  "planner": {"provider": "claude", "model": "sonnet"},
+  "candidates": [{"provider": "codex", "model": "codex:gpt-5-codex"}],
+  "pinned": false
+}
+```
+
+The optional planner needs VectoFlow and a different provider from the builder. Its output is quoted as suggestions. Native tool permissions remain the responsibility of the installed CLI. With no planner, Quick runs a single selected provider. VectoHive uses its separate team endpoint. Routing is per request. Explicit model or provider selection pins the first matching candidate. A pinned model cannot silently switch.
+
+Selection checks the installed CLI and its local sign-in and model inventory. Both usage windows must have a source observation at most 15 minutes old, a future reset, and less than 90% used. Active assignments reserve the same subscription group for routing purposes. Selection is rechecked at dispatch and before the build after planning. A preview does not reserve capacity. Missing or uncertain data produces a conflict when no other candidate qualifies. Ordinary manual requests remain available. The decision uses local signals. It cannot guarantee remote availability or billing. API-key and local model fallback are outside automatic selection.
+
+Both `GET /api/quota` and `POST /api/quota/refresh` use existing Claude readings without sending a model prompt. Re-reading Codex logs retains the observation timestamp, and partial window updates retain the age of the untouched window.
+
+#### Steering updates
+
+A native CLI reads its prompt once. Single-checkout streamed runs snapshot matching queued updates at the execution step. An update sent during VectoFlow planning can therefore reach the builder in the same run. Updates received after dispatch remain queued for a later execution. The database acknowledges only included updates and only in the transaction saving the successful result. If a run fails or is interrupted, check the working files before repeating an action. A stopped process might have already edited them. The engine records which run received each acknowledged update.
+
+Messages are linked to the selected worktree and, when available on the active run, its checkout identity. Older queued rows without a worktree are retained for inspection. They are never silently sent to a new provider. Parallel team workers do not receive a broadcast of pending steering messages.
+
+#### Continuation
+
+Run history includes the original request ID, worktree, last checkpoint, observed workers, routing decision and checks as available. On restart, the local engine marks abandoned owned runs interrupted. Runs owned by another live process and legacy records without ownership stay unchanged. Team reservations are released while worker folders and recorded progress are kept for inspection. Team recovery is manual.
+
+To pass a completed run to another connected provider, submit an explicit `model` and `provider` with `handoff: {sourceRunId, requestId}` on a new run in the same thread. Use a new UUID for each distinct request. For an interrupted single-checkout run add `resumeInterrupted: true` and `previousProcessStopped: true` inside `handoff`. Verify that all previous tools have stopped first. A live recorded provider process blocks continuation. The engine cannot prove that every subprocess has exited. The new run uses bounded, masked context and starts a fresh CLI session. Identical retries reuse the original run. Changed requests and duplicate continuations of an interruption are rejected. Disappearing worktrees and changed branches block new handoffs.
+
+#### Git evidence
+
+`GET /api/threads/:id/runs/:runId/evidence` returns the saved `gitEvidence`, current `freshness`, and separate `workers` for team runs. A task that completes and a Git check that passes describe different things. The tracked check compares working files and the staged index to the saved base with `git diff --check`. It detects whitespace issues and conflict markers. It does not run project tests or approve a release. SHA-256 fingerprints include checkout identity, base, HEAD and staged and working patches. Saved checks omit raw patch content.
+
+- Check status can be `passed`, `failed`, `incomplete` for untracked files, `changed` during inspection, or `unavailable`.
+- Freshness can be `current`, `stale`, `unavailable`, or `notChecked`. A failed check can still be current. A historical pass cannot certify newer files.
+- Routed tasks, handoffs and Orchestrator runs record local checks. Quick runs without routing or handoff may have no check. VectoHive reports checks separately and leaves the integrated result unchecked.
+
 ### 14.1 Live Streaming Runs
 
 #### `POST /api/threads/:id/runs`
-Starts an asynchronous live streaming adapter run (`claude`, `agy`, `codex`, local OpenAI-compat SSE, or deterministic multi-chunk `VECTOCODE_TEST_ADAPTER=1`) for the active gear (`Quick`, `VectoFlow` two-phase Planner -> Executor, or `VectoHive`). All emitted chunks, tool calls, and worker summaries pass through `SecretMasker`.
+Starts an asynchronous live streaming adapter run (`claude`, `agy`, `codex`, local OpenAI-compat SSE, or deterministic multi-chunk `VECTOCODE_TEST_ADAPTER=1`) for the active gear (`Quick`, `VectoFlow` two-phase Planner -> Executor, or `Orchestrator`. Use `/api/hive/runs` for a parallel team). All emitted chunks, tool calls, and worker summaries pass through `SecretMasker`.
 *(Existing `POST /api/threads/:id/messages` with `{ "stream": true }` delegates to the same async streaming engine and returns `{ "run": { ... }, "userMessage": { ... } }`.)*
 Request:
 ```json
@@ -1546,11 +1825,45 @@ Response `200`:
 
 ### 14.2 Real Multi-Worker VectoHive Runner
 
+#### Reviewed Path
+
+On `POST /api/threads/{thread}/runs`, use `gear: "VectoFlow"` and `requirePlanApproval: true` to ask for a read-only plan. Read `GET /api/threads/{thread}/runs/{run}/plan` until `status` is `awaiting_approval`. The response includes the masked plan, a one-use `approvalId` and `expiresAtMs`. Confirm by posting the ID and `confirmed: true` to the same path within ten minutes. Changed instructions, permissions, grants or checkout stop execution. Use the ordinary cancellation route to decline. Older VectoFlow callers retain automatic execution when the option is omitted.
+
+#### Reviewed Fleet
+
+`POST /api/fleet/preview` accepts a project, chat and goal. Omit workers to request a local proposal. An explicit ordered `candidates` list restricts selection. Each candidate or pin needs an exact provider and model.
+
+```json
+{
+  "projectId": "proj_abc123",
+  "threadId": "thr_1",
+  "goal": "Check the retry logic and document the recovery steps",
+  "localOnly": false,
+  "maxParallel": 2,
+  "maxCalls": 3,
+  "maxMinutes": 20,
+  "stopOnBlocker": true,
+  "independentReview": true,
+  "workers": [
+    {"id":"runtime","name":"API owner","role":"Runtime engineer","folder":"src","task":"Check duplicate requests","check":"Reproduce a retry","pin":{"provider":"claude","model":"claude-sonnet-4-6"}},
+    {"id":"docs","name":"Guide owner","role":"Documentation writer","folder":"docs","task":"Document recovery","check":"Verify each step","dependsOn":["runtime"]}
+  ]
+}
+```
+
+The preview contains the checkout, `reviewVersion`, effective limits, model eligibility, worker assignments, `selection` (automatic or pinned), tool names, blockers and optional reviewer. Compare the version, assignments and limits on recheck. A new preview supersedes older approvals in that chat. Team size is 1–32, parallelism 1–16 subject to the machine cap, calls 1–64 including review attempts, and elapsed time 1–1,440 minutes.
+
+- `POST /api/fleet/start` accepts only `projectId`, `threadId`, the two-minute single-use `approvalId` from a ready preview and `confirmed: true`. A successful response is `202` with a run. On an ambiguous response, inspect this chat before attempting another launch.
+- `GET /api/fleet/runs/{run}` returns the saved workers, exact models, statuses, summary and integration state. Each worker starts from the approved commit in a separate checkout. Dependencies govern order. The engine verifies the combined candidate in a new checkout after all assignments complete.
+- `POST /api/fleet/runs/{run}/workers/{worker}/stop` requires `projectId`, `threadId` and `confirmed: true`. The ordinary cancel route stops the team. Deliberate stops preserve completed copies. Incomplete teams withhold integration.
+
+The legacy route below retains provider defaults.
+
 #### `POST /api/hive/runs`
 Spawns real concurrent background worker tasks bounded by `ramHeavyBuildCap`:
 1. Validates all requested worker folder leases against active `folder_leases` and against each other (overlapping prefixes return `409` `{ "error": "...", "code": "lease_conflict" }`).
-2. Creates an isolated Git worktree per worker via `git.rs` (`wt-<worker>`), acquires disjoint folder leases, runs each worker's streaming adapter inside its isolated worktree, posts live updates to `hive_posts` and `WS /ws/events` (`run.worker`).
-3. Automatically runs an independent non-builder `@verifier` pass before promoting the resulting `triage_items` to `"Ready to Ship"` (and emits `triage.updated`).
+2. Reserves disjoint folder leases in one transaction, prepares separate worktrees from the selected checkout's commit and starts workers only after all worktrees are ready. The base excludes uncommitted edits. Setup failure releases reservations and leaves any prepared directories for inspection.
+3. Saves each worker's tracked Git check. Pending triage stays Active when all workers pass, or Needs OK when one fails. The team summary covers independent worktrees. A completed coordination run can contain failed workers. No worker vote, automatic merge, or project test result is inferred.
 Request:
 ```json
 {
@@ -1573,7 +1886,7 @@ Response `202`:
     "gear": "VectoHive",
     "status": "running",
     "workers": [
-      { "name": "backend-1", "provider": "claude", "folder": "src/api", "worktree": "wt-backend-1", "leaseId": "lease_1" }
+      { "name": "backend-1", "provider": "claude", "folder": "src/api", "worktree": "vc-12345678-0-backend-1", "leaseId": "lease_1" }
     ]
   }
 }
@@ -1581,7 +1894,7 @@ Response `202`:
 
 ---
 
-### 14.3 Real Cloud Realtime & Local Whisper+Piper Raw PCM Audio Piping
+### 14.3 Realtime providers and local Whisper, Kokoro and Piper audio
 
 #### `GET /api/voice/status` Extension (Additive)
 `GET /api/voice/status` includes a top-level `bridge` diagnostics object:
@@ -1606,7 +1919,7 @@ In addition to existing text/control frames (`audio_transcript`, `barge_in`, `sp
   - JSON text frame: `{ "type": "audio_commit" }` (flushes buffered PCM to Whisper STT or upstream Realtime WS commit)
   - JSON text frame: `{ "type": "barge_in" }` (sends upstream `response.cancel` / interrupt and halts active TTS immediately)
 - **Server -> Client (all text scrubbed by `SecretMasker`):**
-  - Binary WebSocket frame: resampled `24000` Hz mono signed 16-bit little-endian PCM audio chunks (when upstream WS or Piper produces audio)
+  - Binary WebSocket frame: resampled `24000` Hz mono signed 16-bit little-endian PCM audio chunks (when an upstream provider, Kokoro or Piper produces audio)
   - JSON text frame: `{ "type": "voice.audio_pcm", "sampleRate": 24000, "dataBase64": "..." }`
   - JSON text frame: `{ "type": "voice.bridge", "transport": "...", "ready": true, "sampleRate": 24000, "detail": "..." }`
   - Existing frames: `voice.state`, `voice.transcript`, `voice.reply`, `voice.tts_audio`, `voice.triage_alert`, `voice.error`, `pong`

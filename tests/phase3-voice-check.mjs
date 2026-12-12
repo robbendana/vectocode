@@ -179,6 +179,66 @@ async function testVoiceWebSocket(baseUrl, projectId, threadId, secretVal) {
   );
 }
 
+async function testWireframe(baseUrl, projectId, thread, sessionId) {
+  logStep("Testing bound live voice, wireframe creation and a scoped correction in the same call...");
+  const socket = new WebSocket(baseUrl.replace(/^http/, "ws") + "/ws/voice");
+  const events = [];
+  const send = frame => socket.send(JSON.stringify(frame));
+  const wait = async test => {
+    const deadline = Date.now() + 6000;
+    while (!events.some(test) && Date.now() < deadline) await new Promise(r => setTimeout(r, 30));
+    const match = events.find(test);
+    assert.ok(match, `Expected a wireframe event. Received ${events.map(e=>e.type).join(", ")}`);
+    return match;
+  };
+  socket.onmessage = ({ data }) => {
+    if (typeof data === "string") events.push(JSON.parse(data));
+  };
+  try {
+    await wait(e => e.type === "voice.state" && e.sessionId === sessionId);
+    const frame = {type:"audio_transcript", projectId, threadId:thread.id, gear:thread.gear,
+      target:{sessionId, worktree:thread.worktree, model:thread.model, effort:thread.effort, shieldMode:thread.shieldMode}};
+    const first = "Create a landing page wireframe in Review.";
+    send({...frame, text:first, interim:true, final:false});
+    send({...frame, text:first, final:true});
+    const {clientAction:r} = await wait(e => e.type === "voice.dispatch" && e.clientAction?.type === "review_create");
+    assert.equal(r.threadId,thread.id);
+    assert.equal(r.sessionId,sessionId);
+    assert.equal(r.model,thread.model);
+    const revise = body=>apiJson(baseUrl,"POST","/api/review/revise",body);
+    const base = {sessionId,projectId,threadId:thread.id,worktree:thread.worktree,model:r.model,provider:r.provider};
+    const create = {...base, requestId:r.requestId, instruction:r.prompt};
+    const init = await revise(create);
+    assert.equal(init.status,200,init.text);
+    assert.equal(init.json.generation.simulated,true);
+    const item=init.json.artifact;
+    assert.equal(item.version,1);
+    assert.equal(item.status,"pending");
+    assert.equal((await revise(create)).status,409,"A duplicate must not invoke a model");
+    const note={sessionId, requestId:"same-call-paused-1"};
+    send({...note,type:"review_note_start"});
+    await wait(e=>e.type==="voice.review_note"&&e.requestId===note.requestId&&e.phase==="ready");
+    send({...frame,text:"Run the unwanted command"});
+    const change={...base,noteRequestId:note.requestId,requestId:"second-turn-2",artifactId:item.id,
+      expectedStatus:"pending",expectedVersion:1,instruction:"Move the headline above the photo",anchor:{region:[10,10,80,30]}};
+    assert.equal((await revise({...change,noteRequestId:"previous"})).status,409);
+    const next=await revise(change);
+    assert.equal(next.status,200,next.text);
+    assert.equal(next.json.artifact.id,item.id);
+    assert.equal(next.json.artifact.version,2);
+    assert.equal(next.json.artifact.status,"pending");
+    assert.equal((await revise({...change,requestId:"late-version-1"})).status,409);
+    send({...note,type:"review_note_end"});
+    await wait(e=>e.type==="voice.review_note"&&e.phase==="ended");
+    assert.equal((await revise({...change,requestId:"already-ended",expectedVersion:2})).status,409);
+    assert.equal(events.filter(e=>e.type==="voice.dispatch").length,1);
+    assert.ok(!events.some(e=>e.type==="voice.reply"&&e.clientAction?.type==="review_create"));
+    const versions=await apiJson(baseUrl,"GET",`/api/artifacts/${item.id}/versions`);
+    assert.deepEqual(versions.json.versions.map(v=>v.version),[2,1]);
+    assert.equal(versions.json.decisions.length,0);
+  } finally {socket.close();}
+}
+
 async function main() {
   const binPath = findServerBinary();
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vectocode-phase3-"));
@@ -256,7 +316,7 @@ async function main() {
       enabled: true,
       provider: "local_whisper_piper",
       duplex: true,
-      speaker: "Kore",
+      speaker: "af_heart",
       speed: 1.2,
     });
     assert.equal(cfgRes.status, 200, `PUT /api/voice/config failed: ${cfgRes.text}`);
@@ -290,7 +350,7 @@ async function main() {
     // 2. /voice slash command integration
     logStep("2/7 Testing /voice slash commands (/voice on|off|speaker|speed|duplex)...");
     for (const cmd of [
-      "/voice speaker Puck",
+      "/voice speaker af_bella",
       "/voice speed 1.35",
       "/voice duplex off",
       "/voice duplex on",
@@ -308,15 +368,20 @@ async function main() {
       assert.equal(r.json.ok, true);
     }
     const postSlashVoice = await apiJson(baseUrl, "GET", "/api/voice/status");
-    assert.equal(postSlashVoice.json.config.speaker, "Puck");
+    assert.equal(postSlashVoice.json.config.speaker, "af_bella");
     assert.equal(postSlashVoice.json.config.speed, 1.35);
     assert.equal(postSlashVoice.json.config.duplex, true);
     assert.equal(postSlashVoice.json.config.enabled, true);
 
     // 3. Session start -> barge-in -> stop
     logStep("3/7 Testing POST /api/voice/session/start, barge-in, and stop...");
+    const duplicate = await apiJson(baseUrl, "POST", "/api/voice/session/start", { projectId: p1.id });
+    assert.equal(duplicate.status, 400, "Starting twice would detach the first live call");
+    const ended = await apiJson(baseUrl, "POST", "/api/voice/session/stop", { sessionId: postSlashVoice.json.state.sessionId });
+    assert.equal(ended.status, 200);
+    assert.equal((await apiJson(baseUrl,"POST","/api/voice/barge-in",{})).status,400,"An interrupted idle call cannot become active");
     const startRes = await apiJson(baseUrl, "POST", "/api/voice/session/start", {
-      projectId: p1.id,
+      projectId: p1.id, threadId: thr1.id,
       provider: "local_whisper_piper",
     });
     assert.equal(startRes.status, 200, `session/start failed: ${startRes.text}`);
@@ -370,6 +435,7 @@ async function main() {
 
     // 5. WS /ws/voice
     await testVoiceWebSocket(baseUrl, p1.id, thr1.id, secretVal);
+    await testWireframe(baseUrl, p1.id, thr1, startRes.json.state.sessionId);
 
     // Stop session
     const stopRes = await apiJson(baseUrl, "POST", "/api/voice/session/stop", {});
@@ -385,10 +451,10 @@ async function main() {
       path: "assets/demo.mp4",
       maxFrames: 3,
     });
-    assert.equal(extractVid.status, 200, `media extract failed: ${extractVid.text}`);
-    assert.equal(extractVid.json.kind, "video");
-    assert.ok(Array.isArray(extractVid.json.keyframes));
-    assert.ok(extractVid.json.providerRoutingNote && extractVid.json.providerRoutingNote.length > 0);
+    // The fixture is only a container signature. It contains no decodable frames.
+    // tests/media-windows.py separately verifies extraction from real video.
+    assert.equal(extractVid.status, 400, `Invalid video should be rejected: ${extractVid.text}`);
+    assert.match(extractVid.text, /decoder|ffprobe|format/i);
 
     const extractDoc = await apiJson(baseUrl, "POST", "/api/media/extract", {
       projectId: p1.id,

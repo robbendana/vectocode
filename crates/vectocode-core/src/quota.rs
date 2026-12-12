@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+mod inference;
+pub(crate) use inference::CallUsage;
+pub use inference::{InferenceSnapshot, ProviderUsage};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanQuota {
@@ -29,8 +33,8 @@ pub struct PlanQuota {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ByokSpend {
-    pub today_usd: f64,
-    pub total_usd: f64,
+    pub today_usd: Option<f64>,
+    pub total_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +42,22 @@ pub struct ByokSpend {
 pub struct QuotaSnapshot {
     pub plans: Vec<PlanQuota>,
     pub byok: ByokSpend,
+    #[serde(default)]
+    pub inference: Option<InferenceSnapshot>,
+}
+
+impl QuotaSnapshot {
+    fn from_plans(db: &Db, plans: Vec<PlanQuota>) -> Self {
+        // Token counts and subscription windows cannot establish a price paid.
+        Self {
+            plans,
+            byok: ByokSpend {
+                today_usd: None,
+                total_usd: None,
+            },
+            inference: InferenceSnapshot::read(db).ok(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,11 +147,8 @@ pub fn parse_agy_usage_json(v: &Value) -> Option<ParsedPlanUsage> {
         .or_else(|| {
             groups.iter().find(|g| {
                 g["buckets"].as_array().is_some_and(|bs| {
-                    bs.iter().any(|b| {
-                        b["id"]
-                            .as_str()
-                            .is_some_and(|id| id.starts_with("gemini-"))
-                    })
+                    bs.iter()
+                        .any(|b| b["id"].as_str().is_some_and(|id| id.starts_with("gemini-")))
                 })
             })
         })?;
@@ -151,11 +168,8 @@ pub fn parse_agy_claude_usage_json(v: &Value) -> Option<ParsedPlanUsage> {
         .or_else(|| {
             groups.iter().find(|g| {
                 g["buckets"].as_array().is_some_and(|bs| {
-                    bs.iter().any(|b| {
-                        b["id"]
-                            .as_str()
-                            .is_some_and(|id| id.starts_with("3p-"))
-                    })
+                    bs.iter()
+                        .any(|b| b["id"].as_str().is_some_and(|id| id.starts_with("3p-")))
                 })
             })
         })?;
@@ -174,11 +188,13 @@ pub fn parse_codex_rate_limits(rl: &Value) -> Option<ParsedPlanUsage> {
     {
         return None;
     }
-    let num = |w: &Value, a: &str, b: &str| w[a].as_f64().or(w[b].as_f64()).filter(|x| x.is_finite());
+    let num =
+        |w: &Value, a: &str, b: &str| w[a].as_f64().or(w[b].as_f64()).filter(|x| x.is_finite());
     let mut parsed = ParsedPlanUsage::default();
     for slot in ["primary", "secondary"] {
         let w = &rl[slot];
-        let Some(used) = num(w, "used_percent", "usedPercent").filter(|u| *u >= 0.0 && *u <= 1000.0)
+        let Some(used) =
+            num(w, "used_percent", "usedPercent").filter(|u| *u >= 0.0 && *u <= 1000.0)
         else {
             continue;
         };
@@ -278,6 +294,7 @@ pub fn merge_and_save_quota(
     detail: &str,
 ) -> PlanQuota {
     let prev = load_cached_quota(db, provider, 24 * 3_600_000);
+    let observation = build_plan(provider, label, incoming.clone(), detail);
     let merged = ParsedPlanUsage {
         five_hour_used_pct: incoming
             .five_hour_used_pct
@@ -293,7 +310,7 @@ pub fn merge_and_save_quota(
             .or_else(|| prev.as_ref().and_then(|p| p.weekly_reset_at.clone())),
     };
     let plan = build_plan(provider, label, merged, detail);
-    save_quota(db, &plan);
+    save_quota_with_observation(db, &plan, Some((&observation, now_ms())));
     plan
 }
 
@@ -307,12 +324,16 @@ pub struct ParsedPlanUsage {
 
 /// Reads the newest Codex `token_count` rate limit from `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`.
 pub fn read_codex_session_logs(sessions_dir: &Path) -> Option<ParsedPlanUsage> {
+    read_codex_quota_observation(sessions_dir).map(|(usage, _)| usage)
+}
+
+fn read_codex_quota_observation(sessions_dir: &Path) -> Option<(ParsedPlanUsage, Option<i64>)> {
     if !sessions_dir.exists() {
         return None;
     }
     let mut files = Vec::new();
     collect_rollouts(sessions_dir, &mut files, 0);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
     for (_, path) in files.into_iter().take(6) {
         if let Ok(text) = std::fs::read_to_string(&path) {
             for line in text.lines().rev() {
@@ -323,7 +344,11 @@ pub fn read_codex_session_logs(sessions_dir: &Path) -> Option<ParsedPlanUsage> {
                     && v["payload"]["type"].as_str() == Some("token_count")
                     && let Some(parsed) = parse_codex_rate_limits(&v["payload"]["rate_limits"])
                 {
-                    return Some(parsed);
+                    let observed_at = v["timestamp"]
+                        .as_str()
+                        .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
+                        .map(|timestamp| timestamp.timestamp_millis());
+                    return Some((parsed, observed_at));
                 }
             }
         }
@@ -357,15 +382,18 @@ fn collect_rollouts(dir: &Path, out: &mut Vec<(std::time::SystemTime, PathBuf)>,
 /// In `VECTOCODE_TEST_ADAPTER=1` mode, returns deterministic readings immediately without spawning CLIs.
 pub async fn fetch_quota_snapshot(db: &Db) -> QuotaSnapshot {
     if std::env::var("VECTOCODE_TEST_ADAPTER").ok().as_deref() == Some("1") {
-        return QuotaSnapshot {
-            plans: vec![
+        return QuotaSnapshot::from_plans(
+            db,
+            vec![
                 PlanQuota {
                     provider: "claude".into(),
                     label: "Claude".into(),
                     status: "ok".into(),
                     five_hour_used_pct: Some(14.0),
                     five_hour_remaining_pct: Some(86.0),
-                    five_hour_reset_at: Some((Utc::now() + chrono::Duration::hours(4)).to_rfc3339()),
+                    five_hour_reset_at: Some(
+                        (Utc::now() + chrono::Duration::hours(4)).to_rfc3339(),
+                    ),
                     weekly_used_pct: Some(22.0),
                     weekly_remaining_pct: Some(78.0),
                     weekly_reset_at: Some((Utc::now() + chrono::Duration::days(4)).to_rfc3339()),
@@ -379,7 +407,9 @@ pub async fn fetch_quota_snapshot(db: &Db) -> QuotaSnapshot {
                     status: "ok".into(),
                     five_hour_used_pct: Some(18.0),
                     five_hour_remaining_pct: Some(82.0),
-                    five_hour_reset_at: Some((Utc::now() + chrono::Duration::hours(3)).to_rfc3339()),
+                    five_hour_reset_at: Some(
+                        (Utc::now() + chrono::Duration::hours(3)).to_rfc3339(),
+                    ),
                     weekly_used_pct: Some(29.0),
                     weekly_remaining_pct: Some(71.0),
                     weekly_reset_at: Some((Utc::now() + chrono::Duration::days(3)).to_rfc3339()),
@@ -402,17 +432,13 @@ pub async fn fetch_quota_snapshot(db: &Db) -> QuotaSnapshot {
                     pace_note: None,
                 },
             ],
-            byok: ByokSpend {
-                today_usd: 0.0,
-                total_usd: 0.0,
-            },
-        };
+        );
     }
 
     let ((agy_plan, agy_claude_opt), codex_plan, claude_plan) = tokio::join!(
         poll_agy_quota(db),
         poll_codex_quota(db),
-        read_or_probe_claude_quota(db)
+        read_claude_quota(db)
     );
 
     let mut plans = vec![claude_plan, agy_plan];
@@ -421,13 +447,7 @@ pub async fn fetch_quota_snapshot(db: &Db) -> QuotaSnapshot {
     }
     plans.push(codex_plan);
 
-    QuotaSnapshot {
-        plans,
-        byok: ByokSpend {
-            today_usd: 0.0,
-            total_usd: 0.0,
-        },
-    }
+    QuotaSnapshot::from_plans(db, plans)
 }
 
 async fn poll_agy_quota(db: &Db) -> (PlanQuota, Option<PlanQuota>) {
@@ -502,14 +522,14 @@ async fn poll_codex_quota(db: &Db) -> PlanQuota {
         return cached;
     }
     let sessions_dir = codex_sessions_dir();
-    let parsed = tokio::task::spawn_blocking(move || read_codex_session_logs(&sessions_dir))
+    let parsed = tokio::task::spawn_blocking(move || read_codex_quota_observation(&sessions_dir))
         .await
         .ok()
         .flatten();
     match parsed {
-        Some(p) => {
+        Some((p, observed_at)) => {
             let plan = build_plan("codex", "Codex", p, "From local Codex session log");
-            save_quota(db, &plan);
+            save_quota_with_observation(db, &plan, observed_at.map(|timestamp| (&plan, timestamp)));
             plan
         }
         None => {
@@ -527,30 +547,24 @@ async fn poll_codex_quota(db: &Db) -> PlanQuota {
     }
 }
 
-async fn read_or_probe_claude_quota(db: &Db) -> PlanQuota {
+async fn read_claude_quota(db: &Db) -> PlanQuota {
     if let Some(mut cached) = load_cached_quota(db, "claude", 3_600_000) {
         attach_pace_note(db, &mut cached);
         return cached;
     }
     let installed = which_bin("claude");
-    if installed {
-        let db_bg = db.clone();
-        tokio::spawn(async move {
-            let _ = probe_claude_quota_once(&db_bg, false).await;
-        });
-    }
     unavailable_plan(
         "claude",
         "Claude",
         if installed {
-            "Checking Claude plan limits or run a Claude chat"
+            "Updates after your first Claude chat inside VectoCode"
         } else {
             "Claude CLI not installed"
         },
     )
 }
 
-/// Refreshes all 3 plan quotas live on user request (including running Claude probe once).
+/// Refresh usage readings without sending a model prompt or consuming plan tokens.
 pub async fn refresh_all_quotas(db: &Db) -> QuotaSnapshot {
     if std::env::var("VECTOCODE_TEST_ADAPTER").ok().as_deref() == Some("1") {
         return fetch_quota_snapshot(db).await;
@@ -562,36 +576,7 @@ pub async fn refresh_all_quotas(db: &Db) -> QuotaSnapshot {
         )?;
         Ok(())
     });
-    let ((agy_plan, agy_claude_opt), codex_plan, claude_opt) = tokio::join!(
-        poll_agy_quota(db),
-        poll_codex_quota(db),
-        probe_claude_quota_once(db, true)
-    );
-    let claude_plan = claude_opt.unwrap_or_else(|| {
-        load_cached_quota(db, "claude", 3_600_000).unwrap_or_else(|| {
-            unavailable_plan(
-                "claude",
-                "Claude",
-                if which_bin("claude") {
-                    "Updates after your first Claude chat inside VectoCode"
-                } else {
-                    "Claude CLI not installed"
-                },
-            )
-        })
-    });
-    let mut plans = vec![claude_plan, agy_plan];
-    if let Some(agy_claude) = agy_claude_opt {
-        plans.push(agy_claude);
-    }
-    plans.push(codex_plan);
-    QuotaSnapshot {
-        plans,
-        byok: ByokSpend {
-            today_usd: 0.0,
-            total_usd: 0.0,
-        },
-    }
+    fetch_quota_snapshot(db).await
 }
 
 static CLAUDE_PROBE_RUNNING: std::sync::atomic::AtomicBool =
@@ -743,7 +728,13 @@ pub async fn probe_claude_quota_once(db: &Db, force: bool) -> Option<PlanQuota> 
     let _ = child.kill().await;
     match outcome {
         Ok(Ok(parsed)) => {
-            let plan = merge_and_save_quota(db, "claude", "Claude", parsed, "From live Claude plan check");
+            let plan = merge_and_save_quota(
+                db,
+                "claude",
+                "Claude",
+                parsed,
+                "From live Claude plan check",
+            );
             record_quota_check(db, "claude", true, "live");
             Some(plan)
         }
@@ -759,8 +750,12 @@ pub async fn probe_claude_quota_once(db: &Db, force: bool) -> Option<PlanQuota> 
 }
 
 fn build_plan(provider: &str, label: &str, p: ParsedPlanUsage, detail: &str) -> PlanQuota {
-    let five_rem = p.five_hour_used_pct.map(|u| ((100.0 - u).clamp(0.0, 100.0) * 10.0).round() / 10.0);
-    let week_rem = p.weekly_used_pct.map(|u| ((100.0 - u).clamp(0.0, 100.0) * 10.0).round() / 10.0);
+    let five_rem = p
+        .five_hour_used_pct
+        .map(|u| ((100.0 - u).clamp(0.0, 100.0) * 10.0).round() / 10.0);
+    let week_rem = p
+        .weekly_used_pct
+        .map(|u| ((100.0 - u).clamp(0.0, 100.0) * 10.0).round() / 10.0);
     let max_used = p
         .five_hour_used_pct
         .unwrap_or(0.0)
@@ -806,43 +801,57 @@ fn unavailable_plan(provider: &str, label: &str, detail: &str) -> PlanQuota {
 }
 
 fn attach_pace_note(db: &Db, plan: &mut PlanQuota) {
+    plan.pace_note = None;
     if plan.status != "ok" {
         return;
     }
     let now = now_ms();
     for (wkey, used_opt, reset_opt) in [
-        ("five_hour", plan.five_hour_used_pct, plan.five_hour_reset_at.as_deref()),
-        ("weekly", plan.weekly_used_pct, plan.weekly_reset_at.as_deref()),
+        (
+            "five_hour",
+            plan.five_hour_used_pct,
+            plan.five_hour_reset_at.as_deref(),
+        ),
+        (
+            "weekly",
+            plan.weekly_used_pct,
+            plan.weekly_reset_at.as_deref(),
+        ),
     ] {
         let Some(used_pct) = used_opt else { continue };
-        let Some(reset_ms) = reset_opt
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.timestamp_millis())
-        else {
+        let Some(reset_ms) = reset_millis(reset_opt) else {
             continue;
         };
-        let oldest: Option<(i64, f64)> = db
+        let observed: Option<(i64, i64, f64)> = db
             .with(|c| {
                 c.query_row(
-                    "SELECT read_at, used_pct FROM quota_pace_history
-                     WHERE provider = ?1 AND window_key = ?2 AND resets_at_ms = ?3
-                     ORDER BY read_at ASC LIMIT 1",
-                    params![plan.provider, wkey, reset_ms],
-                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
+                    "WITH window_samples AS (
+                         SELECT id, read_at, used_pct FROM quota_pace_history
+                         WHERE provider = ?1 AND window_key = ?2 AND resets_at_ms = ?3
+                     ), latest AS (SELECT * FROM window_samples ORDER BY read_at DESC, id DESC LIMIT 1),
+                     earliest AS (SELECT * FROM window_samples ORDER BY read_at, id LIMIT 1)
+                     SELECT latest.read_at, earliest.read_at, earliest.used_pct
+                     FROM latest CROSS JOIN earliest WHERE latest.used_pct = ?4",
+                    params![plan.provider, wkey, reset_ms, used_pct],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .map_err(Into::into)
             })
             .ok();
-        if let Some((base_at, base_pct)) = oldest
+        if let Some((sample_at, base_at, base_pct)) = observed
             && let Some(proj) = project_pace(
                 wkey,
-                (now, used_pct / 100.0, reset_ms),
+                (sample_at, used_pct / 100.0, reset_ms),
                 (base_at, base_pct / 100.0),
                 now,
             )
         {
             let mins = ((proj.hit_ms - now) / 60_000).max(1);
-            let win_label = if wkey == "five_hour" { "5h window" } else { "weekly window" };
+            let win_label = if wkey == "five_hour" {
+                "5h window"
+            } else {
+                "weekly window"
+            };
             plan.pace_note = Some(format!(
                 "At this pace, {win_label} hits 100% in ~{mins}m (before reset)"
             ));
@@ -852,39 +861,51 @@ fn attach_pace_note(db: &Db, plan: &mut PlanQuota) {
 }
 
 pub fn save_quota(db: &Db, plan: &PlanQuota) {
+    save_quota_with_observation(db, plan, Some((plan, now_ms())));
+}
+
+fn reset_millis(value: Option<&str>) -> Option<i64> {
+    value
+        .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
+        .map(|timestamp| timestamp.timestamp_millis())
+}
+
+fn save_quota_with_observation(db: &Db, plan: &PlanQuota, observation: Option<(&PlanQuota, i64)>) {
     let now = now_ms();
-    let five_reset_ms = plan
-        .five_hour_reset_at
-        .as_deref()
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|d| d.timestamp_millis());
-    let week_reset_ms = plan
-        .weekly_reset_at
-        .as_deref()
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|d| d.timestamp_millis());
+    let five_reset_ms = reset_millis(plan.five_hour_reset_at.as_deref());
+    let week_reset_ms = reset_millis(plan.weekly_reset_at.as_deref());
     let mut plan_to_store = plan.clone();
-    if plan_to_store.status == "ok" {
-        let cutoff_9d = now - 9 * 86_400_000;
+    let cutoff_9d = now - 9 * 86_400_000;
+    if let Some((observation, observed_at)) = observation
+        && observation.status == "ok"
+        && (cutoff_9d..=now).contains(&observed_at)
+    {
         let _ = db.with(|c| {
-            let _ = c.execute(
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
                 "DELETE FROM quota_pace_history WHERE read_at < ?1",
                 params![cutoff_9d],
-            );
-            if let (Some(u), Some(rm)) = (plan.five_hour_used_pct, five_reset_ms) {
-                let _ = c.execute(
-                    "INSERT INTO quota_pace_history (provider, window_key, used_pct, resets_at_ms, read_at) VALUES (?1, 'five_hour', ?2, ?3, ?4)",
-                    params![plan.provider, u, rm, now],
-                );
+            )?;
+            for (window, used, reset) in [
+                ("five_hour", observation.five_hour_used_pct, &observation.five_hour_reset_at),
+                ("weekly", observation.weekly_used_pct, &observation.weekly_reset_at),
+            ] {
+                if let (Some(used), Some(reset)) = (used, reset_millis(reset.as_deref())) {
+                    tx.execute(
+                        "INSERT INTO quota_pace_history (provider, window_key, used_pct, resets_at_ms, read_at)
+                         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+                             SELECT 1 FROM quota_pace_history WHERE provider = ?1 AND window_key = ?2
+                             AND read_at = ?5 AND used_pct = ?3 AND resets_at_ms = ?4
+                         )",
+                        params![observation.provider, window, used, reset, observed_at],
+                    )?;
+                }
             }
-            if let (Some(u), Some(rm)) = (plan.weekly_used_pct, week_reset_ms) {
-                let _ = c.execute(
-                    "INSERT INTO quota_pace_history (provider, window_key, used_pct, resets_at_ms, read_at) VALUES (?1, 'weekly', ?2, ?3, ?4)",
-                    params![plan.provider, u, rm, now],
-                );
-            }
+            tx.commit()?;
             Ok(())
         });
+    }
+    if plan_to_store.status == "ok" {
         attach_pace_note(db, &mut plan_to_store);
     }
     let raw = serde_json::to_string(&plan_to_store).unwrap_or_else(|_| "{}".into());
@@ -952,15 +973,25 @@ pub fn format_quota_summary(snapshot: &QuotaSnapshot) -> String {
                 .weekly_used_pct
                 .map(|v| format!("{v:.0}%"))
                 .unwrap_or_else(|| "n/a".into());
-            lines.push(format!("{}: 5h {h5} used | weekly {wk} used ({})", p.label, p.pacing));
+            lines.push(format!(
+                "{}: 5h {h5} used | weekly {wk} used ({})",
+                p.label, p.pacing
+            ));
         } else {
             lines.push(format!("{}: {}", p.label, p.detail));
         }
     }
-    lines.push(format!(
-        "BYOK spend: ${:.2} today / ${:.2} total",
-        snapshot.byok.today_usd, snapshot.byok.total_usd
-    ));
+    match &snapshot.inference {
+        None => lines.push("Provider token counts unavailable.".into()),
+        Some(counts) if counts.last_day.is_empty() => {
+            lines.push("No VectoCode runs recorded in the last 24 hours.".into());
+        }
+        Some(counts) => {
+            lines.push("VectoCode inference · all projects · last 24 hours".into());
+            lines.extend(counts.last_day.iter().map(ProviderUsage::summary));
+        }
+    }
+    lines.push("API key spend is unknown. Check the provider’s billing page.".into());
     lines.join("\n")
 }
 
@@ -968,6 +999,49 @@ pub fn format_quota_summary(snapshot: &QuotaSnapshot) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn claude_missing_and_expired_readings_do_not_start_work_or_hide_local_usage() {
+        let db = Db::open_in_memory(Path::new(".")).unwrap();
+        assert_eq!(read_claude_quota(&db).await.status, "unavailable");
+        let usage = ParsedPlanUsage {
+            weekly_used_pct: Some(21.0),
+            ..Default::default()
+        };
+        merge_and_save_quota(&db, "claude", "Claude", usage, "fixture");
+        assert_eq!(read_claude_quota(&db).await.weekly_used_pct, Some(21.0));
+        db.with(|c| {
+            c.execute("UPDATE quota_readings SET read_at=1", [])?;
+            c.execute(
+                "INSERT INTO runs (id,thread_id,provider,status,tokens_estimate,started_at)
+                       VALUES ('sample','thread','claude','completed',35,?1)",
+                [now_ms()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let expired = read_claude_quota(&db).await;
+        assert_eq!(expired.status, "unavailable");
+        assert!(expired.weekly_used_pct.is_none());
+        let snap = QuotaSnapshot::from_plans(&db, vec![expired]);
+        assert_eq!(
+            snap.inference.unwrap().last_day[0].estimated_tokens,
+            Some(35)
+        );
+        db.with(|c| {
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM quota_checks", [], |row| row
+                    .get::<_, i64>(0))?,
+                0
+            );
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM runs", [], |row| row.get::<_, i64>(0))?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn parses_agy_codex_and_claude_quota_payloads() {
@@ -1046,12 +1120,76 @@ mod tests {
         let merged = merge_and_save_quota(&db, "claude", "Claude", p7, "From live Claude run");
         assert_eq!(merged.five_hour_used_pct, Some(42.0));
         assert_eq!(merged.weekly_used_pct, Some(19.0));
+        db.with(|connection| {
+            let observed: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM quota_pace_history WHERE provider = 'claude'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(observed, 2, "cached windows cannot become fresh samples");
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
         let _ = std::fs::remove_dir_all(&dir);
 
         // Pace projection check
         let h = 3_600_000i64;
         let now = 100 * h;
-        let p = project_pace("five_hour", (now, 0.6, now + 3 * h), (now - h / 2, 0.3), now).unwrap();
+        let p = project_pace(
+            "five_hour",
+            (now, 0.6, now + 3 * h),
+            (now - h / 2, 0.3),
+            now,
+        )
+        .unwrap();
         assert_eq!(p.hit_ms - now, 40 * 60_000);
+    }
+
+    #[test]
+    fn replaying_a_codex_log_keeps_the_original_observation_time() {
+        let dir = std::env::temp_dir().join(format!("vc-quota-replay-{}", uuid::Uuid::new_v4()));
+        let db = Db::open_in_dir(&dir).unwrap();
+        let observed = Utc::now() - chrono::Duration::hours(1);
+        let reset = observed + chrono::Duration::hours(3);
+        std::fs::write(
+            dir.join("rollout-example.jsonl"),
+            json!({
+                "timestamp": observed.to_rfc3339(),
+                "payload": {
+                    "type": "token_count",
+                    "rate_limits": {
+                        "primary": {"used_percent": 60, "window_minutes": 300, "resets_at": reset.timestamp()}
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (usage, observed_at) = read_codex_quota_observation(&dir).unwrap();
+        assert_eq!(observed_at, Some(observed.timestamp_millis()));
+        let plan = build_plan("codex", "Codex", usage, "From local Codex session log");
+        for _ in 0..2 {
+            save_quota_with_observation(&db, &plan, observed_at.map(|at| (&plan, at)));
+        }
+        db.with(|connection| {
+            let (count, saved_at): (i64, i64) = connection.query_row(
+                "SELECT COUNT(*), MAX(read_at) FROM quota_pace_history WHERE provider = 'codex'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!(count, 1);
+            assert_eq!(saved_at, observed.timestamp_millis());
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            load_cached_quota(&db, "codex", 120_000)
+                .unwrap()
+                .pace_note
+                .is_none()
+        );
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

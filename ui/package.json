@@ -9,7 +9,8 @@
     "gen": "node scripts/gen-schema.mjs",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "node scripts/gen-schema.mjs && tsc --noEmit && vite build",
+    "check:workflows": "node scripts/check-workflows.mjs",
+    "build": "node scripts/gen-schema.mjs && node scripts/check-workflows.mjs && tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "devDependencies": {

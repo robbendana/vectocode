@@ -20,7 +20,8 @@ async fn main() {
     let ui_dist = resolve_ui_dist_dir();
 
     let state = Arc::new(
-        AppState::new(data_dir.clone(), ui_dist.clone()).expect("failed to initialize VectoCode state"),
+        AppState::new(data_dir.clone(), ui_dist.clone())
+            .expect("failed to initialize VectoCode state"),
     );
     let app = build_router(state);
 

@@ -1,8 +1,10 @@
-use std::env;
-use std::fs;
-use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+#[cfg(target_os = "windows")]
+use std::{
+    env, fs,
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -123,7 +125,11 @@ fn find_webview2_loader_dll(out_dir: &Path, arch: &str) -> Option<PathBuf> {
                 if !name_str.starts_with("webview2-com-sys") {
                     continue;
                 }
-                let direct = entry.path().join("out").join(arch).join("WebView2Loader.dll");
+                let direct = entry
+                    .path()
+                    .join("out")
+                    .join(arch)
+                    .join("WebView2Loader.dll");
                 if direct.is_file() {
                     let mtime = fs::metadata(&direct)
                         .and_then(|m| m.modified())

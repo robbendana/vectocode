@@ -1,0 +1,164 @@
+/* The branch and the diff stay visible. Actions apply to the adjacent section or
+   named checkpoint. GitHub operations remain available in the branch actions. */
+.right-panel .rp-scroll.chdiff {
+  --pad: 21px;
+  display: block;
+  position: relative;
+  padding: 0 var(--pad) 30px;
+  color: var(--text);
+  font: 400 var(--workspace-size) / 1.45 var(--font);
+}
+.chdiff .ch-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.chdiff .sp { flex: 1; }
+.chdiff .d3 { color: var(--text-3); }
+.chdiff b { font-weight: 550; }
+.chdiff :is(button, summary) { cursor: pointer; }
+.chdiff :is(.ch-branch, .ch-section, .ch-ckp, .ch-count, .ch-list) > button,
+.chdiff .ch-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 31px;
+  border-radius: 6px;
+  padding: 0 9px;
+  color: var(--text-2);
+  font-size: calc(var(--workspace-size) - 1px);
+  white-space: nowrap;
+}
+.chdiff .ch-menu > summary { list-style: none; max-width: 100%; }
+.chdiff .ch-menu > summary::-webkit-details-marker { display: none; }
+.chdiff :is(button, summary):is(:hover, :focus-visible),
+.chdiff .ch-menu[open] > summary { background: var(--hover); color: var(--text); }
+.chdiff button:disabled { cursor: not-allowed; }
+.chdiff :is(.ch-branch, .ch-menu) > .ch-icon { width: 30px; padding: 0; }
+.chdiff .ch-branch {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--right);
+  min-height: 58px;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 0 calc(var(--pad) - 7px) 0 var(--pad);
+  border-bottom: 1px solid var(--line);
+  gap: 3px;
+}
+.chdiff .ch-folders { min-width: 0; flex: 1; }
+.chdiff .ch-folders + .sp { flex: 0; }
+.chdiff .ch-folders > summary { font-size: inherit; color: var(--text); padding: 0 6px; margin-left: -6px; gap: 9px; }
+.chdiff .ch-folders > summary svg.i:last-child { width: 12px; }
+.chdiff .ch-branch svg.i { color: var(--text-2); }
+.chdiff .ch-branch .ch-icon svg.i, .chdiff .ch-count .i, .chdiff .ch-list button > svg.i { width: 16px; height: 16px; }
+.chdiff .ch-menu summary.ch-icon svg.i { width: 18px; height: 18px; stroke-width: 2.3; }
+.chdiff .ch-count { min-height: 62px; gap: 6px; }
+.chdiff .ch-count b { font-size: calc(var(--workspace-size) + 1px); }
+.chdiff .ch-count .ch-btn { border: 1px solid var(--line-2); color: var(--text); background: var(--elevated); padding: 0 11px; }
+.chdiff .ch-count .ch-btn:hover { background: var(--hover); }
+.chdiff .diff-file { display: block; padding: 0; border: 0; }
+.chdiff .diff-file + .diff-file { margin-top: 14px; }
+.chdiff .diff-file .ch-file { min-height: 38px; margin: 0; padding: 0 2px; font-size: inherit; }
+.chdiff .ch-file .d3 { max-width: 45%; }
+.chdiff .ch-file .rf-stat { flex-shrink: 0; font: 500 calc(var(--workspace-size) - 2px) var(--mono); }
+.chdiff .hunk { border-radius: 7px; margin-top: 5px; overflow: visible; }
+.chdiff .hunk + .hunk { margin-top: 14px; }
+.chdiff .ch-section {
+  min-height: 39px;
+  padding: 0 3px 0 12px;
+  font-size: calc(var(--workspace-size) - 1.5px);
+  color: var(--text-3);
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  border-radius: 7px 7px 0 0;
+  gap: 1px;
+}
+.chdiff .ch-section > button { min-height: 27px; font-size: inherit; }
+.chdiff .ch-section .ch-icon { width: 26px; }
+.chdiff .df-code { font: 400 calc(var(--workspace-size) - 1.5px)/1.82 var(--mono); padding: 6px 0; }
+.chdiff .dl { min-width: 100%; width: max-content; padding: 0 14px 0 46px; border: none; }
+.chdiff .dl::before {
+  content: attr(data-gutter);
+  text-align: right;
+  position: absolute;
+  inset-inline-start: 0;
+  width: 36px;
+  padding-right: 3px;
+  cursor: pointer;
+  font-size: .93em;
+  color: var(--text-3);
+  user-select: none;
+}
+.chdiff .dl:hover::before { color: var(--text); }
+.chdiff .dl.ctx { color: var(--text-2); }
+.chdiff .dl.add { color: color-mix(in srgb,var(--green) 32%,var(--text)); background: color-mix(in srgb,var(--green) 11%,var(--canvas)); }
+.chdiff .dl.del { color: color-mix(in srgb,var(--red) 32%,var(--text)); background: color-mix(in srgb,var(--red) 11%,var(--canvas)); }
+.chdiff .dl.add::before { color: var(--green); }
+.chdiff .dl.del::before { color: var(--red); }
+.chdiff .ch-note { margin-top: 23px; padding: 20px 0 0; border-top: 1px solid var(--line); }
+.chdiff .ch-note .empty-note { margin-top: 8px; }
+.chdiff .ch-ckp { padding: 9px 0; gap: 7px; }
+.chdiff .ch-ckp .i { color: var(--text-3); }
+.chdiff .ch-ckp button { padding-right: 3px; }
+.chdiff .ch-ckp select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  border: none;
+  background-color: transparent;
+  text-overflow: ellipsis;
+  padding: 0 22px 0 3px;
+}
+.chdiff .ch-ckp select:hover { background-color: var(--interaction); }
+.chdiff .ch-ckp option { background: var(--elevated); color: var(--text); }
+.chdiff .viewer { margin-bottom: 16px; }
+.chdiff .ch-menu { position: relative; }
+.chdiff .ch-list {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 5px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px;
+  width: min(250px, 100cqw - 32px);
+  max-height: min(65dvh, 560px);
+  overflow-y: auto;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--composer);
+  box-shadow: 0 12px 34px #0005;
+}
+.chdiff .ch-folders .ch-list { left: 0; right: auto; }
+.chdiff .ch-list > button {
+  width: 100%;
+  color: var(--text);
+  display: grid;
+  grid-template-columns: 17px minmax(0,1fr) auto;
+  justify-content: start;
+  gap: 0 10px;
+  height: auto;
+  min-height: 34px;
+  padding: 6px 10px;
+  white-space: normal;
+}
+.chdiff .ch-list > button > .mono { grid-column: 2/-1; color: var(--text-3); }
+.chdiff .ch-list > button > svg.i { color: var(--text-2); }
+.chdiff .ch-section .ch-list { width: min(199px, 100cqw - 55px); }
+.chdiff .ch-list > .ch-discard, .chdiff .ch-discard svg.i { color: var(--red); }
+.chdiff .ch-list hr { border: 0; border-top: 1px solid var(--line-2); margin: 5px 6px; }
+.chdiff .gh-strip { border: none; padding: 6px 10px; }
+.chdiff .gh-strip .rp-sec-label, .chdiff .gh-strip .rp-sec-label .n { font: 400 12px var(--font); color: var(--text-3); }
+@container tools (max-width:382px) {
+  .right-panel .rp-scroll.chdiff { --pad: 13px; }
+  .chdiff .ch-count { flex-wrap: wrap; padding-block: 10px; }
+  .chdiff .ch-count b { font-size: var(--workspace-size); }
+  .chdiff .ch-count .ch-btn { padding: 0 8px; }
+  .chdiff .ch-count .ch-btn svg.i, .chdiff .ch-section [data-act="cmt-open"] span { display: none; }
+  .chdiff .ch-section { padding-left: 8px; }
+  .chdiff .ch-section > button { padding: 0 7px; }
+}
+@media (max-width:860px), (pointer:coarse) {
+  .chdiff :is(.ch-branch, .ch-section, .ch-ckp, .ch-count, .ch-list) > button, .chdiff .ch-menu > summary { min-height: 40px; }
+  .chdiff :is(.ch-branch, .ch-menu) > .ch-icon { width: 37px; }
+}

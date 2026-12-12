@@ -1,0 +1,283 @@
+.rb-launch,.rb-new { display:flex; gap:8px; align-items:center }
+.rb-launch span { color:var(--text-2); font-size:12px }
+.pin-layer.on:focus-visible::after {
+  content:""; position:absolute; left:var(--pin-x,50%); top:var(--pin-y,50%); transform:translate(-50%,-50%);
+  width:15px; height:15px; border:2px solid #fff; box-shadow:0 0 0 2px var(--vecto); border-radius:50%; pointer-events:none
+}
+
+#review-board {
+  --rb-small:max(12px, .9em);
+  --rb-rule:var(--rail-rule,var(--line-2));
+  --rb-field:color-mix(in srgb, var(--text) 23%, var(--panel));
+  --rb-rail:clamp(350px,25.8vw,444px);
+  --rb-edge:clamp(16px,1.52vw,28px);
+  color:var(--text); background:var(--canvas); font-family:var(--font); font-size:var(--workspace-size,14px);
+  line-height:1.48; letter-spacing:-.012em; border:1px solid var(--line-2); border-radius:13px;
+  box-shadow:0 32px 120px #0008; position:fixed; inset:0; margin:auto; padding:0; overflow:hidden;
+  width:min(1960px,96vw); height:min(1370px,94dvh); max-width:none; max-height:none;
+}
+#review-board[open] { display:flex; flex-direction:column }
+#review-board::backdrop { background:#03050785 }
+#review-board [hidden] { display:none!important }
+#review-board :is(button,input,select,textarea) { font:inherit; letter-spacing:inherit; max-width:100% }
+#review-board :is(input,textarea,select) {
+  color:var(--text); background:var(--composer); border:1px solid var(--rb-field); padding:7px 10px;
+  border-radius:7px; min-width:0; line-height:1.45
+}
+#review-board textarea { width:100%; min-height:72px; resize:vertical }
+#review-board input[type=checkbox] { appearance:auto; width:15px; height:15px; padding:0; accent-color:var(--vc-accent); cursor:pointer }
+#review-board button,#review-board .rb-filter,#review-board .rb-fine summary {
+  min-height:32px; display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  white-space:normal; border:1px solid transparent; border-radius:6px; padding:5px 10px;
+  cursor:pointer; background:none; box-shadow:none; color:var(--text-2); font-weight:475;
+  line-height:1.35; font-size:max(13px,.94em); transition:color 100ms,background-color 100ms,border-color 100ms
+}
+#review-board :is(button:not(:disabled),.rb-filter,.rb-fine summary):hover { color:var(--text); background:var(--interaction) }
+#review-board button:active:not(:disabled) { background:var(--line) }
+#review-board button.btn-cta { color:var(--vc-on-accent); background:var(--vc-accent); font-weight:580; border-color:var(--vc-accent-edge) }
+#review-board button.btn-cta:hover:not(:disabled) { color:var(--vc-on-accent); background:var(--vc-accent); filter:brightness(.94) }
+#review-board button:disabled { opacity:.5; cursor:default }
+#review-board button[aria-pressed=true] { color:var(--vecto); background:var(--vecto-wash) }
+#review-board button.rb-icon,#review-board .rb-filter,#review-board .rb-fine summary { width:32px; min-width:32px; height:32px; padding:0; flex:none }
+#review-board button.rb-icon[data-confirm=yes] { width:auto; color:var(--red); padding:0 6px }
+#review-board :focus-visible,#review-board .rb-filter:focus-within { outline:2px solid var(--vecto); outline-offset:2px }
+#review-board :is(h2,h3,p) { margin:0 }
+#review-board h2 { font-size:1.16em; line-height:1.35; font-weight:585; letter-spacing:-.023em; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+#review-board h3 { font-size:1.04em; line-height:1.4; font-weight:585; letter-spacing:-.018em }
+#review-board h3 span { color:var(--text-3); font-size:.9em; margin-left:7px; font-weight:450 }
+#review-board :is(p,small,.rb-caption,.rb-kind,.rb-verdict,.rb-hint,.rb-status,.rb-target) {
+  font-size:var(--rb-small); color:var(--text-3); line-height:1.48; overflow-wrap:anywhere
+}
+#review-board :is(summary,label,option) { cursor:pointer }
+#review-board summary { font-size:var(--rb-small); color:var(--text-2) }
+#review-board summary:hover { color:var(--text) }
+#review-board :is(.rb-row,.rb-head,.rb-title,.rb-tools,.rb-pager,.rb-list-head,.rb-targets,.rb-delivery,.rb-note-meta,.rb-note-buttons,.rb-resolved,.rb-voice) {
+  display:flex; align-items:center; gap:8px
+}
+#review-board .rb-row,#review-board .rb-tools { flex-wrap:wrap }
+#review-board :is(.rb-between,.rb-head,.rb-tools) { justify-content:space-between }
+#review-board .rb-end { justify-content:flex-end }
+#review-board .rb-head {
+  padding:12px var(--rb-edge); border-bottom:1px solid var(--rb-rule); background:var(--panel); position:relative; z-index:4
+}
+#review-board .rb-title { gap:14px; min-width:0 }
+#review-board .rb-title>div { min-width:0 }
+#review-board .rb-title>svg { color:var(--vecto); flex:none }
+#review-board .rb-title small { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; margin-top:2px }
+#review-board .rb-checkout { margin-left:10px; white-space:nowrap }
+#review-board .rb-checkout svg { display:inline-block; vertical-align:-2px; margin-right:2px }
+#review-board .rb-head>.rb-row { flex:none; gap:12px }
+#review-board .rb-verdict { font-variant-numeric:tabular-nums }
+#review-board .rb-verdicts { gap:4px }
+#review-board [data-choice=approved][data-act=board-decide] { border-color:var(--rb-field); color:var(--text); background:var(--interaction) }
+#review-board .rb-confirm {
+  position:absolute; z-index:6; top:calc(100% - 5px); right:var(--rb-edge); width:min(385px,92%); display:grid; gap:14px;
+  padding:17px; background:var(--panel); box-shadow:0 14px 44px #0006; border:1px solid var(--rb-field); border-radius:10px
+}
+#review-board .rb-confirm textarea { margin-top:6px }
+#review-board .rb-confirm .rb-row { justify-content:flex-end }
+
+/* The viewport and its thread share a baseline. Only the selected view scrolls. */
+#review-board .rb-grid { display:grid; grid-template-columns:minmax(0,1fr) var(--rb-rail); min-height:0; flex:1 }
+#review-board .rb-main { min-width:0; min-height:0; display:flex; flex-direction:column }
+#review-board .rb-tools {
+  min-height:53px; padding:8px var(--rb-edge); border-bottom:1px solid var(--rb-rule); gap:6px 14px; color:var(--text-2)
+}
+#review-board .rb-tools .rb-row { gap:4px }
+#review-board .rb-tools label { display:flex; gap:9px; align-items:center; color:var(--text-2); font-size:var(--rb-small) }
+#review-board .rb-tools select { padding:4px 6px; font-size:1em; color:var(--text); background:var(--panel); border-color:var(--line-2); width:85px; height:30px }
+#review-board .rb-kind { margin-right:10px }
+#review-board .rb-pager { gap:3px }
+#review-board #rb-page { width:60px; padding:3px 6px; text-align:center; font-variant-numeric:tabular-nums }
+#review-board #rb-page::-webkit-inner-spin-button { appearance:none }
+#review-board [data-act=board-region] { color:var(--text); background:var(--interaction); font-weight:525 }
+#review-board [data-act=board-region][aria-pressed=true] { background:var(--vc-accent); color:var(--vc-on-accent); border-color:var(--vc-accent-edge) }
+#review-board .rb-plus-dot { display:grid; place-items:center; width:16px; height:16px; border:1.4px solid currentColor; border-radius:50% }
+#review-board .rb-comments-toggle { display:flex; margin-left:5px; background:var(--vecto-wash); border-radius:6px }
+#review-board .rb-comments-toggle button { color:var(--vecto) }
+#review-board .rb-comments-toggle [data-act=board-all-comments] { min-width:24px; width:24px }
+#review-board[data-rb-rail=closed] .rb-comments-toggle { background:transparent }
+#review-board .rb-canvas {
+  flex:1; display:grid; grid-template-columns:minmax(0,1fr); padding:20px var(--rb-edge) 14px; gap:16px;
+  min-height:0; overflow:auto; align-items:start; overscroll-behavior:contain
+}
+#review-board .rb-canvas.rb-side { grid-template-columns:repeat(2,minmax(0,1fr)) }
+#review-board .rb-asset { min-width:0; width:100%; max-width:1580px; margin:0 auto }
+#review-board .rb-caption { padding:0 1px 9px; display:flex; align-items:center; justify-content:space-between; gap:10px; font-variant-numeric:tabular-nums }
+#review-board .rb-caption span { max-width:70%; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+#review-board .rb-media { position:relative; width:100%; isolation:isolate }
+#review-board .rb-media :is(img,video,iframe) { display:block; border:0; width:100%; height:auto; border-radius:6px }
+#review-board .rb-media iframe { height:clamp(440px,65dvh,940px); background:#fff; pointer-events:none }
+#review-board .rb-audio { display:grid; gap:18px; justify-items:center; border-radius:8px; background:var(--panel); padding:48px 15px }
+#review-board audio { width:min(530px,100%) }
+#review-board .rb-hint { padding:9px var(--rb-edge) 13px }
+#review-board .rb-text {
+  padding:clamp(20px,4vw,60px); white-space:pre-wrap; overflow-wrap:anywhere; background:var(--panel); line-height:1.75;
+  font-size:1.07em; border-radius:7px; min-height:230px; user-select:text; cursor:text
+}
+#review-board .rb-text::selection,#review-board .rb-text ::selection { background:var(--vc-accent); color:var(--vc-on-accent) }
+#review-board .rb-code { font-family:var(--mono); font-size:.94em; padding:18px 12px; letter-spacing:0 }
+#review-board .rb-code [data-rb-line] { display:flex; gap:16px }
+#review-board .rb-code [data-rb-line]::before { content:attr(data-rb-line); flex:0 0 3ch; text-align:right; color:var(--text-3); user-select:none }
+#review-board .rb-extract { margin:14px 0 }
+#review-board .rb-extract summary { padding:6px 0 }
+#review-board .rb-extract .rb-text { padding:14px; min-height:0; font-size:1em }
+
+/* One stable number connects the marked object, thread and draft. The
+   two-tone outline remains legible over both light artwork and dark code. */
+#review-board .rb-hit,#review-board .rb-marks { position:absolute; inset:0; pointer-events:none }
+#review-board .rb-hit.rb-armed { touch-action:none; pointer-events:auto; cursor:crosshair }
+#review-board .rb-hit:focus-visible { outline-offset:-3px; outline:2px solid #1c222b; box-shadow:inset 0 0 0 1px white }
+#review-board .rb-rect {
+  position:absolute; pointer-events:none; border:1.5px solid #1d2734; border-radius:3px;
+  box-shadow:0 0 0 1px #f6faffdd,inset 0 0 0 1px #f6faffc4; background:color-mix(in srgb,var(--vc-accent) 15%,transparent)
+}
+#review-board button.rb-dot,#review-board button.rb-pin-number {
+  pointer-events:auto; flex:none; min-width:27px; height:27px; min-height:27px; border-radius:50%;
+  padding:0 4px; font:550 13px/1 var(--mono); font-variant-numeric:tabular-nums
+}
+#review-board button.rb-dot {
+  position:absolute; transform:translate(-50%,-50%); width:30px; height:30px; color:#fff; border:2px solid #f7f9fc;
+  background:#1a2028; box-shadow:0 1px 3px #05070977,0 4px 9px #0507091a; z-index:1
+}
+#review-board button.rb-dot:is(.selected,.pending,:hover,:focus-visible) {
+  background:var(--vc-accent); color:var(--vc-on-accent); border-color:#17202c; z-index:2;
+  box-shadow:0 0 0 2px #f6f9ff,0 0 0 4px #17202c5e,0 4px 12px #05070935
+}
+#review-board button.rb-dot:focus-visible { outline:2px dashed #151a20; outline-offset:5px }
+#review-board button.rb-pin-number { background:var(--elevated); color:var(--text); border-color:var(--line-3) }
+#review-board .selected button.rb-pin-number,#review-board button.rb-pin-number:hover { color:var(--vc-on-accent); background:var(--vc-accent) }
+
+/* The discussion is one continuous list above a stationary composer. */
+#review-board .rb-aside {
+  background:var(--panel); border-left:1px solid var(--rb-rule); display:flex; flex-direction:column;
+  min-height:0; min-width:0; position:relative; container:feedback / inline-size
+}
+#review-board .rb-notes { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden }
+#review-board .rb-list-head { min-height:53px; padding:8px 15px 8px 20px; border-bottom:1px solid var(--rb-rule); gap:4px }
+#review-board .rb-list-head h3 { margin-right:auto }
+#review-board .rb-filter { position:relative }
+#review-board .rb-filter select { opacity:0; position:absolute; inset:0; width:100%; cursor:pointer; padding:0 }
+#review-board .rb-comment-list { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; padding:0 18px; overscroll-behavior:contain }
+#review-board .rb-note { display:grid; grid-template-columns:28px minmax(0,1fr); gap:12px; padding:15px 0 18px; border-bottom:1px solid var(--rb-rule) }
+#review-board .rb-note:last-child { border:0 }
+#review-board .rb-address { display:flex; justify-content:center; padding-top:2px; color:var(--text-3) }
+#review-board .rb-address>svg { margin-top:4px }
+#review-board .rb-note-meta { min-height:31px; gap:6px; margin-bottom:3px; flex-wrap:wrap }
+#review-board button.rb-jump { min-height:28px; padding:1px 3px; margin-left:-4px; justify-content:start; color:var(--text); font-size:.95em; font-weight:555; text-align:left }
+#review-board .rb-note-state { display:flex; align-items:center; gap:5px; color:var(--text-3); font-size:var(--rb-small) }
+#review-board .rb-comment p { color:var(--text); font-size:1em; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere }
+#review-board .rb-comment blockquote { margin:5px 0 8px }
+#review-board .rb-actions { display:flex; margin-left:auto; align-items:center; color:var(--text-2) }
+#review-board .rb-actions .rb-icon { min-width:28px; width:28px; min-height:28px; height:28px; color:var(--text-3) }
+#review-board [data-act=board-delete]:hover { color:var(--red) }
+#review-board .rb-include { display:grid; place-items:center; min-width:25px; min-height:28px }
+#review-board .rb-comment-list>details { margin:10px 0 }
+#review-board .rb-comment-list>details p { margin:8px 0 }
+#review-board .rb-empty { display:grid; justify-items:center; text-align:center; padding:28px 8px; gap:6px; margin:auto }
+#review-board .rb-empty svg { color:var(--text-3); margin-bottom:5px }
+#review-board .rb-empty strong { font-weight:550 }
+#review-board .rb-empty p { max-width:255px }
+#review-board .rb-delivery { padding:9px 16px; border-top:1px solid var(--rb-rule); justify-content:space-between }
+#review-board button.rb-send { color:var(--vecto); font-weight:520 }
+#review-board .rb-receipt,#review-board .rb-resolved { margin:12px 0; padding:12px 0; border-top:1px solid var(--rb-rule) }
+#review-board .rb-resolved { color:var(--text-2); font-size:var(--rb-small) }
+#review-board .rb-resolved button { margin-left:auto; border-color:var(--line-2) }
+#review-board .rb-receipt button { color:var(--vecto); margin-top:6px; background:var(--vecto-wash) }
+#review-board blockquote {
+  margin:0; padding:8px 10px; border-left:2px solid var(--vecto); font-size:var(--rb-small); line-height:1.5;
+  color:var(--text-2); max-height:110px; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; background:var(--vecto-wash)
+}
+#review-board .rb-voice { padding:12px 18px; border-top:1px solid var(--rb-rule); background:var(--vecto-wash); gap:5px 10px; flex-wrap:wrap }
+#review-board .rb-voice>span:first-child { display:flex; align-items:center; gap:7px; font-weight:550; color:var(--vecto) }
+#review-board .rb-voice-status { font-size:var(--rb-small); color:var(--text-2); order:3; width:100%; overflow-wrap:anywhere }
+#review-board .rb-voice button { margin-left:auto; min-height:28px; font-size:var(--rb-small); color:var(--text); border-color:var(--rb-field) }
+#review-board .rb-editor { border-top:1px solid var(--rb-rule); padding:11px 16px 16px; display:grid; gap:8px; grid-template-columns:minmax(0,1fr); max-height:58%; overflow:auto }
+#review-board .rb-targets { position:relative; flex-wrap:wrap; gap:3px }
+#review-board .rb-target { display:flex; align-items:center; margin-right:auto; gap:7px; color:var(--text); font-weight:535; font-size:.94em }
+#review-board .rb-target svg { color:var(--vecto) }
+#review-board .rb-fine { display:contents }
+#review-board .rb-fine summary { list-style:none }
+#review-board .rb-fine summary::-webkit-details-marker { display:none }
+#review-board .rb-position { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); width:100%; gap:8px; order:4 }
+#review-board .rb-position label { font-size:12px; color:var(--text-2) }
+#review-board .rb-position input { display:block; width:100%; margin-top:3px; padding:5px; appearance:textfield; font-variant-numeric:tabular-nums }
+#review-board .rb-position input::-webkit-inner-spin-button { appearance:none }
+#review-board .rb-composer { background:var(--composer); border:1px solid var(--rb-field); border-radius:12px; padding:11px; transition:border-color 100ms }
+#review-board .rb-composer:focus-within { border-color:var(--vecto); box-shadow:0 0 0 1px var(--vecto-line) }
+#review-board #rb-body { display:block; border:0; background:none; box-shadow:none; outline:none; min-height:62px; padding:0 2px; resize:vertical; line-height:1.55; font-size:1em }
+#review-board #rb-body::placeholder { color:var(--text-3); opacity:1 }
+#review-board .rb-note-buttons { margin-top:10px; gap:4px }
+#review-board .rb-note-buttons .btn-cta { margin-left:auto; border-radius:7px }
+#review-board .rb-float-close,#review-board .rb-agent-option { display:none }
+#review-board .rb-status { padding:8px var(--rb-edge); border-top:1px solid var(--rb-rule); background:var(--panel) }
+#review-board .rb-status.error { color:var(--red) }
+
+/* The arrow opens an overview without surrendering any canvas width. */
+#review-board:is([data-rb-rail=closed],[data-rb-rail=menu]) .rb-grid { grid-template-columns:minmax(0,1fr) }
+#review-board[data-rb-rail=closed] .rb-aside:not(.rb-float) { display:none }
+#review-board[data-rb-rail=menu] .rb-aside,#review-board .rb-aside.rb-float {
+  position:absolute; z-index:3; width:min(375px,calc(100vw - 40px)); height:min(530px,64dvh);
+  border:1px solid var(--line-3); border-radius:12px; box-shadow:0 15px 55px #0006,0 2px 9px #0002; overflow:hidden
+}
+#review-board[data-rb-rail=menu] .rb-aside { right:var(--rb-edge); top:115px }
+#review-board[data-rb-rail=menu] .rb-editor,#review-board[data-rb-rail=menu] .rb-voice { display:none }
+#review-board .rb-aside.rb-float { position:fixed; width:min(349px,calc(100vw - 28px)); height:auto; max-height:calc(100dvh - 40px) }
+#review-board .rb-aside.rb-float .rb-notes,#review-board .rb-aside.rb-float .rb-clear { display:none }
+#review-board .rb-aside.rb-float .rb-editor { max-height:none; border:0; padding:9px 13px 13px }
+#review-board .rb-aside.rb-float .rb-float-close { display:inline-flex }
+#review-board .rb-aside.rb-float .rb-agent-option { display:flex; gap:8px; align-items:center; color:var(--text-2); font-size:var(--rb-small); min-height:26px }
+
+#review-board .rb-form { width:min(620px,100%); margin:auto; padding:26px 22px; display:grid; gap:16px; overflow:auto }
+#review-board .rb-form h3 { font-size:21px; margin-bottom:4px }
+#review-board .rb-form label { display:grid; gap:6px }
+#review-board [data-source] { display:grid; gap:13px }
+#review-board .rb-filebox { padding:15px; background:var(--panel); border:1px dashed var(--rb-field); border-radius:9px; display:flex; align-items:end; gap:12px; flex-wrap:wrap }
+#review-board .rb-filebox label { flex:1; min-width:0 }
+#review-board .rb-filebox input { padding:5px; background:transparent; border:0 }
+#review-board #rb-capture img { width:100%; border-radius:8px }
+#review-board #rb-agent-view { max-height:240px; overflow:auto; padding:10px; white-space:pre-wrap; overflow-wrap:anywhere }
+@media(hover:hover) and (pointer:fine){
+  #review-board .rb-note:not(:hover,:focus-within,.selected) .rb-actions { opacity:0 }
+  #review-board .rb-note:has([data-confirm=yes]) .rb-actions { opacity:1 }
+}
+@media(max-width:1050px) {
+  #review-board { --rb-rail:330px }
+  #review-board .rb-kind { display:none }
+  #review-board .rb-head>.rb-row { gap:5px }
+}
+@media(max-width:800px) {
+  #review-board { width:100%; height:100dvh; border-radius:0; --rb-edge:14px }
+  #review-board .rb-head { padding:10px 13px; align-items:start }
+  #review-board .rb-verdict { display:none }
+  #review-board .rb-grid { display:block; overflow:auto }
+  #review-board .rb-main { display:block }
+  #review-board .rb-canvas { padding:14px; grid-template-columns:minmax(0,1fr); overscroll-behavior:auto }
+  #review-board .rb-canvas.rb-side { grid-template-columns:repeat(2,minmax(260px,1fr)) }
+  #review-board .rb-aside { border:0; border-top:1px solid var(--rb-rule) }
+  #review-board .rb-tools { padding:7px 10px }
+  #review-board .rb-row { gap:4px }
+  #review-board .rb-comment-list,#review-board .rb-editor { overflow:visible; max-height:none }
+  #review-board[data-rb-rail=menu] .rb-comment-list { overflow:auto }
+  #review-board .rb-note .rb-actions { opacity:1!important }
+  #review-board .rb-empty { padding:18px 0 }
+  #review-board .rb-note-meta { gap:4px }
+}
+@media(max-width:630px) {
+  #review-board .rb-head { flex-wrap:wrap; gap:6px }
+  #review-board .rb-title { margin-right:38px }
+  #review-board .rb-quiet { position:absolute; top:10px; right:12px }
+  #review-board .rb-title>svg { display:none }
+  #review-board .rb-verdict { display:block }
+  #review-board .rb-head>.rb-row { justify-content:space-between; width:100%; flex-wrap:wrap }
+  #review-board .rb-verdicts button { padding:5px 6px; font-size:12px }
+  #review-board .rb-versions { margin-left:auto }
+  #review-board .rb-status { max-height:66px; overflow:auto }
+  #review-board[data-rb-rail=menu] .rb-aside { top:164px; max-height:calc(100dvh - 190px) }
+}
+@media(max-height:610px) and (min-width:801px) {
+  #review-board .rb-aside { overflow:auto }
+  #review-board .rb-notes { flex:none; max-height:310px }
+  #review-board .rb-editor { flex:none; max-height:none }
+}
+@media(prefers-reduced-motion:reduce) { #review-board * { transition:none!important; animation:none!important } }

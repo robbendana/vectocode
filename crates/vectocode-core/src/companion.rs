@@ -1,6 +1,6 @@
 use crate::adapters::is_test_adapter_mode;
 use crate::db::{Db, now_ms};
-use crate::orchestrator::list_triage_items;
+use crate::orchestrator::reviewable_triage_items;
 use crate::quota::{QuotaSnapshot, fetch_quota_snapshot};
 use crate::vault::SecretVault;
 use chrono::{DateTime, Utc};
@@ -198,7 +198,8 @@ mod win_dialog {
         _get_property_description_list: *const c_void,
         _get_attributes: *const c_void,
         get_count: unsafe extern "system" fn(*mut IShellItemArray, *mut u32) -> i32,
-        get_item_at: unsafe extern "system" fn(*mut IShellItemArray, u32, *mut *mut IShellItem) -> i32,
+        get_item_at:
+            unsafe extern "system" fn(*mut IShellItemArray, u32, *mut *mut IShellItem) -> i32,
     }
 
     #[repr(C)]
@@ -235,7 +236,8 @@ mod win_dialog {
         _set_client_guid: *const c_void,
         _clear_client_data: *const c_void,
         _set_filter: *const c_void,
-        get_results: unsafe extern "system" fn(*mut IFileOpenDialog, *mut *mut IShellItemArray) -> i32,
+        get_results:
+            unsafe extern "system" fn(*mut IFileOpenDialog, *mut *mut IShellItemArray) -> i32,
     }
 
     #[link(name = "ole32")]
@@ -261,7 +263,8 @@ mod win_dialog {
             return None;
         }
         let mut ptr: *mut u16 = null_mut();
-        let hr = unsafe { ((*(*item).lp_vtbl).get_display_name)(item, SIGDN_FILESYSPATH, &mut ptr) };
+        let hr =
+            unsafe { ((*(*item).lp_vtbl).get_display_name)(item, SIGDN_FILESYSPATH, &mut ptr) };
         if hr < 0 || ptr.is_null() {
             return None;
         }
@@ -289,7 +292,10 @@ mod win_dialog {
 
     fn run_open_dialog(title: &str, folder_mode: bool, show_dialog: bool) -> Vec<String> {
         let hr_init = unsafe {
-            CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+            CoInitializeEx(
+                null_mut(),
+                COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+            )
         };
         let _guard = ComInitGuard {
             should_uninit: hr_init >= 0,
@@ -379,7 +385,10 @@ mod win_dialog {
     #[cfg(test)]
     pub fn smoke_test_com_setup() -> bool {
         let hr_init = unsafe {
-            CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+            CoInitializeEx(
+                null_mut(),
+                COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+            )
         };
         let _guard = ComInitGuard {
             should_uninit: hr_init >= 0,
@@ -400,8 +409,9 @@ mod win_dialog {
         let dlg = raw_dlg.cast::<IFileOpenDialog>();
         let mut opts: u32 = 0;
         let hr_opt = unsafe { ((*(*dlg).lp_vtbl).get_options)(dlg, &mut opts) };
-        let hr_set =
-            unsafe { ((*(*dlg).lp_vtbl).set_options)(dlg, opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM) };
+        let hr_set = unsafe {
+            ((*(*dlg).lp_vtbl).set_options)(dlg, opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+        };
         let t = to_wide_z("Choose project folder");
         let hr_title = unsafe { ((*(*dlg).lp_vtbl).set_title)(dlg, t.as_ptr()) };
         unsafe { ((*(*dlg).lp_vtbl).release)(dlg) };
@@ -752,12 +762,14 @@ pub async fn build_companion_overview(
     vault: &SecretVault,
 ) -> CompanionResult<CompanionOverview> {
     let masker = vault.masker();
-    let needs_ok: Vec<Value> = list_triage_items(db, None)?
+    let needs_ok: Vec<Value> = reviewable_triage_items(db, None)
+        .await?
         .into_iter()
         .filter(|i| i.bucket == "Needs OK" && i.status == "pending")
         .map(|i| {
             json!({
                 "id": i.id,
+                "reviewToken": i.review_token,
                 "projectId": i.project_id,
                 "threadId": i.thread_id,
                 "title": masker.mask(&i.title),
@@ -771,7 +783,7 @@ pub async fn build_companion_overview(
 
     let pending_artifacts: Vec<Value> = db.with(|c| {
         let mut stmt = c.prepare(
-            "SELECT id, project_id, thread_id, title, kind, status
+            "SELECT id, project_id, thread_id, title, kind, status, version
              FROM artifacts WHERE status = 'pending' ORDER BY created_at DESC LIMIT 30",
         )?;
         let rows = stmt
@@ -782,7 +794,8 @@ pub async fn build_companion_overview(
                     "threadId": r.get::<_, String>(2)?,
                     "title": masker.mask(&r.get::<_, String>(3)?),
                     "kind": r.get::<_, String>(4)?,
-                    "status": r.get::<_, String>(5)?
+                    "status": r.get::<_, String>(5)?,
+                    "version": r.get::<_, i64>(6)?
                 }))
             })?
             .collect::<Result<Vec<_>, _>>()?;

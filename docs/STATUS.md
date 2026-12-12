@@ -3,10 +3,10 @@
 ## Phase 1 — Core Workbench (Done)
 | Area | Owner | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| Parity Schema (`docs/PARITY-SCHEMA.json`) | `@verifier` | Done | 50 settings entries, 35 slash commands + aliases, prefixes, custom commands, mid-run queue |
+| Parity Schema (`docs/PARITY-SCHEMA.json`) | `@verifier` | Done | 50 settings entries, 36 slash commands + aliases, prefixes, custom commands, mid-run queue |
 | API Contract (`docs/API-CONTRACT.md`) | `@verifier` | Done | Sections 1–14 full REST + WebSocket contract |
 | Rust Core & Server (`crates/`) | `@backend` | Done | 17/17 workspace tests passing (`vectocode-core` 12/12, `vectocode-server` 5/5) |
-| Vite + TypeScript UI (`ui/`) | `@frontend` | Done | Clean Vite build (`307ms`, 0 TS errors, 50/50 settings, 35/35 commands) |
+| Vite + TypeScript UI (`ui/`) | `@frontend` | Done | Clean Vite build (`307ms`, 0 TS errors, 50/50 settings, 36/36 commands) |
 | Phase 1 Parity Suite (`tests/parity-check.mjs`) | `@verifier` | Passed | 7/7 checks passed, public-safety scan clean across 83 files |
 
 ## Phase 2 — Interactive Review Workflow (Done)

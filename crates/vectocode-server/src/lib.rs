@@ -1,3 +1,13 @@
+mod agent_commands;
+mod connector_access;
+mod fleet;
+mod frame_input;
+mod reply;
+mod review_board;
+mod schedule_sessions;
+mod verification;
+mod voice_packs;
+
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
@@ -7,6 +17,7 @@ use axum::{Json, Router};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use chrono::{DateTime, Utc};
 use futures_util::{SinkExt, StreamExt};
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -16,50 +27,53 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tower_http::services::{ServeDir, ServeFile};
 use vectocode_core::adapters::{
-    AdapterRunRequest, detect_local_endpoints, is_test_adapter_mode, list_providers,
-    model_context_window, run_doctor, run_prompt,
+    AdapterRunRequest, StreamRunRequest, detect_local_endpoints, is_test_adapter_mode,
+    list_providers, model_context_window, run_doctor, run_prompt,
 };
 use vectocode_core::browser::{
     BrowserActionReq, BrowserError, BrowserWsEvent, LiveBrowserManager, StartBrowserReq,
 };
 use vectocode_core::commands::{
-    CommandContext, effective_autocompact_ceiling, execute_command, list_commands,
-    list_queued_steers, queue_steer_message, resolve_mentions, run_compaction,
+    CommandContext, context, execute_command, list_commands, list_queued_steers,
+    queue_steer_message, resolve_mentions, run_compaction,
 };
 use vectocode_core::companion::{
     CompanionError, KeepAwakeController, build_companion_overview, companion_status,
     desktop_capabilities, pair_companion, pick_files, pick_folder, revoke_companion,
     verify_companion_auth,
 };
-use vectocode_core::db::{Db, general_workspace_dir, normalize_project_id, now_ms};
+use vectocode_core::continuation::PriorRun;
+use vectocode_core::db::{Db, normalize_project_id, now_ms};
+use vectocode_core::evidence::{self, GitEvidence};
 use vectocode_core::extensions::{
-    create_skill, delete_skill, get_mcp_config, get_project_memory, list_rules, save_mcp_config,
-    save_rule, scan_skills, set_project_memory,
+    create_skill, delete_skill, get_mcp_config, get_project_memory, list_rules, save_rule,
+    scan_skills, set_project_memory,
 };
 use vectocode_core::git::{
-    GitError, create_checkpoint_ref, create_worktree, default_branch_for, get_diff,
-    is_forbidden_secret_path, is_safe_relative_path, list_files, list_worktrees,
-    read_file_content, remove_worktree, resolve_worktree_path, revert_hunk, rewind_to_ref,
-    run_hook_command, stage_hunk, sweep_orphan_worktrees,
+    Checkpoints, GitError, create_worktree, default_branch_for, execution_dir, get_diff,
+    list_files, list_worktrees, read_file_content, remove_worktree, resolve_worktree_path,
+    revert_hunk, run_hook_command, stage_hunk,
 };
 use vectocode_core::orchestrator::{
-    HeavyBuildLimiter, HiveRunParams, HiveWorkerSpec, OrchError, RunRegistry, ThreadRunParams,
-    acquire_lease, apply_triage_action, cancel_thread_run, create_hive_post,
-    infer_provider_for_model, list_hive_posts, list_leases, list_thread_runs, list_triage_items,
-    release_lease, spawn_thread_run, start_hive_run,
+    HeavyBuildLimiter, HiveRunParams, HiveWorkerSpec, OrchError, RunHandoff, RunRegistry,
+    RunUserMessage, ThreadRunParams, acquire_lease, apply_pending_desktop_triage_action,
+    apply_pending_triage_action, cancel_thread_run, create_hive_post, infer_provider_for_model,
+    list_hive_posts, list_leases, list_thread_runs, release_lease, reviewable_triage_items,
+    spawn_thread_run, start_hive_run,
 };
 use vectocode_core::passwords::{self, PasswordError, PasswordInput};
+use vectocode_core::plugins::{self, PluginError};
 use vectocode_core::pty::PtySession;
 use vectocode_core::quota::{fetch_quota_snapshot, refresh_all_quotas};
-use vectocode_core::{computer, connectors, github, keys, mcp_builtin};
 use vectocode_core::review::{
-    BrowserSession, CreateBrowserSessionInput, CreateReviewCommentInput, PatchReviewCommentInput,
-    RAW_ARTIFACT_CSP, ReviewCommentFilter, ReviewError, create_review_comment,
-    delete_review_comment, detect_media_mime_and_kind, extract_local_media, inspect_local_media,
-    is_text_mime, launch_browser_session, list_persisted_browser_sessions, list_review_comments,
-    parse_byte_range, patch_review_comment, record_artifact_decision, render_raw_artifact,
-    send_review_batch, validate_preview_url,
+    BrowserSession, CreateBrowserSessionInput, CreateReviewCommentInput, DecisionTarget,
+    PatchReviewCommentInput, RAW_ARTIFACT_CSP, ReviewCommentFilter, ReviewError,
+    create_review_comment, delete_review_comment, detect_media_mime_and_kind, extract_local_media,
+    inspect_local_media, is_text_mime, launch_browser_session, list_persisted_browser_sessions,
+    list_review_comments, parse_byte_range, patch_review_comment, record_artifact_decision,
+    render_raw_artifact, send_review_batch, validate_preview_url,
 };
+use vectocode_core::routing::{self, Decision, RouteRequest};
 use vectocode_core::schedules::{
     CreateScheduleInput, PatchScheduleInput, ScheduleError, create_schedule, delete_schedule,
     list_schedules, update_schedule,
@@ -71,11 +85,14 @@ use vectocode_core::settings::{
 use vectocode_core::vault::{SecretVault, VaultError};
 use vectocode_core::voice::{
     PatchVoiceConfig, RealtimeUpstreamBridge, UpstreamVoiceOut, VoiceDispatchRequest, VoiceEngine,
-    VoiceError, pcm16_to_wav, synthesize_local_piper, transcribe_local_whisper, transcribe_wav,
+    VoiceError, pcm16_to_wav, transcribe_wav,
 };
+use vectocode_core::{computer, connectors, github, keys, mcp_builtin};
 
 #[derive(Clone)]
 pub struct AppState {
+    fleet: Arc<vectocode_core::fleet::Manager>,
+    schedule_sessions: schedule_sessions::Sessions,
     pub db: Db,
     pub settings: SettingsStore,
     pub vault: SecretVault,
@@ -99,16 +116,17 @@ impl AppState {
         let _ = passwords::sync_masker(&vault, &data_dir);
         let live_browser = Arc::new(LiveBrowserManager::new(data_dir));
         let limiter = HeavyBuildLimiter::new();
-        let run_registry = RunRegistry::new();
-        let voice = VoiceEngine::new();
+        let run_registry = RunRegistry::open(&db).map_err(|error| error.to_string())?;
         let keep_awake = KeepAwakeController::new();
         let resolved = settings.resolve(None, None);
         if resolved.effective["keepAwake"].as_bool().unwrap_or(false) {
             let _ = keep_awake.set_enabled(true);
         }
         let (events_tx, _) = broadcast::channel(256);
+        let voice = VoiceEngine::with_runs(run_registry.clone(), events_tx.clone());
         let (desktop_focus_tx, _) = broadcast::channel(16);
         Ok(Self {
+            fleet: Default::default(),
             db,
             settings,
             vault,
@@ -121,6 +139,7 @@ impl AppState {
             desktop_focus_tx,
             desktop_focus_token: Arc::new(Mutex::new(None)),
             ui_dist_dir,
+            schedule_sessions: schedule_sessions::Sessions::default(),
             memory_browser_sessions: Arc::new(Mutex::new(Vec::new())),
         })
     }
@@ -136,11 +155,9 @@ impl AppState {
         self.db
             .with(|c| {
                 let path: Option<String> = c
-                    .query_row(
-                        "SELECT path FROM projects WHERE id = ?1",
-                        [pid],
-                        |r| r.get(0),
-                    )
+                    .query_row("SELECT path FROM projects WHERE id = ?1", [pid], |r| {
+                        r.get(0)
+                    })
                     .ok();
                 Ok(path.map(PathBuf::from))
             })
@@ -268,6 +285,7 @@ impl From<ScheduleError> for ApiError {
 impl From<ReviewError> for ApiError {
     fn from(e: ReviewError) -> Self {
         match e {
+            ReviewError::Conflict(m) => Self::conflict("review_changed", m),
             ReviewError::Invalid(m) => Self::bad_request("invalid_review_request", m),
             ReviewError::NotFound(m) => Self::not_found("not_found", m),
             ReviewError::Forbidden(m) => Self::forbidden("forbidden_path", m),
@@ -361,6 +379,9 @@ async fn ui_cache_headers(req: axum::extract::Request, next: axum::middleware::N
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     let api = Router::new()
+        .merge(fleet::router())
+        .merge(verification::router())
+        .merge(review_board::router())
         // 1. Health, System Info & Doctor
         .route("/api/health", get(health_handler))
         .route("/api/system/info", get(system_info_handler))
@@ -382,8 +403,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/projects/{id}/files", get(list_project_files))
         .route("/api/projects/{id}/file-content", get(read_project_file))
         .route("/api/projects/{id}/diff", get(project_diff))
-        .route("/api/projects/{id}/diff/stage-hunk", post(project_stage_hunk))
-        .route("/api/projects/{id}/diff/revert-hunk", post(project_revert_hunk))
+        .route(
+            "/api/projects/{id}/diff/stage-hunk",
+            post(project_stage_hunk),
+        )
+        .route(
+            "/api/projects/{id}/diff/unstage-hunk",
+            post(project_unstage_hunk),
+        )
+        .route(
+            "/api/projects/{id}/diff/revert-hunk",
+            post(project_revert_hunk),
+        )
         .route(
             "/api/projects/{id}/checkpoints",
             get(list_project_checkpoints).post(create_project_checkpoint),
@@ -395,7 +426,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         // 3. Threads, Messages, Steering & Auto-Compacting
         .route("/api/threads", get(list_threads).post(create_thread))
-        .route("/api/threads/{id}", patch(patch_thread).delete(delete_thread))
+        .route(
+            "/api/threads/{id}",
+            patch(patch_thread).delete(delete_thread),
+        )
         .route(
             "/api/threads/{id}/messages",
             get(get_thread_messages).post(post_thread_message),
@@ -403,6 +437,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/threads/{id}/runs",
             get(get_thread_runs).post(post_thread_run),
+        )
+        .route(
+            "/api/threads/{id}/media-capability",
+            get(frame_input::inspect),
+        )
+        .route("/api/threads/{id}/route", post(preview_thread_route))
+        .route(
+            "/api/threads/{id}/runs/{run_id}/evidence",
+            get(get_run_evidence),
         )
         .route(
             "/api/threads/{id}/runs/{run_id}/cancel",
@@ -413,7 +456,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/threads/{id}/context", get(get_thread_context))
         // 4. VectoHive & Work Triage
         .route("/api/hive/posts", get(get_hive_posts).post(post_hive_post))
-        .route("/api/hive/leases", get(get_hive_leases).post(post_hive_lease))
+        .route(
+            "/api/hive/leases",
+            get(get_hive_leases).post(post_hive_lease),
+        )
         .route("/api/hive/leases/{id}", delete(delete_hive_lease))
         .route("/api/hive/runs", post(post_hive_run))
         .route("/api/work/triage", get(get_work_triage))
@@ -427,7 +473,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/settings/schema", get(get_settings_schema))
         .route("/api/settings/{scope}", put(put_settings_scope))
         // 7. Vault, Password Vault & Secret Masking
-        .route("/api/vault/secrets", get(get_vault_secrets).post(post_vault_secret))
+        .route(
+            "/api/vault/secrets",
+            get(get_vault_secrets).post(post_vault_secret),
+        )
         .route(
             "/api/vault/secrets/{name}",
             put(put_vault_secret).delete(delete_vault_secret),
@@ -451,7 +500,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/quota", get(get_quota))
         .route("/api/quota/refresh", post(post_quota_refresh))
         .route("/api/providers", get(get_providers))
-        .route("/api/providers/detect-local", post(post_detect_local_providers))
+        .route(
+            "/api/providers/detect-local",
+            post(post_detect_local_providers),
+        )
         // 8b. Inherited GitHub App Connector
         .route("/api/github/status", get(get_github_status))
         .route("/api/github/setup", post(post_github_setup))
@@ -468,7 +520,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/projects/{id}/github/create-repo",
             post(post_project_github_create_repo),
         )
-        .route("/api/projects/{id}/github/push", post(post_project_github_push))
+        .route(
+            "/api/projects/{id}/github/push",
+            post(post_project_github_push),
+        )
         .route(
             "/api/projects/{id}/github/latest",
             post(post_project_github_latest),
@@ -477,6 +532,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // 9. Extensions, Hooks, Schedules & Artifacts
         .route("/api/extensions/mcp", get(get_ext_mcp).put(put_ext_mcp))
         .route(
+            "/api/extensions/plugins",
+            get(get_plugins).post(post_plugins),
+        )
+        .route(
+            "/api/extensions/access",
+            get(connector_access::get_access).put(connector_access::put_access),
+        )
+        .route(
+            "/api/extensions/access/custom",
+            post(connector_access::add_server).delete(connector_access::remove_server),
+        )
+        .route(
             "/api/extensions/skills",
             get(get_ext_skills).post(post_ext_skill),
         )
@@ -484,12 +551,22 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/extensions/skills/{scope}/{slug}",
             delete(delete_ext_skill),
         )
-        .route("/api/extensions/rules", get(get_ext_rules).put(put_ext_rules))
-        .route("/api/extensions/memory", get(get_ext_memory).put(put_ext_memory))
+        .route(
+            "/api/extensions/rules",
+            get(get_ext_rules).put(put_ext_rules),
+        )
+        .route(
+            "/api/extensions/memory",
+            get(get_ext_memory).put(put_ext_memory),
+        )
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/hooks/test", post(post_hooks_test))
         .route("/api/hooks/review", post(post_hooks_review))
         .route("/api/schedules", get(get_schedules).post(post_schedule))
+        .route(
+            "/api/schedules/{id}/action",
+            post(schedule_sessions::handle),
+        )
         .route(
             "/api/schedules/{id}",
             patch(patch_schedule).delete(delete_schedule_handler),
@@ -508,10 +585,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/review/comments/{id}",
             patch(patch_review_comment_handler).delete(delete_review_comment_handler),
         )
-        .route(
-            "/api/artifacts/{id}/decision",
-            post(post_artifact_decision),
-        )
+        .route("/api/artifacts/{id}/decision", post(post_artifact_decision))
         .route("/api/artifacts/{id}/raw", get(get_artifact_raw))
         .route("/api/preview/validate-url", post(post_preview_validate_url))
         .route("/api/media/inspect", post(post_media_inspect))
@@ -523,10 +597,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/browser/live/status", get(get_browser_live_status))
         .route("/api/browser/live/start", post(post_browser_live_start))
         .route("/api/browser/live/stop", post(post_browser_live_stop))
-        .route("/api/browser/live/navigate", post(post_browser_live_navigate))
+        .route(
+            "/api/browser/live/navigate",
+            post(post_browser_live_navigate),
+        )
         .route("/api/browser/live/action", post(post_browser_live_action))
         .route("/api/browser/live/snapshot", get(get_browser_live_snapshot))
-        .route("/api/browser/live/screenshot", get(get_browser_live_screenshot))
+        .route(
+            "/api/browser/live/screenshot",
+            get(get_browser_live_screenshot),
+        )
         .route(
             "/api/browser/live/vault-fill",
             post(post_browser_live_vault_fill),
@@ -547,6 +627,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/mcp/builtin", post(post_mcp_builtin))
         // 12. Phase 3 Live Voice Command Center
         .route("/api/voice/status", get(get_voice_status))
+        .route(
+            "/api/voice/packs",
+            get(voice_packs::status).post(voice_packs::manage),
+        )
+        .route("/api/voice/synthesize", post(post_voice_synthesize))
         .route("/api/voice/voices", get(get_voice_voices))
         .route("/api/voice/config", put(put_voice_config))
         .route("/api/voice/snapshot", get(get_voice_snapshot))
@@ -558,6 +643,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/voice/barge-in", post(post_voice_barge_in))
         .route("/api/voice/dispatch", post(post_voice_dispatch))
+        .route("/api/voice/workspace", post(post_voice_workspace))
+        .route("/api/review/revise", post(post_voice_revision))
         .route(
             "/api/voice/transcribe",
             post(post_voice_transcribe).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
@@ -587,8 +674,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     let index_html = state.ui_dist_dir.join("index.html");
     let app = if index_html.is_file() {
-        let serve = ServeDir::new(&state.ui_dist_dir)
-            .not_found_service(ServeFile::new(index_html));
+        let serve = ServeDir::new(&state.ui_dist_dir).not_found_service(ServeFile::new(index_html));
         api.fallback_service(serve)
     } else {
         api.fallback(ui_placeholder_fallback)
@@ -626,7 +712,11 @@ async fn ui_placeholder_fallback(uri: Uri) -> Response {
   </div>
 </body>
 </html>"#;
-    (StatusCode::OK, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], Html(html))
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        Html(html),
+    )
         .into_response()
 }
 
@@ -732,24 +822,58 @@ async fn create_project(
         ));
     }
 
-    // Startup orphan worktree sweep for the registered repository
-    let _ = sweep_orphan_worktrees(&path);
-    let default_branch = default_branch_for(&path);
+    let physical = path.canonicalize().map_err(|_| {
+        ApiError::bad_request(
+            "invalid_project_path",
+            "Cannot open this project folder. Check its permissions.",
+        )
+    })?;
+    let default_branch = default_branch_for(&physical);
     let id = format!("proj_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let now = now_ms();
-    let norm_path = path.to_string_lossy().replace('\\', "/");
-
-    state
+    // Resolve identity once and serialize registration across windows. Keep
+    // prior project IDs and all their conversations, including archived ones.
+    #[cfg(not(windows))]
+    let norm_path = physical.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    let norm_path = std::path::absolute(&path)
+        .map_err(|_| {
+            ApiError::bad_request("invalid_project_path", "Cannot open this project folder.")
+        })?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let existing = state
         .db
         .with(|c| {
-            c.execute(
+            let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+            {
+                let mut projects = tx.prepare(
+                    "SELECT id, name, path, default_branch, pinned, archived, created_at, updated_at
+                     FROM projects ORDER BY archived, updated_at DESC",
+                )?;
+                let mut rows = projects.query([])?;
+                while let Some(row) = rows.next()? {
+                    let stored: String = row.get(2)?;
+                    if stored == norm_path || PathBuf::from(stored).canonicalize().is_ok_and(|p| p == physical) {
+                        return Ok(Some(project_row_to_json(row)?));
+                    }
+                }
+            }
+            tx.execute(
                 "INSERT INTO projects (id, name, path, default_branch, protected_branch, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?5)",
                 rusqlite::params![id, name, norm_path, default_branch, now],
             )?;
-            Ok(())
+            tx.commit()?;
+            Ok(None)
         })
         .map_err(|e| ApiError::internal(e.to_string()))?;
+    if let Some(project) = existing {
+        return Ok((
+            StatusCode::OK,
+            Json(json!({ "project": project, "alreadyOpen": true })),
+        ));
+    }
 
     let project = json!({
         "id": id,
@@ -812,7 +936,10 @@ async fn patch_project(
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
     let Some(project) = updated else {
-        return Err(ApiError::not_found("project_not_found", "Project not found."));
+        return Err(ApiError::not_found(
+            "project_not_found",
+            "Project not found.",
+        ));
     };
     Ok(Json(json!({ "project": project })))
 }
@@ -931,6 +1058,22 @@ async fn delete_project_worktree(
     UrlPath((id, wt_id)): UrlPath<(String, String)>,
 ) -> ApiResult {
     let root = require_project_root(&state, &id)?;
+    let name = wt_id.strip_prefix("wt_").unwrap_or(&wt_id);
+    let managed = state.db.data_dir.join("worktrees").join(&id).join(name);
+    let selected = resolve_worktree_path(&root, Some(&wt_id))?;
+    if !vectocode_core::git::valid_worktree_name(name)
+        || managed.is_symlink()
+        || selected
+            .canonicalize()
+            .ok()
+            .is_none_or(|p| Some(p) != managed.canonicalize().ok())
+    {
+        return Err(ApiError::forbidden(
+            "unmanaged_worktree",
+            "Only safe copies created in this project can be removed.",
+        ));
+    }
+    vectocode_core::git::ensure_checkout_idle(&state.db, &id, &selected)?;
     let resolved = state.settings.resolve(Some(&id), Some(&root));
     let remove_hooks = parse_hook_definitions(&resolved.effective["hooks"]["WorktreeRemove"]);
     let disable_all = resolved.effective["hooks"]["disableAllHooks"]
@@ -1019,7 +1162,20 @@ async fn project_stage_hunk(
 ) -> ApiResult {
     let root = require_project_root(&state, &id)?;
     let wt_dir = resolve_worktree_path(&root, req.worktree.as_deref())?;
+    vectocode_core::git::ensure_checkout_idle(&state.db, &id, &wt_dir)?;
     stage_hunk(&wt_dir, &req.path, &req.patch)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn project_unstage_hunk(
+    State(state): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+    Json(req): Json<HunkActionReq>,
+) -> ApiResult {
+    let root = require_project_root(&state, &id)?;
+    let wt_dir = resolve_worktree_path(&root, req.worktree.as_deref())?;
+    vectocode_core::git::ensure_checkout_idle(&state.db, &id, &wt_dir)?;
+    vectocode_core::git::unstage_hunk(&wt_dir, &req.path, &req.patch)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1030,6 +1186,7 @@ async fn project_revert_hunk(
 ) -> ApiResult {
     let root = require_project_root(&state, &id)?;
     let wt_dir = resolve_worktree_path(&root, req.worktree.as_deref())?;
+    vectocode_core::git::ensure_checkout_idle(&state.db, &id, &wt_dir)?;
     revert_hunk(&wt_dir, &req.path, &req.patch)?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -1037,34 +1194,11 @@ async fn project_revert_hunk(
 async fn list_project_checkpoints(
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
-    Query(_q): Query<HashMap<String, String>>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult {
-    let _ = require_project_root(&state, &id)?;
-    let checkpoints = state
-        .db
-        .with(|c| {
-            let mut stmt = c.prepare(
-                "SELECT c.id, c.ref_name, c.commit_sha, c.label, c.created_at
-                 FROM checkpoints c
-                 LEFT JOIN threads t ON t.id = c.thread_id
-                 WHERE t.project_id = ?1 OR c.thread_id = ?1
-                 ORDER BY c.created_at DESC LIMIT 50",
-            )?;
-            let rows = stmt
-                .query_map([&id], |r| {
-                    Ok(json!({
-                        "id": r.get::<_, String>(0)?,
-                        "ref": r.get::<_, String>(1)?,
-                        "sha": r.get::<_, String>(2)?,
-                        "message": r.get::<_, String>(3)?,
-                        "createdAt": ts_to_iso(r.get::<_, i64>(4)?)
-                    }))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(rows)
-        })
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(Json(json!({ "checkpoints": checkpoints })))
+    let root = require_project_root(&state, &id)?;
+    let store = Checkpoints::open(&state.db, &id, &root, q.get("worktree").map(String::as_str))?;
+    Ok(Json(json!({ "checkpoints": store.list()? })))
 }
 
 #[derive(Deserialize)]
@@ -1081,47 +1215,12 @@ async fn create_project_checkpoint(
     Json(req): Json<CreateCheckpointReq>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let root = require_project_root(&state, &id)?;
-    let wt_dir = resolve_worktree_path(&root, req.worktree.as_deref())?;
-    let tid = req.thread_id.unwrap_or_else(|| id.clone());
-    let turn: i64 = state
-        .db
-        .with(|c| {
-            let max_turn: i64 = c
-                .query_row(
-                    "SELECT COALESCE(MAX(turn), 0) FROM checkpoints WHERE thread_id = ?1",
-                    [&tid],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
-            Ok(max_turn + 1)
-        })
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-
-    let msg = req.message.unwrap_or_else(|| format!("Checkpoint #{turn}"));
-    let (ref_name, sha) = create_checkpoint_ref(&wt_dir, &tid, turn, &msg)?;
-    let ckpt_id = format!("ckpt_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let now = now_ms();
-
-    state
-        .db
-        .with(|c| {
-            c.execute(
-                "INSERT INTO checkpoints (id, thread_id, turn, ref_name, commit_sha, label, summary, files_json, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', '[]', ?7)",
-                rusqlite::params![ckpt_id, tid, turn, ref_name, sha, msg, now],
-            )?;
-            Ok(())
-        })
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-
-    let ckpt = json!({
-        "id": ckpt_id,
-        "ref": ref_name,
-        "sha": sha,
-        "message": msg,
-        "createdAt": ts_to_iso(now)
-    });
-    Ok((StatusCode::CREATED, Json(json!({ "checkpoint": ckpt }))))
+    let store = Checkpoints::open(&state.db, &id, &root, req.worktree.as_deref())?;
+    let checkpoint = store.save(req.thread_id.as_deref(), req.message.as_deref())?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "checkpoint": checkpoint })),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1129,6 +1228,8 @@ async fn create_project_checkpoint(
 struct RewindReq {
     worktree: Option<String>,
     checkpoint_id: String,
+    #[serde(default)]
+    confirmed: bool,
 }
 
 async fn project_rewind(
@@ -1137,27 +1238,24 @@ async fn project_rewind(
     Json(req): Json<RewindReq>,
 ) -> ApiResult {
     let root = require_project_root(&state, &id)?;
-    let wt_dir = resolve_worktree_path(&root, req.worktree.as_deref())?;
-    let ref_name: Option<String> = state
-        .db
-        .with(|c| {
-            Ok(c.query_row(
-                "SELECT ref_name FROM checkpoints WHERE id = ?1 OR ref_name = ?1",
-                [&req.checkpoint_id],
-                |r| r.get(0),
-            )
-            .ok())
-        })
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-
-    let Some(ref_name) = ref_name else {
-        return Err(ApiError::not_found(
+    let store = Checkpoints::open(&state.db, &id, &root, req.worktree.as_deref())?;
+    let selected = store.find(&req.checkpoint_id)?.ok_or_else(|| {
+        ApiError::not_found(
             "checkpoint_not_found",
-            "Checkpoint not found.",
+            "Checkpoint not found in this checkout.",
+        )
+    })?;
+    if !req.confirmed {
+        return Err(ApiError::conflict(
+            "confirmation_required",
+            "Confirm the checkpoint and folder before restoring files.",
         ));
-    };
-    rewind_to_ref(&wt_dir, &ref_name)?;
-    Ok(Json(json!({ "ok": true, "restoredRef": ref_name })))
+    }
+    let (target, recovery) = store.rewind(&selected.id)?;
+    Ok(Json(json!({
+        "ok": true, "checkpointId": target.id, "restoredRef": target.reference,
+        "recoveryCheckpoint": recovery,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1222,12 +1320,13 @@ fn thread_row_to_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let plan_raw: String = r.get(12)?;
     let plan: Vec<String> = serde_json::from_str(&plan_raw).unwrap_or_default();
     let model: String = r.get(5)?;
-    let stored_cw: i64 = r.get(13)?;
-    let budget = if stored_cw == 200_000 {
-        model_context_window(&model)
-    } else {
-        stored_cw
-    };
+    let context_model = r
+        .get::<_, Option<String>>(17)?
+        .unwrap_or_else(|| model.clone());
+    let context_provider = r
+        .get::<_, Option<String>>(18)?
+        .unwrap_or(r.get::<_, String>(16)?);
+    let budget = vectocode_core::adapters::model_budget_for(&context_provider, &context_model);
     Ok(json!({
         "id": r.get::<_, String>(0)?,
         "projectId": pid_json,
@@ -1241,17 +1340,23 @@ fn thread_row_to_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "archived": r.get::<_, i64>(9)? != 0,
         "status": r.get::<_, String>(10)?,
         "tokenCount": r.get::<_, i64>(11)?,
-        "tokenBudget": budget,
+        "tokenBudget": budget.tokens,
+        "contextModel": context_model,
+        "contextProvider": context_provider,
+        "usageSource": "estimated",
+        "budgetSource": budget.source,
+        "providerContextWindow": budget.provider_window,
         "planChecklist": plan,
         "createdAt": ts_to_iso(r.get::<_, i64>(14)?),
-        "updatedAt": ts_to_iso(r.get::<_, i64>(15)?)
+        "updatedAt": ts_to_iso(r.get::<_, i64>(15)?),
+        "provider": r.get::<_, String>(16)?
     }))
 }
 
 fn load_thread_json(db: &Db, thread_id: &str) -> Result<Option<Value>, ApiError> {
     db.with(|c| {
         Ok(c.query_row(
-            "SELECT id, project_id, worktree_path, title, mode, model, effort, shield_mode, pinned, archived, status, tokens_used, plan_checklist_json, context_window, created_at, updated_at
+            "SELECT id, project_id, worktree_path, title, mode, model, effort, shield_mode, pinned, archived, status, tokens_used, plan_checklist_json, context_window, created_at, updated_at, provider, context_model, context_provider
              FROM threads WHERE id = ?1",
             [thread_id],
             thread_row_to_json,
@@ -1265,14 +1370,17 @@ async fn list_threads(
     State(state): State<Arc<AppState>>,
     Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult {
-    let pid = q.get("project_id").map(String::as_str).filter(|s| !s.is_empty());
+    let pid = q
+        .get("project_id")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty());
     let archived_filter = q.get("archived").map(String::as_str);
 
     let threads = state
         .db
         .with(|c| {
             let mut stmt = c.prepare(
-                "SELECT id, project_id, worktree_path, title, mode, model, effort, shield_mode, pinned, archived, status, tokens_used, plan_checklist_json, context_window, created_at, updated_at
+                "SELECT id, project_id, worktree_path, title, mode, model, effort, shield_mode, pinned, archived, status, tokens_used, plan_checklist_json, context_window, created_at, updated_at, provider, context_model, context_provider
                  FROM threads ORDER BY pinned DESC, updated_at DESC",
             )?;
             let mut rows = stmt
@@ -1317,7 +1425,11 @@ async fn create_thread(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let pid = normalize_project_id(req.project_id.as_deref());
     let root = state.project_root(Some(&pid));
-    let clean_pid = if pid == "default" { None } else { Some(pid.as_str()) };
+    let clean_pid = if pid == "default" {
+        None
+    } else {
+        Some(pid.as_str())
+    };
     let resolved = state.settings.resolve(clean_pid, root.as_deref());
 
     let model = req
@@ -1426,9 +1538,13 @@ async fn patch_thread(
             }
             if let Some(ref v) = req.model {
                 let ctx_win = model_context_window(v);
+                let provider = infer_provider_for_model(v, None);
                 c.execute(
-                    "UPDATE threads SET model = ?1, context_window = ?2, updated_at = ?3 WHERE id = ?4",
-                    rusqlite::params![v, ctx_win, now, id],
+                    "UPDATE threads SET model = ?1, context_window = ?2, updated_at = ?3,
+                         context_model = NULL, context_provider = NULL,
+                         cli_session_id = CASE WHEN provider = ?5 AND model = ?1 THEN cli_session_id ELSE '' END,
+                         provider = ?5 WHERE id = ?4",
+                    rusqlite::params![v, ctx_win, now, id, provider],
                 )?;
             }
             if let Some(ref v) = req.effort {
@@ -1457,7 +1573,8 @@ async fn patch_thread(
             }
             if let Some(ref v) = req.worktree {
                 c.execute(
-                    "UPDATE threads SET worktree_path = ?1, branch = ?1, updated_at = ?2 WHERE id = ?3",
+                    "UPDATE threads SET worktree_path = ?1, branch = ?1, updated_at = ?2,
+                        cli_session_id = CASE WHEN worktree_path = ?1 THEN cli_session_id ELSE '' END WHERE id = ?3",
                     rusqlite::params![v, now, id],
                 )?;
             }
@@ -1525,7 +1642,9 @@ async fn get_thread_messages(
         })
         .map_err(|e| ApiError::internal(e.to_string()))?;
     let queued = list_queued_steers(&state.db, &id);
-    Ok(Json(json!({ "messages": messages, "queuedSteers": queued })))
+    Ok(Json(
+        json!({ "messages": messages, "queuedSteers": queued }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1553,12 +1672,20 @@ async fn post_thread_message(
             state,
             id,
             PostRunReq {
+                reply_to: None,
+                media_frames: None,
+                media_approval: None,
                 content: req.content,
                 mentions: req.mentions,
                 gear: req.gear,
                 model: req.model,
                 provider: req.provider,
                 simulate_tokens: req.simulate_tokens,
+                routing: None,
+                handoff: None,
+                independent_review: false,
+                reviewer: None,
+                require_plan_approval: false,
             },
         )
         .await?;
@@ -1590,10 +1717,10 @@ async fn post_thread_message(
         .unwrap_or_else(|| thread["model"].as_str().unwrap_or("claude-sonnet-4-6"));
     let effort = thread["effort"].as_str().unwrap_or("medium");
     let shield = thread["shieldMode"].as_str().unwrap_or("Balanced");
-    let cur_tokens = thread["tokenCount"].as_i64().unwrap_or(0);
-    let token_budget = thread["tokenBudget"].as_i64().unwrap_or(200_000);
 
     let root = state.project_root(Some(pid));
+    let cwd = execution_dir(&state.db.data_dir, Some(pid), root.as_deref(), Some(wt))
+        .map_err(|err| ApiError::conflict("workspace_unavailable", err.to_string()))?;
     let clean_pid = if pid == "default" { None } else { Some(pid) };
     let resolved = state.settings.resolve(clean_pid, root.as_deref());
     let masker = state.vault.masker();
@@ -1602,20 +1729,32 @@ async fn post_thread_message(
     let user_msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let now = now_ms();
     let user_meta = json!({ "mentions": req.mentions });
+    let is_command = content.starts_with('/') || content.starts_with('!') || content == "?";
+    let provider = infer_provider_for_model(model, req.provider.as_deref());
+    let token_budget = vectocode_core::adapters::model_budget_for(&provider, model).tokens;
+    let checkout = evidence::checkout_key(&cwd);
+    let key = if is_command {
+        None
+    } else {
+        context::scope(&provider, model, checkout.as_deref())
+    };
+    let prompt = context::fresh_prompt(&state.db, &id, key.as_deref(), None, content, &masker)
+        .map_err(|error| ApiError::internal(error.to_string()))?;
 
     state
         .db
         .with(|c| {
             c.execute(
-                "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at)
-                 VALUES (?1, ?2, 'user', 'user', ?3, 'chat', ?4, ?5, ?6)",
+                "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at, context_key)
+                 VALUES (?1, ?2, 'user', 'user', ?3, 'chat', ?4, ?5, ?6, ?7)",
                 rusqlite::params![
                     user_msg_id,
                     id,
                     masked_user_content,
                     user_meta.to_string(),
-                    (masked_user_content.len() / 4) as i64,
-                    now
+                    context::estimate(&masked_user_content),
+                    now,
+                    key
                 ],
             )?;
             Ok(())
@@ -1633,84 +1772,99 @@ async fn post_thread_message(
     });
 
     // Dispatch slash command or !shell directly if sent through chat
-    let (assistant_text, assistant_kind, assistant_meta, delta_tokens) =
-        if content.starts_with('/') || content.starts_with('!') || content == "?" {
-            let cmd_ctx = CommandContext {
-                db: &state.db,
-                settings: &state.settings,
-                vault: &state.vault,
-                limiter: &state.limiter,
-                voice: &state.voice,
-                project_id: Some(pid),
-                project_root: root.as_deref(),
-                thread_id: Some(&id),
-                worktree: Some(wt),
-            };
-            match execute_command(&cmd_ctx, content).await {
-                Ok(res) => {
-                    let kind = if content.starts_with('!') {
-                        "shell"
-                    } else {
-                        "chat"
-                    };
-                    (
-                        masker.mask(&res.message),
-                        kind,
-                        json!({ "command": res.command, "uiAction": res.ui_action, "data": res.data }),
-                        (res.message.len() / 4).max(16) as i64,
-                    )
-                }
-                Err(err) => (err, "chat", json!({ "error": true }), 16),
-            }
-        } else {
-            let cwd = root
-                .as_deref()
-                .and_then(|r| resolve_worktree_path(r, Some(wt)).ok())
-                .or_else(|| root.clone())
-                .unwrap_or_else(|| general_workspace_dir(&state.db.data_dir));
-            let mut env_vars: Vec<(String, String)> = state
-                .settings
-                .env_with_provenance(root.as_deref())
-                .into_iter()
-                .map(|(k, v, _)| (k, v))
-                .collect();
-            env_vars.extend(state.vault.runtime_env_map(Some(pid)));
-            let provider = infer_provider_for_model(model, req.provider.as_deref());
-            let resp = run_prompt(&AdapterRunRequest {
-                provider: provider.clone(),
-                model: model.to_string(),
-                effort: effort.to_string(),
-                gear: gear.to_string(),
-                shield_mode: shield.to_string(),
-                prompt: content.to_string(),
-                cwd,
-                strict_mcp: resolved.effective["cliInheritance"]["strictMcpConfig"]
-                    .as_bool()
-                    .unwrap_or(true),
-                inherit_cli: resolved.effective["cliInheritance"][&provider]
-                    .as_bool()
-                    .unwrap_or(false),
-                env_vars,
-            })
-            .await;
-            (
-                masker.mask(&resp.text),
-                "chat",
-                json!({ "provider": resp.provider, "model": resp.model }),
-                resp.tokens_estimate,
-            )
+    let (assistant_text, assistant_kind, assistant_meta, delta_tokens) = if content.starts_with('/')
+        || content.starts_with('!')
+        || content == "?"
+    {
+        let cmd_ctx = CommandContext {
+            db: &state.db,
+            settings: &state.settings,
+            vault: &state.vault,
+            limiter: &state.limiter,
+            voice: &state.voice,
+            project_id: Some(pid),
+            project_root: root.as_deref(),
+            thread_id: Some(&id),
+            worktree: Some(wt),
         };
+        match execute_command(&cmd_ctx, content).await {
+            Ok(res) => {
+                let kind = if content.starts_with('!') {
+                    "shell"
+                } else {
+                    "chat"
+                };
+                (
+                    masker.mask(&res.message),
+                    kind,
+                    json!({ "command": res.command, "uiAction": res.ui_action, "data": res.data }),
+                    (res.message.len() / 4).max(16) as i64,
+                )
+            }
+            Err(err) => (err, "chat", json!({ "error": true }), 16),
+        }
+    } else {
+        let mut env_vars: Vec<(String, String)> = state
+            .settings
+            .env_with_provenance(root.as_deref())
+            .into_iter()
+            .map(|(k, v, _)| (k, v))
+            .collect();
+        env_vars.extend(state.vault.runtime_env_map(Some(pid)));
+        let endpoint = vectocode_core::orchestrator::resolve_local_endpoint_url(
+            &resolved, &env_vars, &provider, model,
+        )
+        .await;
+        let base = AdapterRunRequest {
+            provider: provider.clone(),
+            model: model.to_string(),
+            effort: effort.to_string(),
+            gear: gear.to_string(),
+            shield_mode: shield.to_string(),
+            prompt,
+            cwd,
+            connections: vectocode_core::adapters::launch_access(
+                &state.db,
+                &state.settings,
+                Some(pid),
+                root.as_deref(),
+                &provider,
+                model,
+                shield,
+            ),
+            env_vars,
+        };
+        let request = StreamRunRequest {
+            base,
+            session_id: None,
+            state_dir: state.db.data_dir.join("adapter-state"),
+            local_endpoint_url: endpoint,
+        };
+        let resp = run_prompt(request, masker.clone())
+            .await
+            .map_err(|e| ApiError::service_unavailable("provider_failed", masker.mask(&e)))?;
+        (
+            masker.mask(&resp.text),
+            "chat",
+            json!({ "provider": resp.provider, "model": resp.model }),
+            resp.tokens_estimate,
+        )
+    };
 
     let asst_msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let asst_now = now_ms();
-    let new_total_tokens = cur_tokens + delta_tokens + req.simulate_tokens.max(0);
-
-    state
-        .db
-        .with(|c| {
-            c.execute(
-                "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at)
-                 VALUES (?1, ?2, 'assistant', 'assistant', ?3, ?4, ?5, ?6, ?7)",
+    let simulated = if is_test_adapter_mode() {
+        req.simulate_tokens.clamp(0, 10_000_000)
+    } else {
+        0
+    };
+    let added =
+        context::estimate(&masked_user_content) + context::estimate(&assistant_text) + simulated;
+    let new_total_tokens: i64 = state.db.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at, context_key)
+                 VALUES (?1, ?2, 'assistant', 'assistant', ?3, ?4, ?5, ?6, ?7, ?8)",
                 rusqlite::params![
                     asst_msg_id,
                     id,
@@ -1718,14 +1872,19 @@ async fn post_thread_message(
                     assistant_kind,
                     assistant_meta.to_string(),
                     delta_tokens,
-                    asst_now
+                    asst_now,
+                    key
                 ],
             )?;
-            c.execute(
-                "UPDATE threads SET tokens_used = ?1, last_prompt_at = ?2, updated_at = ?2 WHERE id = ?3",
-                rusqlite::params![new_total_tokens, asst_now, id],
+            let count = tx.query_row(
+                "UPDATE threads SET tokens_used = tokens_used + ?1, last_prompt_at = ?2, updated_at = ?2,
+                 context_model = CASE WHEN ?4 THEN context_model ELSE ?5 END,
+                 context_provider = CASE WHEN ?4 THEN context_provider ELSE ?6 END
+                 WHERE id = ?3 RETURNING tokens_used",
+                rusqlite::params![added, asst_now, id, is_command, model, provider], |r| r.get(0)
             )?;
-            Ok(())
+            tx.commit()?;
+            Ok(count)
         })
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
@@ -1739,31 +1898,20 @@ async fn post_thread_message(
         "createdAt": ts_to_iso(asst_now)
     });
 
-    // Check Auto-Compacting threshold
-    let (ac_enabled, ceiling, _, _) =
-        effective_autocompact_ceiling(&resolved.effective, token_budget);
-    let mut auto_compacted = false;
-    let mut compaction_val = Value::Null;
-    if ac_enabled && new_total_tokens >= ceiling {
-        if let Ok(cmp) = run_compaction(
-            &state.db,
-            &id,
-            Some(pid),
-            root.as_deref(),
-            Some(wt),
-            None,
-            "auto",
-            &masker,
-        ) {
-            auto_compacted = true;
-            compaction_val = serde_json::to_value(&cmp).unwrap_or(Value::Null);
-            state.broadcast(json!({
-                "type": "compaction.done",
-                "threadId": id,
-                "compaction": compaction_val
-            }));
-        }
-    }
+    let checkpoint = context::maybe_compact(
+        &state.db,
+        &id,
+        Some(pid),
+        root.as_deref(),
+        wt,
+        &resolved.effective,
+        new_total_tokens,
+        token_budget,
+        &state.events_tx,
+        &masker,
+    );
+    let compaction_error = checkpoint.as_ref().err();
+    let compaction = checkpoint.as_ref().ok().and_then(|value| value.as_ref());
 
     let updated_thread = load_thread_json(&state.db, &id)?
         .ok_or_else(|| ApiError::not_found("thread_not_found", "Thread not found."))?;
@@ -1772,8 +1920,9 @@ async fn post_thread_message(
     Ok(Json(json!({
         "userMessage": user_message,
         "assistantMessage": assistant_message,
-        "autoCompacted": auto_compacted,
-        "compaction": compaction_val,
+        "autoCompacted": compaction.is_some(),
+        "compaction": compaction,
+        "compactionError": compaction_error,
         "thread": updated_thread
     }))
     .into_response())
@@ -1782,6 +1931,14 @@ async fn post_thread_message(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PostRunReq {
+    reply_to: Option<reply::Source>,
+    media_frames: Option<Vec<vectocode_core::adapters::images::SelectedFrame>>,
+    media_approval: Option<vectocode_core::adapters::images::Approval>,
+    #[serde(default)]
+    independent_review: bool,
+    reviewer: Option<routing::Target>,
+    #[serde(default)]
+    require_plan_approval: bool,
     content: String,
     #[serde(default)]
     mentions: Vec<String>,
@@ -1790,16 +1947,51 @@ struct PostRunReq {
     provider: Option<String>,
     #[serde(default)]
     simulate_tokens: i64,
+    handoff: Option<RunHandoffReq>,
+    routing: Option<RouteRequest>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunHandoffReq {
+    source_run_id: String,
+    request_id: String,
+    #[serde(default)]
+    resume_interrupted: bool,
+    #[serde(default)]
+    previous_process_stopped: bool,
+}
+
+async fn choose_route(state: &AppState, request: &RouteRequest) -> ApiResult<Decision> {
+    let providers = tokio::task::spawn_blocking(list_providers)
+        .await
+        .map_err(|_| ApiError::internal("Provider discovery was interrupted."))?;
+    routing::choose(&state.db, request, &providers)
+        .map_err(|message| ApiError::conflict("no_eligible_route", message))
+}
+
+async fn preview_thread_route(
+    State(state): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+    Json(request): Json<RouteRequest>,
+) -> ApiResult {
+    if load_thread_json(&state.db, &id)?.is_none() {
+        return Err(ApiError::not_found("thread_not_found", "Thread not found."));
+    }
+    Ok(Json(
+        json!({"routing": choose_route(&state, &request).await?}),
+    ))
 }
 
 async fn start_streaming_thread_run(
     state: Arc<AppState>,
     id: String,
-    req: PostRunReq,
+    mut req: PostRunReq,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let Some(thread) = load_thread_json(&state.db, &id)? else {
         return Err(ApiError::not_found("thread_not_found", "Thread not found."));
     };
+    let frames = frame_input::prepare(&state, &thread, &mut req).await?;
     let content = req.content.trim();
     if content.is_empty() {
         return Err(ApiError::bad_request(
@@ -1808,66 +2000,162 @@ async fn start_streaming_thread_run(
         ));
     }
 
-    let pid = thread["projectId"].as_str().unwrap_or("default").to_string();
+    let pid = thread["projectId"]
+        .as_str()
+        .unwrap_or("default")
+        .to_string();
     let wt = thread["worktree"].as_str().unwrap_or("main").to_string();
-    let gear = req
+    let mut gear = req
         .gear
         .as_deref()
         .filter(|g| matches!(*g, "Quick" | "VectoFlow" | "Orchestrator" | "VectoHive"))
         .unwrap_or_else(|| thread["gear"].as_str().unwrap_or("Quick"))
         .to_string();
-    let model = req
+    let mut model = req
         .model
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| thread["model"].as_str().unwrap_or("claude-sonnet-4-6"))
         .to_string();
-    let provider = infer_provider_for_model(&model, req.provider.as_deref());
+    let mut provider = infer_provider_for_model(&model, req.provider.as_deref());
+    let routing = if let Some(mut routing) = req.routing {
+        if req.handoff.is_some()
+            || gear == "VectoHive"
+            || (routing.planner.is_some() && gear != "VectoFlow")
+        {
+            return Err(ApiError::bad_request(
+                "incompatible_route",
+                "Start a separate run for automatic assignment. A separate planner requires VectoFlow.",
+            ));
+        }
+        // A normal explicit model/provider choice remains binding even with a list of alternatives.
+        if req.provider.is_some() || req.model.is_some() {
+            if routing
+                .candidates
+                .first()
+                .is_none_or(|first| first.model != model || first.provider != provider)
+            {
+                return Err(ApiError::bad_request(
+                    "route_conflicts_with_pin",
+                    "The first candidate must match the explicitly selected provider and model.",
+                ));
+            }
+            routing.pinned = true;
+        }
+        let decision = choose_route(&state, &routing).await?;
+        provider = decision.selected.target.provider.clone();
+        model = decision.selected.target.model.clone();
+        Some(decision)
+    } else {
+        None
+    };
     let effort = thread["effort"].as_str().unwrap_or("medium").to_string();
     let shield = thread["shieldMode"]
         .as_str()
         .unwrap_or("Balanced")
         .to_string();
-    let token_budget = thread["tokenBudget"].as_i64().unwrap_or(200_000);
-    let session_id: Option<String> = state
-        .db
-        .with(|c| {
-            Ok(c.query_row(
-                "SELECT cli_session_id FROM threads WHERE id = ?1",
-                [&id],
-                |r| r.get::<_, String>(0),
-            )
-            .ok()
-            .filter(|s| !s.trim().is_empty()))
-        })
-        .unwrap_or(None);
-
+    let token_budget = vectocode_core::adapters::model_budget_for(&provider, &model).tokens;
     let root = state.project_root(Some(&pid));
     let masker = state.vault.masker();
     let masked_user_content = masker.mask(content);
+    let handoff = if let Some(handoff) = req.handoff {
+        let request_id = uuid::Uuid::parse_str(&handoff.request_id).map_err(|_| {
+            ApiError::bad_request("invalid_handoff", "The handoff needs a valid request ID.")
+        })?;
+        if req
+            .model
+            .as_deref()
+            .is_none_or(|value| value.trim().is_empty())
+            || req.provider.is_none()
+        {
+            return Err(ApiError::bad_request(
+                "invalid_handoff",
+                "Choose a model from another connected provider.",
+            ));
+        }
+        let Some(prior) = PriorRun::load(&state.db, &pid, &id, &handoff.source_run_id)
+            .map_err(|e| ApiError::internal(e.to_string()))?
+        else {
+            return Err(ApiError::not_found(
+                "handoff_source_not_found",
+                "The source run is not in this conversation.",
+            ));
+        };
+        if prior.worktree.as_deref() != Some(wt.as_str()) {
+            return Err(ApiError::conflict(
+                "handoff_worktree_changed",
+                "Return to the earlier run's worktree before continuing with its result.",
+            ));
+        }
+        let checkpoint = if handoff.resume_interrupted {
+            if prior.status != "interrupted"
+                || prior.stage.is_none()
+                || prior.request.is_none()
+                || prior.checkout_key.is_none()
+            {
+                return Err(ApiError::conflict(
+                    "checkpoint_unavailable",
+                    "This run has no recoverable interruption in the selected worktree.",
+                ));
+            }
+            if !handoff.previous_process_stopped || prior.process_active() {
+                return Err(ApiError::conflict(
+                    "provider_may_be_active",
+                    "Confirm the interrupted provider and its tools have stopped before continuing.",
+                ));
+            }
+            Some(prior.checkpoint(&masker))
+        } else {
+            if prior.status != "completed" || prior.output.trim().is_empty() {
+                return Err(ApiError::conflict(
+                    "handoff_source_unavailable",
+                    "Wait until the earlier run has a completed result.",
+                ));
+            }
+            None
+        };
+        let prior_provider = if prior.provider == "antigravity" {
+            "agy"
+        } else {
+            &prior.provider
+        };
+        if (checkpoint.is_none() && prior_provider == provider)
+            || !list_providers().providers.iter().any(|p| {
+                p.id == provider && p.installed && p.authenticated && p.models.contains(&model)
+            })
+        {
+            return Err(ApiError::bad_request(
+                "invalid_handoff_provider",
+                "Choose a connected model. A completed result needs a different provider for the next step.",
+            ));
+        }
+        gear = "Quick".to_string();
+        Some(RunHandoff {
+            source_id: handoff.source_run_id,
+            request_id: request_id.to_string(),
+            source_provider: prior.provider,
+            source_excerpt: masker.mask(&prior.output).chars().take(6_000).collect(),
+            source_check: prior.check,
+            source_checkout: prior.checkout_key,
+            source_base: prior.base_commit,
+            checkpoint,
+        })
+    } else {
+        None
+    };
     let user_msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let now = now_ms();
-    let user_meta = json!({ "mentions": req.mentions });
-
-    state
-        .db
-        .with(|c| {
-            c.execute(
-                "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at)
-                 VALUES (?1, ?2, 'user', 'user', ?3, 'chat', ?4, ?5, ?6)",
-                rusqlite::params![
-                    user_msg_id,
-                    id,
-                    masked_user_content,
-                    user_meta.to_string(),
-                    (masked_user_content.len() / 4) as i64,
-                    now
-                ],
-            )?;
-            Ok(())
-        })
-        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let mut user_meta = json!({ "mentions": req.mentions, "handoffSourceId": handoff.as_ref().map(|prior| &prior.source_id) });
+    if let Some(images) = &frames {
+        user_meta["mediaFrames"] = images.metadata();
+    }
+    if let Some(reply)=&req.reply_to {
+        if handoff.is_some() || gear=="VectoHive"{
+            return Err(ApiError::bad_request("reply_scope","Send a quoted reply in the original conversation."));
+        }
+        user_meta["replyTo"]=reply.check(&state.db,&thread,content,&masker)?;
+    }
 
     let user_message = json!({
         "id": user_msg_id,
@@ -1879,7 +2167,12 @@ async fn start_streaming_thread_run(
         "createdAt": ts_to_iso(now)
     });
 
-    let run = spawn_thread_run(ThreadRunParams {
+    let launch = if req.require_plan_approval {
+        vectocode_core::orchestrator::spawn_path_run
+    } else {
+        spawn_thread_run
+    };
+    let params = ThreadRunParams {
         db: state.db.clone(),
         settings: state.settings.clone(),
         vault: state.vault.clone(),
@@ -1895,11 +2188,34 @@ async fn start_streaming_thread_run(
         effort,
         shield_mode: shield,
         prompt: content.to_string(),
-        session_id,
         token_budget,
         simulate_tokens: req.simulate_tokens,
-    })?;
+        user_message: Some(RunUserMessage {
+            id: user_msg_id,
+            content: masked_user_content,
+            metadata: user_meta,
+        }),
+        handoff,
+        routing,
+    };
+    let run = if let Some(frames) = frames {
+        vectocode_core::orchestrator::spawn_frame_run(params, frames)?
+    } else {
+        launch(params)?
+    };
 
+    if req.independent_review
+        && run["reused"] != true
+        && let Some(run_id) = run["id"].as_str()
+    {
+        vectocode_core::verification::request_review(&state.db, run_id, req.reviewer.as_ref())
+            .map_err(ApiError::internal)?;
+    }
+    let user_message = if run["reused"] == true {
+        Value::Null
+    } else {
+        user_message
+    };
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({ "run": run, "userMessage": user_message })),
@@ -1922,11 +2238,74 @@ async fn get_thread_runs(
     Ok(Json(json!({ "runs": runs })))
 }
 
+async fn get_run_evidence(
+    State(state): State<Arc<AppState>>,
+    UrlPath((id, run_id)): UrlPath<(String, String)>,
+) -> ApiResult {
+    let record = state.db.with(|c| {
+        Ok(c.query_row(
+            "SELECT r.project_id, r.worktree_label, r.git_evidence_json, r.status, r.checkout_key,
+                    CASE WHEN r.provider = 'multi' THEN r.worker_events_json END
+             FROM runs r JOIN threads t ON r.thread_id = t.id AND r.project_id = t.project_id
+             WHERE r.id = ?1 AND r.thread_id = ?2",
+            rusqlite::params![run_id, id], |row| Ok((
+                row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            )),
+        ).optional()?)
+    }).map_err(|e| ApiError::internal(e.to_string()))?;
+    let Some((pid, worktree, raw, status, checkout, worker_json)) = record else {
+        return Err(ApiError::not_found(
+            "run_not_found",
+            "This task has no such run.",
+        ));
+    };
+    let check: Option<GitEvidence> = raw.and_then(|raw| serde_json::from_str(&raw).ok());
+    let root = state
+        .project_root(Some(&pid))
+        .or_else(|| (pid == "default").then(|| state.db.data_dir.join("general")));
+    let mut workers = Vec::new();
+    if let Some(raw) = worker_json {
+        let rows: Vec<vectocode_core::orchestrator::WorkerTraceEvent> = serde_json::from_str(&raw)
+            .map_err(|_| ApiError::internal("Cannot load team evidence."))?;
+        for worker in rows {
+            let dir = root
+                .as_deref()
+                .and_then(|path| resolve_worktree_path(path, Some(&worker.worktree)).ok());
+            let freshness = evidence::freshness(dir, worker.git_evidence.as_ref()).await;
+            workers.push(json!({
+                "worker": worker.worker, "worktree": worker.worktree, "status": worker.status,
+                "gitEvidence": worker.git_evidence, "freshness": freshness,
+            }));
+        }
+    }
+    let cwd = root
+        .zip(worktree.as_deref())
+        .and_then(|(root, wt)| resolve_worktree_path(&root, Some(wt)).ok());
+    let freshness =
+        if checkout.is_some() && cwd.as_deref().and_then(evidence::checkout_key) != checkout {
+            evidence::Freshness::Unavailable
+        } else {
+            evidence::freshness(cwd, check.as_ref()).await
+        };
+    Ok(Json(json!({
+        "runId": run_id, "threadId": id, "projectId": pid, "worktree": worktree,
+        "status": status, "gitEvidence": check, "freshness": freshness, "workers": workers,
+    })))
+}
+
 async fn post_thread_run_cancel(
     State(state): State<Arc<AppState>>,
     UrlPath((id, run_id)): UrlPath<(String, String)>,
 ) -> ApiResult {
-    let run = cancel_thread_run(&state.db, &state.run_registry, &state.events_tx, &id, &run_id)?;
+    let run = cancel_thread_run(
+        &state.db,
+        &state.run_registry,
+        &state.events_tx,
+        &id,
+        &run_id,
+    )?;
     Ok(Json(json!({ "ok": true, "run": run })))
 }
 
@@ -1944,7 +2323,8 @@ async fn post_thread_steer(
     if load_thread_json(&state.db, &id)?.is_none() {
         return Err(ApiError::not_found("thread_not_found", "Thread not found."));
     }
-    let queued = queue_steer_message(&state.db, &id, &req.content)
+    let masked = state.vault.masker().mask(&req.content);
+    let queued = queue_steer_message(&state.db, &id, &masked)
         .map_err(|e| ApiError::bad_request("invalid_steer", e))?;
     state.broadcast(json!({ "type": "thread.updated", "threadId": id }));
     Ok((StatusCode::ACCEPTED, Json(json!({ "queued": queued }))))
@@ -1980,7 +2360,7 @@ async fn post_thread_compact(
         req.reason.as_deref().unwrap_or("manual"),
         &masker,
     )
-    .map_err(ApiError::internal)?;
+    .map_err(|error| ApiError::conflict("checkpoint_unavailable", masker.mask(&error)))?;
 
     let updated = load_thread_json(&state.db, &id)?
         .ok_or_else(|| ApiError::not_found("thread_not_found", "Thread not found."))?;
@@ -2004,12 +2384,8 @@ async fn get_thread_context(
     let wt = thread["worktree"].as_str().unwrap_or("main");
     let root = state.project_root(pid);
     let resolved = state.settings.resolve(pid, root.as_deref());
-    let token_count = thread["tokenCount"].as_i64().unwrap_or(0);
-    let model_name = thread["model"].as_str().unwrap_or("claude-sonnet-4-6");
-    let token_budget = model_context_window(model_name);
-    let (ac_enabled, ceiling, pct, win_tokens) =
-        effective_autocompact_ceiling(&resolved.effective, token_budget);
-
+    let mut data = context::metrics(&state.db, &id, &resolved)
+        .map_err(|error| ApiError::internal(error.to_string()))?;
     let rules = list_rules(&state.db.data_dir, root.as_deref());
     let rules_tokens: i64 = rules.iter().map(|r| (r.content.len() / 4) as i64).sum();
     let memory_pid = pid.filter(|p| !p.trim().is_empty()).unwrap_or("default");
@@ -2017,40 +2393,22 @@ async fn get_thread_context(
         .ok()
         .unwrap_or_default();
     let memory_tokens = (memory.len() / 4) as i64;
-    let tools_tokens = 1200i64;
-    let files_tokens = (token_count / 5).min(12_000);
-    let chat_tokens = (token_count - rules_tokens - memory_tokens - files_tokens - tools_tokens).max(0);
-
     let env_vars: Vec<Value> = state
         .settings
         .env_with_provenance(root.as_deref())
         .into_iter()
-        .map(|(k, v, layer)| json!({ "key": k, "value": v, "layer": layer }))
+        .map(|(k, _, layer)| json!({ "key": k, "value": "***", "layer": layer }))
         .collect();
 
-    Ok(Json(json!({
-        "threadId": id,
-        "model": model_name,
-        "tokenCount": token_count,
-        "tokenBudget": token_budget,
-        "autoCompact": {
-            "enabled": ac_enabled,
-            "windowPercent": pct,
-            "windowTokens": win_tokens,
-            "effectiveCeilingTokens": ceiling
-        },
-        "breakdown": {
-            "rulesTokens": rules_tokens,
-            "memoryTokens": memory_tokens,
-            "filesTokens": files_tokens,
-            "toolsTokens": tools_tokens,
-            "chatTokens": chat_tokens
-        },
-        "loadedRules": rules.into_iter().map(|r| r.source).collect::<Vec<_>>(),
-        "envVars": env_vars,
-        "shieldMode": thread["shieldMode"],
-        "activeWorktree": wt
-    })))
+    data["breakdown"] = json!({
+        "rulesTokens": rules_tokens, "memoryTokens": memory_tokens,
+        "filesTokens": null, "toolsTokens": null, "chatTokens": data["tokenCount"]
+    });
+    data["loadedRules"] = json!(rules.into_iter().map(|r| r.source).collect::<Vec<_>>());
+    data["envVars"] = json!(env_vars);
+    data["shieldMode"] = thread["shieldMode"].clone();
+    data["activeWorktree"] = json!(wt);
+    Ok(Json(data))
 }
 
 // =========================================================================
@@ -2063,8 +2421,8 @@ async fn get_hive_posts(
 ) -> ApiResult {
     let pid = normalize_project_id(q.get("project_id").map(String::as_str));
     let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
-    let posts = list_hive_posts(&state.db, &pid, since)
-        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let posts =
+        list_hive_posts(&state.db, &pid, since).map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(Json(json!({ "posts": posts })))
 }
 
@@ -2118,13 +2476,7 @@ async fn post_hive_lease(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let pid = normalize_project_id(req.project_id.as_deref());
     let wt = req.worktree.as_deref().map(str::trim).unwrap_or("");
-    let lease = acquire_lease(
-        &state.db,
-        &pid,
-        &req.owner,
-        &req.path_prefix,
-        wt,
-    )?;
+    let lease = acquire_lease(&state.db, &pid, &req.owner, &req.path_prefix, wt)?;
     Ok((StatusCode::CREATED, Json(json!({ "lease": lease }))))
 }
 
@@ -2132,7 +2484,12 @@ async fn delete_hive_lease(
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
 ) -> ApiResult {
-    let _ = release_lease(&state.db, &id).map_err(|e| ApiError::internal(e.to_string()))?;
+    if !release_lease(&state.db, &id)? {
+        return Err(ApiError::not_found(
+            "lease_not_found",
+            "This folder is no longer reserved.",
+        ));
+    }
     Ok(Json(json!({ "ok": true, "id": id })))
 }
 
@@ -2152,7 +2509,12 @@ async fn post_hive_run(
     Json(req): Json<PostHiveRunReq>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let pid = normalize_project_id(req.project_id.as_deref());
-    let tid = req.thread_id.as_deref().map(str::trim).unwrap_or("").to_string();
+    let tid = req
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
     let root = state.project_root(Some(&pid));
     let run = start_hive_run(HiveRunParams {
         db: state.db.clone(),
@@ -2175,16 +2537,83 @@ async fn get_work_triage(
     Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult {
     let pid = q.get("project_id").map(String::as_str);
-    let items = list_triage_items(&state.db, pid).map_err(|e| ApiError::internal(e.to_string()))?;
+    let items = reviewable_triage_items(&state.db, pid)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(Json(json!({ "items": items })))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TriageActionReq {
+    review_token: Option<String>,
     action: String,
     #[serde(default)]
     note: String,
+}
+
+fn answer_pending_request(
+    state: &AppState,
+    id: &str,
+    action: &str,
+    note: &str,
+    desktop: bool,
+    review_token: Option<&str>,
+) -> Result<vectocode_core::orchestrator::TriageItem, ApiError> {
+    use rusqlite::OptionalExtension;
+    let changed = || {
+        ApiError::conflict(
+            "request_changed",
+            "This request is no longer pending in its original chat and working copy. Refresh to continue.",
+        )
+    };
+    let (project, thread, copy) = state
+        .db
+        .with(|c| {
+            Ok(c.query_row(
+                "SELECT project_id, thread_id, worktree_path FROM triage_items
+             WHERE id = ?1 AND decision IN ('', 'pending')",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()?)
+        })
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .ok_or_else(changed)?;
+    // The guarded update checks the same owner, working copy and pending state
+    // under the database write lock. A late retry must never undo a decision.
+    let note = state.vault.masker().mask(note);
+    let result = if desktop {
+        apply_pending_desktop_triage_action(
+            &state.db,
+            id,
+            action,
+            &note,
+            (&project, &thread, &copy),
+            review_token,
+        )
+    } else {
+        apply_pending_triage_action(
+            &state.db,
+            id,
+            action,
+            &note,
+            &project,
+            &thread,
+            review_token,
+        )
+    };
+    result.map_err(|e| match e {
+        OrchError::Invalid(ref text) if text.ends_with("not found.") => changed(),
+        OrchError::Conflict(reason) => ApiError::conflict("review_changed", reason),
+        _ => e.into(),
+    })
 }
 
 async fn post_triage_action(
@@ -2192,7 +2621,14 @@ async fn post_triage_action(
     UrlPath(id): UrlPath<String>,
     Json(req): Json<TriageActionReq>,
 ) -> ApiResult {
-    let item = apply_triage_action(&state.db, &id, &req.action, &req.note)?;
+    let item = answer_pending_request(
+        &state,
+        &id,
+        &req.action,
+        &req.note,
+        true,
+        req.review_token.as_deref(),
+    )?;
     state.broadcast(json!({ "type": "triage.updated", "projectId": item.project_id }));
     Ok(Json(json!({ "item": item })))
 }
@@ -2201,20 +2637,55 @@ async fn post_triage_action(
 // 5. Slash Commands & Mentions
 // =========================================================================
 
+fn plugin_error(error: PluginError) -> ApiError {
+    match error {
+        PluginError::Changed => ApiError::conflict("plugin_changed", error.to_string()),
+        PluginError::Invalid(message) => ApiError::bad_request("invalid_plugin", message),
+        PluginError::Storage(_) => ApiError::internal(error.to_string()),
+    }
+}
+
+async fn get_plugins(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let pid = normalize_project_id(q.get("project_id").map(String::as_str));
+    let plugins = plugins::list(&state.db, &pid).map_err(plugin_error)?;
+    Ok(Json(json!({ "plugins": plugins })))
+}
+
+async fn post_plugins(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let req: plugins::Change = serde_json::from_value(body).map_err(|_| {
+        ApiError::bad_request("invalid_plugin", "Use format 1 with prompt commands and skills only. Scripts, hooks, tools and unknown fields are not supported.")
+    })?;
+    let pid = req.project_id.clone();
+    let scope = req.scope.clone();
+    let root = state.project_root(Some(&pid));
+    let existing = list_commands(&state.db.data_dir, root.as_deref());
+    plugins::change(&state.db, req, &state.vault.masker(), &existing).map_err(plugin_error)?;
+    state.broadcast(json!({ "type": "plugins.updated", "projectId": pid, "scope": scope }));
+    Ok(Json(json!({ "ok": true })))
+}
+
 async fn get_commands(
     State(state): State<Arc<AppState>>,
     Query(q): Query<HashMap<String, String>>,
-) -> Json<Value> {
+) -> ApiResult {
     let pid = q.get("project_id").map(String::as_str);
     let root = state.project_root(pid);
-    let cmds = list_commands(&state.db.data_dir, root.as_deref());
-    Json(json!({ "commands": cmds }))
+    let mut cmds = list_commands(&state.db.data_dir, root.as_deref());
+    plugins::append_commands(&state.db, &normalize_project_id(pid), &mut cmds)
+        .map_err(plugin_error)?;
+    Ok(Json(json!({ "commands": cmds })))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExecuteCommandReq {
     input: String,
+    #[serde(default)]
+    shell_confirmed: bool,
+    composer_shield: Option<String>,
     project_id: Option<String>,
     thread_id: Option<String>,
     worktree: Option<String>,
@@ -2224,7 +2695,18 @@ async fn post_execute_command(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ExecuteCommandReq>,
 ) -> ApiResult {
+    if let Some((name, args)) = req.input.trim().split_once(char::is_whitespace)
+        && name.eq_ignore_ascii_case("/agents")
+    {
+        return agent_commands::execute(state, &req, args.trim()).await;
+    }
     let root = state.project_root(req.project_id.as_deref());
+    if normalize_project_id(req.project_id.as_deref()) != "default" && root.is_none() {
+        return Err(ApiError::conflict(
+            "scope_changed",
+            "Reopen this project before running a command.",
+        ));
+    }
     let ctx = CommandContext {
         db: &state.db,
         settings: &state.settings,
@@ -2236,9 +2718,22 @@ async fn post_execute_command(
         thread_id: req.thread_id.as_deref(),
         worktree: req.worktree.as_deref(),
     };
-    let result = execute_command(&ctx, &req.input)
-        .await
-        .map_err(|e| ApiError::bad_request("command_error", e))?;
+    let result = vectocode_core::commands::execute_command_with_shell_consent(
+        &ctx,
+        &req.input,
+        req.shell_confirmed,
+        req.composer_shield.as_deref(),
+    )
+    .await
+    .map_err(|e| ApiError::bad_request("command_error", e))?;
+    if result.kind == "schedule_paused"
+        && let Some(id) = result.data["id"].as_str()
+    {
+        state.schedule_sessions.stop(id).await;
+    }
+    if result.kind == "review_requested" {
+        state.broadcast(json!({ "type": "triage.updated", "projectId": req.project_id }));
+    }
     Ok(Json(serde_json::to_value(result).unwrap_or_default()))
 }
 
@@ -2287,6 +2782,13 @@ async fn put_settings_scope(
         root.as_deref(),
         &req.values,
     )?;
+    vectocode_core::connector_grants::record_choice(
+        &state.db,
+        &scope,
+        req.project_id.as_deref(),
+        &req.values,
+    )
+    .map_err(ApiError::internal)?;
     if let Some(ka) = resolved.effective["keepAwake"].as_bool() {
         let _ = state.keep_awake.set_enabled(ka);
     }
@@ -2398,13 +2900,16 @@ struct PutMcpReq {
     mcp_servers: Value,
 }
 
-async fn put_ext_mcp(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<PutMcpReq>,
-) -> ApiResult {
+async fn put_ext_mcp(State(state): State<Arc<AppState>>, Json(req): Json<PutMcpReq>) -> ApiResult {
     let root = state.project_root(req.project_id.as_deref());
-    save_mcp_config(&state.db.data_dir, &req.scope, root.as_deref(), req.mcp_servers)
-        .map_err(|e| ApiError::bad_request("mcp_error", e))?;
+    vectocode_core::connector_grants::replace(
+        &state.db,
+        root.as_deref(),
+        req.project_id.as_deref(),
+        &req.scope,
+        req.mcp_servers,
+    )
+    .map_err(|e| ApiError::bad_request("mcp_error", e))?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -2492,8 +2997,13 @@ async fn put_ext_rules(
     Json(req): Json<PutRuleReq>,
 ) -> ApiResult {
     let root = state.project_root(req.project_id.as_deref());
-    save_rule(&state.db.data_dir, root.as_deref(), &req.source, &req.content)
-        .map_err(|e| ApiError::bad_request("rule_error", e))?;
+    save_rule(
+        &state.db.data_dir,
+        root.as_deref(),
+        &req.source,
+        &req.content,
+    )
+    .map_err(|e| ApiError::bad_request("rule_error", e))?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -2559,10 +3069,7 @@ struct PutHooksReq {
     hooks: Option<Value>,
 }
 
-async fn put_hooks(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<PutHooksReq>,
-) -> ApiResult {
+async fn put_hooks(State(state): State<Arc<AppState>>, Json(req): Json<PutHooksReq>) -> ApiResult {
     let root = state.project_root(req.project_id.as_deref());
     let mut hooks_patch = serde_json::Map::new();
     if let Some(d) = req.disable_all_hooks {
@@ -2596,11 +3103,13 @@ async fn post_hooks_test(
     Json(req): Json<TestHookReq>,
 ) -> ApiResult {
     let root = state.project_root(req.project_id.as_deref());
-    let cwd = root
-        .as_deref()
-        .and_then(|r| resolve_worktree_path(r, req.worktree.as_deref()).ok())
-        .or_else(|| root.clone())
-        .unwrap_or_else(|| general_workspace_dir(&state.db.data_dir));
+    let cwd = execution_dir(
+        &state.db.data_dir,
+        req.project_id.as_deref(),
+        root.as_deref(),
+        req.worktree.as_deref(),
+    )
+    .map_err(|err| ApiError::conflict("workspace_unavailable", err.to_string()))?;
     let mut env_vars: Vec<(String, String)> = state
         .settings
         .env_with_provenance(root.as_deref())
@@ -2635,7 +3144,9 @@ async fn post_hooks_review(
     Json(req): Json<ReviewHookReq>,
 ) -> ApiResult {
     let root = state.project_root(req.project_id.as_deref());
-    let resolved = state.settings.resolve(req.project_id.as_deref(), root.as_deref());
+    let resolved = state
+        .settings
+        .resolve(req.project_id.as_deref(), root.as_deref());
 
     // Check explicit permissions.deny first
     let deny_rules: Vec<String> = resolved.effective["permissions"]["deny"]
@@ -2649,7 +3160,9 @@ async fn post_hooks_review(
         .unwrap_or_default();
     let input_str = req.tool_input.to_string();
     for rule in &deny_rules {
-        if rule.contains(".env") && input_str.contains(".env") && !input_str.contains(".env.example")
+        if rule.contains(".env")
+            && input_str.contains(".env")
+            && !input_str.contains(".env.example")
         {
             return Ok(Json(json!({
                 "decision": "deny",
@@ -2669,11 +3182,13 @@ async fn post_hooks_review(
             "PreToolUse"
         };
         let hooks = parse_hook_definitions(&resolved.effective["hooks"][event_key]);
-        let cwd = root
-            .as_deref()
-            .and_then(|r| resolve_worktree_path(r, req.worktree.as_deref()).ok())
-            .or_else(|| root.clone())
-            .unwrap_or_else(|| general_workspace_dir(&state.db.data_dir));
+        let cwd = execution_dir(
+            &state.db.data_dir,
+            req.project_id.as_deref(),
+            root.as_deref(),
+            req.worktree.as_deref(),
+        )
+        .map_err(|err| ApiError::conflict("workspace_unavailable", err.to_string()))?;
         let mut env_vars = vec![
             ("VECTOCODE_TOOL_NAME".to_string(), req.tool_name.clone()),
             ("VECTOCODE_TOOL_INPUT".to_string(), input_str),
@@ -2722,7 +3237,10 @@ async fn get_schedules(
     let pid = q.get("project_id").map(String::as_str);
     let schedules =
         list_schedules(&state.db, pid).map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(Json(json!({ "schedules": schedules })))
+    let activity = state.schedule_sessions.activity(&state, &schedules).await?;
+    Ok(Json(
+        json!({ "schedules": schedules, "activity": activity }),
+    ))
 }
 
 async fn post_schedule(
@@ -2738,6 +3256,7 @@ async fn patch_schedule(
     UrlPath(id): UrlPath<String>,
     Json(req): Json<PatchScheduleInput>,
 ) -> ApiResult {
+    state.schedule_sessions.stop(&id).await;
     let schedule = update_schedule(&state.db, &id, req)?;
     Ok(Json(json!({ "schedule": schedule })))
 }
@@ -2746,6 +3265,7 @@ async fn delete_schedule_handler(
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
 ) -> ApiResult {
+    state.schedule_sessions.stop(&id).await;
     let _ = delete_schedule(&state.db, &id).map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(Json(json!({ "ok": true, "id": id })))
 }
@@ -2754,7 +3274,10 @@ async fn get_artifacts(
     State(state): State<Arc<AppState>>,
     Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult {
-    let pid = q.get("project_id").map(String::as_str).filter(|s| !s.is_empty());
+    let pid = q
+        .get("project_id")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty());
     let artifacts = state
         .db
         .with(|c| {
@@ -2820,7 +3343,12 @@ async fn post_artifact(
     Json(req): Json<CreateArtifactReq>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let pid = normalize_project_id(req.project_id.as_deref());
-    let tid = req.thread_id.as_deref().map(str::trim).unwrap_or("").to_string();
+    let tid = req
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
     let id = format!("art_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let now = now_ms();
     let masked = state.vault.masker().mask(&req.content);
@@ -2939,6 +3467,9 @@ async fn post_review_comments_send_batch(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArtifactDecisionReq {
+    #[serde(default)]
+    expected_version: i64,
+    expected_status: Option<String>,
     decision: String,
     #[serde(default)]
     note: String,
@@ -2956,12 +3487,17 @@ async fn post_artifact_decision(
         &id,
         &req.decision,
         &req.note,
-        req.thread_id.as_deref(),
+        DecisionTarget {
+            thread_id: req.thread_id.as_deref(),
+            expected_version: req.expected_version,
+            expected_status: req.expected_status.as_deref(),
+        },
         &masker,
     )?;
     state.broadcast(json!({
         "type": "artifact.updated",
         "artifactId": id,
+        "version": decision.version,
         "status": decision.decision
     }));
     if !decision.thread_id.is_empty() {
@@ -2990,7 +3526,10 @@ async fn get_artifact_raw(
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
     let Some((kind, content)) = found else {
-        return Err(ApiError::not_found("artifact_not_found", "Artifact not found."));
+        return Err(ApiError::not_found(
+            "artifact_not_found",
+            "Artifact not found.",
+        ));
     };
     let masker = state.vault.masker();
     let (content_type, body) = render_raw_artifact(&kind, &content, &masker);
@@ -3023,7 +3562,9 @@ async fn post_preview_validate_url(
     Json(req): Json<ValidatePreviewUrlReq>,
 ) -> Json<Value> {
     let root = state.project_root(req.project_id.as_deref());
-    let resolved = state.settings.resolve(req.project_id.as_deref(), root.as_deref());
+    let resolved = state
+        .settings
+        .resolve(req.project_id.as_deref(), root.as_deref());
     let validation = validate_preview_url(&req.url, &resolved.effective);
     Json(serde_json::to_value(validation).unwrap_or_default())
 }
@@ -3059,36 +3600,25 @@ async fn get_media_stream(
         .ok_or_else(|| ApiError::bad_request("missing_project_id", "project_id is required."))?;
     let wt_name = q.get("worktree").map(String::as_str).unwrap_or("main");
     let rel_raw = q.get("path").map(String::as_str).unwrap_or("");
-    let rel = rel_raw.trim().trim_start_matches('/').replace('\\', "/");
-
-    if rel.is_empty() || !is_safe_relative_path(&rel) {
-        return Err(ApiError::forbidden(
-            "forbidden_path",
-            "Path traversal outside the project folder is blocked.",
-        ));
-    }
-    if is_forbidden_secret_path(&rel) {
-        return Err(ApiError::forbidden(
-            "forbidden_path",
-            format!("Streaming secret file '{rel}' is blocked by Safety Shield."),
-        ));
-    }
-
     let root = require_project_root(&state, pid)?;
     let wt_dir = resolve_worktree_path(&root, Some(wt_name))?;
-    let full = wt_dir.join(&rel);
-    if !full.exists() || !full.is_file() {
-        return Err(ApiError::not_found("file_not_found", "Requested file was not found."));
-    }
+    let (rel, mut file) = vectocode_core::review::media::open_media(&wt_dir, rel_raw)?;
 
     let (mime, _kind) = detect_media_mime_and_kind(&rel);
-    let range_hdr = req_headers
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok());
+    let range_hdr = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
     // Text files pass through SecretMasker
     if is_text_mime(mime) {
-        let raw_bytes = std::fs::read(&full).map_err(|e| ApiError::internal(e.to_string()))?;
+        let mut raw_bytes = Vec::new();
+        file.take(64 * 1024 * 1024 + 1)
+            .read_to_end(&mut raw_bytes)
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        if raw_bytes.len() > 64 * 1024 * 1024 {
+            return Err(ApiError::bad_request(
+                "large_text",
+                "Choose a smaller text excerpt.",
+            ));
+        }
         let masked_bytes = state
             .vault
             .masker()
@@ -3101,11 +3631,12 @@ async fn get_media_stream(
     }
 
     // Binary / large media (zero upload cap: seeks straight on disk without loading full file!)
-    let total = std::fs::metadata(&full)
+    let total = file
+        .metadata()
         .map_err(|e| ApiError::internal(e.to_string()))?
         .len();
     build_stream_response(mime, total, range_hdr, |start, len| {
-        let mut f = std::fs::File::open(&full).map_err(|e| ApiError::internal(e.to_string()))?;
+        let f = &mut file;
         f.seek(SeekFrom::Start(start))
             .map_err(|e| ApiError::internal(e.to_string()))?;
         let mut buf = vec![0u8; len as usize];
@@ -3152,9 +3683,7 @@ where
             header::ACCEPT_RANGES,
             header::HeaderValue::from_static("bytes"),
         );
-        if let Ok(cr) =
-            header::HeaderValue::from_str(&format!("bytes {start}-{end}/{total_len}"))
-        {
+        if let Ok(cr) = header::HeaderValue::from_str(&format!("bytes {start}-{end}/{total_len}")) {
             headers.insert(header::CONTENT_RANGE, cr);
         }
         if let Ok(cl) = header::HeaderValue::from_str(&len.to_string()) {
@@ -3204,12 +3733,8 @@ async fn post_browser_session(
         .filter(|s| !s.is_empty() && *s != "default");
     let root = state.project_root(pid_opt);
     let resolved = state.settings.resolve(pid_opt, root.as_deref());
-    let session = launch_browser_session(
-        &state.db,
-        req,
-        &resolved.effective,
-        is_test_adapter_mode(),
-    )?;
+    let session =
+        launch_browser_session(&state.db, req, &resolved.effective, is_test_adapter_mode())?;
     if !session.save_history {
         let mut mem = state
             .memory_browser_sessions
@@ -3251,12 +3776,8 @@ struct MediaExtractReq {
     project_id: String,
     worktree: Option<String>,
     path: String,
-    #[serde(default = "default_max_frames")]
-    max_frames: usize,
-}
-
-fn default_max_frames() -> usize {
-    4
+    #[serde(flatten)]
+    options: vectocode_core::review::MediaExtractOptions,
 }
 
 async fn post_media_extract(
@@ -3267,13 +3788,8 @@ async fn post_media_extract(
     let wt_name = req.worktree.as_deref().unwrap_or("main");
     let wt_dir = resolve_worktree_path(&root, Some(wt_name))?;
     let masker = state.vault.masker();
-    let result = extract_local_media(
-        &wt_dir,
-        &state.db.data_dir,
-        &req.path,
-        req.max_frames,
-        &masker,
-    )?;
+    let result =
+        extract_local_media(&wt_dir, &state.db.data_dir, &req.path, req.options, &masker).await?;
     Ok(Json(serde_json::to_value(result).unwrap_or_default()))
 }
 
@@ -3351,16 +3867,23 @@ async fn post_voice_session_start(
 #[serde(rename_all = "camelCase")]
 struct VoiceStopReq {
     thread_id: Option<String>,
+    session_id: Option<String>,
 }
 
 async fn post_voice_session_stop(
     State(state): State<Arc<AppState>>,
     body: Option<Json<VoiceStopReq>>,
 ) -> ApiResult {
-    let tid = body.and_then(|Json(v)| v.thread_id);
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let tid = req.thread_id;
     let status = state
         .voice
-        .stop_session_async(&state.db, &state.vault, tid.as_deref())
+        .stop_session_if_current(
+            &state.db,
+            &state.vault,
+            tid.as_deref(),
+            req.session_id.as_deref(),
+        )
         .await?;
     if let Some(ref thread_id) = tid {
         state.broadcast(json!({ "type": "thread.updated", "threadId": thread_id }));
@@ -3379,10 +3902,7 @@ async fn get_voice_session_transcript(
 }
 
 async fn post_voice_barge_in(State(state): State<Arc<AppState>>) -> ApiResult {
-    let status = state
-        .voice
-        .barge_in_async(&state.db, &state.vault)
-        .await?;
+    let status = state.voice.barge_in_async(&state.db, &state.vault).await?;
     Ok(Json(serde_json::to_value(status).unwrap_or_default()))
 }
 
@@ -3403,11 +3923,101 @@ async fn post_voice_dispatch(
     Ok(Json(serde_json::to_value(res).unwrap_or_default()))
 }
 
-async fn ws_voice(
-    ws: WebSocketUpgrade,
+async fn post_voice_revision(
     State(state): State<Arc<AppState>>,
-) -> Response {
+    Json(input): Json<vectocode_core::review::board::RevisionInput>,
+) -> ApiResult {
+    let result=state.voice.revise_wireframe(&state.db,&state.settings,&state.vault,input).await?;
+    state.broadcast(json!({"type":"artifact.updated","artifactId":result["artifact"]["id"],"status":"pending"}));
+    Ok(Json(result))
+}
+
+async fn post_voice_workspace(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<vectocode_core::voice::WorkspaceVoiceControl>,
+) -> ApiResult {
+    let result = state
+        .voice
+        .control_workspace(&state.db, &state.settings, &state.vault, req)?;
+    Ok(Json(result))
+}
+
+async fn ws_voice(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> Response {
     ws.on_upgrade(move |socket| handle_voice_ws(socket, state))
+}
+
+/// Every local reply, including typed commands and summaries, has one
+/// synthesis path. A barge-in invalidates late audio and fallback speech.
+fn queue_local_voice_reply(
+    state: Arc<AppState>,
+    tx: tokio::sync::mpsc::Sender<WsMessage>,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    session: String,
+    text: String,
+) {
+    let original = generation.load(std::sync::atomic::Ordering::SeqCst);
+    tokio::spawn(async move {
+        let cfg = state.voice.load_config(&state.db);
+        if !state.voice.accepts_audio(&session)
+            || !cfg.enabled
+            || cfg.provider != "local_whisper_piper"
+        {
+            return;
+        }
+        let pcm = cfg.speak_local(&state.db.data_dir, &text).await;
+        if !state.voice.accepts_audio(&session)
+            || generation.load(std::sync::atomic::Ordering::SeqCst) != original
+        {
+            return;
+        }
+        let message = match pcm {
+            Ok(pcm) => WsMessage::Binary(pcm.into()),
+            Err(_) => WsMessage::Text(json!({
+                "type":"voice.error", "message":"Local speech is unavailable. Read the reply in your transcript."
+            }).to_string().into()),
+        };
+        let _ = tx.send(message).await;
+    });
+}
+
+// An older PCM client can omit "target". Snapshot its original call now,
+// never the chat that happens to be current when transcription finishes.
+fn socket_request(state: &AppState, session: &str, frame: &Value) -> Option<VoiceDispatchRequest> {
+    if !state.voice.owns_session(session) {
+        return None;
+    }
+    let mut req = vectocode_core::voice::session_request(&state.db, session, "").ok()??;
+    let pid = frame["projectId"].as_str();
+    let tid = frame["threadId"].as_str().filter(|s| !s.is_empty());
+    if pid.is_some() && pid != req.project_id.as_deref()
+        || tid.is_some() && tid != req.thread_id.as_deref()
+        || frame["gear"]
+            .as_str()
+            .zip(req.gear.as_deref())
+            .is_some_and(|(a, b)| a != b)
+    {
+        return None;
+    }
+    if let Some(value) = frame.get("target") {
+        let target: vectocode_core::voice::VoiceTurnTarget =
+            serde_json::from_value(value.clone()).ok()?;
+        if target.session_id != session {
+            return None;
+        }
+        req.target = Some(target);
+    }
+    if let Some(id) = frame["triageItemId"].as_str() {
+        // Decisions always need an explicit current chat selected in the UI.
+        if pid.is_none() || tid.is_none() {
+            return None;
+        }
+        req.triage_item_id = Some(id.into());
+        req.review_token = frame["reviewToken"].as_str().map(str::to_string);
+    }
+    if req.gear.is_none() {
+        req.gear = frame["gear"].as_str().map(str::to_string);
+    }
+    Some(req)
 }
 
 async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
@@ -3420,6 +4030,7 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
             json!({
                 "type": "voice.state",
                 "sessionState": initial.state.session_state,
+                "sessionId": initial.state.session_id,
                 "active": initial.state.active,
                 "bargeInCount": initial.state.barge_in_count
             })
@@ -3441,68 +4052,118 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
         ))
         .await;
 
+    let Some(session) = initial
+        .state
+        .session_id
+        .clone()
+        .filter(|sid| state.voice.owns_session(sid))
+    else {
+        let _ = sender.send(WsMessage::Close(None)).await;
+        return;
+    };
     let (direct_tx, mut direct_rx) = tokio::sync::mpsc::channel::<WsMessage>(64);
 
     // Attempt to connect real outbound cloud Realtime WS bridge when configured
     let (up_tx, mut up_rx) = tokio::sync::mpsc::channel::<UpstreamVoiceOut>(64);
-    let cfg_now = state.voice.load_config(&state.db);
-    let upstream: Option<RealtimeUpstreamBridge> = if cfg_now.provider != "local_whisper_piper" {
-        match RealtimeUpstreamBridge::connect(&cfg_now, &state.vault, up_tx).await {
-            Ok(bridge) => Some(bridge),
-            Err(err_msg) => {
-                let _ = direct_tx
-                    .send(WsMessage::Text(
-                        json!({ "type": "voice.error", "message": err_msg })
-                            .to_string()
-                            .into(),
-                    ))
-                    .await;
-                None
+    let mut cfg_now = state.voice.load_config(&state.db);
+    if !cfg_now.enabled
+        || cfg_now.provider != initial.config.provider
+        || !state.voice.owns_session(&session)
+    {
+        return;
+    }
+    if let Some(speaker) = initial.state.active_speaker {
+        // Reconnecting a socket must not cut an existing realtime call over to
+        // the saved speaker for the next call.
+        cfg_now.speaker = speaker;
+    }
+    let mut upstream: Option<RealtimeUpstreamBridge> =
+        if state.voice.accepts_audio(&session) && cfg_now.provider != "local_whisper_piper" {
+            match RealtimeUpstreamBridge::connect(&cfg_now, &state.vault, up_tx).await {
+                Ok(bridge) => Some(bridge),
+                Err(err_msg) => {
+                    let _ = direct_tx
+                        .send(WsMessage::Text(
+                            json!({ "type": "voice.error", "message": err_msg })
+                                .to_string()
+                                .into(),
+                        ))
+                        .await;
+                    None
+                }
             }
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
 
     let state_up = state.clone();
+    let upstream_session = session.clone();
     let direct_up_tx = direct_tx.clone();
     let up_forward_task = tokio::spawn(async move {
         while let Some(ev) = up_rx.recv().await {
+            if !state_up.voice.accepts_audio(&upstream_session) {
+                break;
+            }
             match ev {
                 UpstreamVoiceOut::AudioPcm(pcm) => {
                     let _ = direct_up_tx.send(WsMessage::Binary(pcm.into())).await;
                 }
                 UpstreamVoiceOut::Transcript(text) => {
-                    state_up
-                        .voice
-                        .record_realtime_turn(&state_up.db, &state_up.vault, "user", &text);
+                    let action = vectocode_core::voice::realtime_request(
+                        &state_up.db,
+                        &upstream_session,
+                        &text,
+                    );
+                    let mut payload = match action {
+                        Ok(Some(req)) => match state_up
+                            .voice
+                            .dispatch_intent(&state_up.db, &state_up.settings, &state_up.vault, req)
+                            .await
+                        {
+                            Ok(rep) => {
+                                let mut value = json!(rep);
+                                value["type"] = json!("voice.dispatch");
+                                value
+                            }
+                            Err(error) => {
+                                json!({"type":"voice.error", "message":state_up.vault.masker().mask(&error.to_string())})
+                            }
+                        },
+                        Ok(None) => {
+                            let Some((id, at)) = state_up.voice.record_realtime_turn(
+                                &state_up.db,
+                                &state_up.vault,
+                                "user",
+                                &text,
+                                &upstream_session,
+                            ) else {
+                                continue;
+                            };
+                            json!({"type":"voice.transcript", "text":text, "turnId":id, "createdAt":at})
+                        }
+                        Err(_) => {
+                            json!({"type":"voice.error","message":"Could not validate the workspace target."})
+                        }
+                    };
+                    payload["sessionId"] = json!(upstream_session);
                     let _ = direct_up_tx
-                        .send(WsMessage::Text(
-                            json!({ "type": "voice.transcript", "text": text })
-                                .to_string()
-                                .into(),
-                        ))
+                        .send(WsMessage::Text(payload.to_string().into()))
                         .await;
                 }
                 UpstreamVoiceOut::ReplyText(text) => {
-                    state_up.voice.record_realtime_turn(
+                    let Some((id, at)) = state_up.voice.record_realtime_turn(
                         &state_up.db,
                         &state_up.vault,
                         "assistant",
                         &text,
-                    );
-                    let _ = direct_up_tx
-                        .send(WsMessage::Text(
-                            json!({
-                                "type": "voice.reply",
-                                "action": "realtime_reply",
-                                "text": text,
-                                "threadId": null
-                            })
-                            .to_string()
-                            .into(),
-                        ))
-                        .await;
+                        &upstream_session,
+                    ) else {
+                        continue;
+                    };
+                    let _ = direct_up_tx.send(WsMessage::Text(json!({
+                        "type":"voice.reply", "action":"realtime_reply", "text":text,
+                        "sessionId":upstream_session, "threadId":null,"turnId":id,"createdAt":at,
+                    }).to_string().into())).await;
                 }
                 UpstreamVoiceOut::BargeInAck => {
                     let _ = direct_up_tx
@@ -3530,11 +4191,34 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
         }
     });
 
-    let send_task = tokio::spawn(async move {
+    let tts_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let voice_gen = tts_gen.clone();
+    let voice_server = state.clone();
+    let browser_tx = direct_tx.clone();
+    let local_audio = initial.config.provider == "local_whisper_piper" && initial.state.active;
+    let send_session = session.clone();
+    let mut send_task = tokio::spawn(async move {
         loop {
             tokio::select! {
                 ev = rx.recv() => match ev {
                     Ok(v) => {
+                        if !voice_server.voice.owns_session(&send_session) {
+                            let _=sender.send(WsMessage::Close(None)).await;
+                            break;
+                        }
+                        if v["sessionId"].as_str().is_some_and(|sid|sid!=send_session){continue;}
+                        if !voice_server.voice.accepts_audio(&send_session){continue;}
+                        if v["type"]=="voice.state" && v["sessionState"]=="interrupted" {
+                            voice_gen.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+                        }
+                        if v["type"] == "voice.tts_audio" && local_audio {
+                            if v["sessionId"].as_str() == Some(&send_session)
+                                && let Some(text) = v["text"].as_str()
+                            {
+                                queue_local_voice_reply(voice_server.clone(), browser_tx.clone(), voice_gen.clone(),send_session.clone(), text.into());
+                            }
+                            continue;
+                        }
                         if sender.send(WsMessage::Text(v.to_string().into())).await.is_err() {
                             break;
                         }
@@ -3544,6 +4228,8 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
                 },
                 direct = direct_rx.recv() => match direct {
                     Some(msg) => {
+                        if !voice_server.voice.owns_session(&send_session){break;}
+                        if !voice_server.voice.accepts_audio(&send_session) && !matches!(&msg,WsMessage::Text(s) if s.contains("\"voice.review_note\"")) {continue;}
                         if sender.send(msg).await.is_err() {
                             break;
                         }
@@ -3556,17 +4242,28 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
 
     let mut pcm_buf: Vec<u8> = Vec::new();
     let mut pcm_sample_rate: u32 = 16_000;
-    let mut active_project: Option<String> = None;
-    let mut active_thread: Option<String> = None;
-    let tts_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
-
-    while let Some(Ok(msg)) = receiver.next().await {
+    loop {
+        let Some(Ok(msg)) = tokio::select!(
+            frame=receiver.next()=>frame,
+            _=&mut send_task=>None,
+        ) else {
+            break;
+        };
+        if !state.voice.owns_session(&session) {
+            break;
+        }
         match msg {
             WsMessage::Binary(bin) => {
+                if !state.voice.accepts_audio(&session) {
+                    continue;
+                }
                 if let Some(ref up) = upstream {
                     up.append_pcm(bin.to_vec(), pcm_sample_rate).await;
-                } else if pcm_buf.len() < 4 * 1024 * 1024 {
+                } else if local_audio && pcm_buf.len() + bin.len() <= 4 * 1024 * 1024 {
                     pcm_buf.extend_from_slice(&bin);
+                } else if local_audio {
+                    let _=direct_tx.send(WsMessage::Text(json!({"type":"voice.error","message":"That recording is too long. Try a shorter request."}).to_string().into())).await;
+                    break;
                 }
             }
             WsMessage::Text(txt) => {
@@ -3581,28 +4278,55 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
                     continue;
                 };
                 match v["type"].as_str() {
+                    Some(
+                        action @ ("review_note_start" | "review_note_end" | "review_note_cancel"),
+                    ) => {
+                        let id = v["requestId"].as_str().unwrap_or_default();
+                        let phase = if v["sessionId"] == session {
+                            state
+                                .voice
+                                .review_note(&session, id, action)
+                                .unwrap_or("error")
+                        } else {
+                            "error"
+                        };
+                        if phase == "ready" {
+                            pcm_buf.clear();
+                            tts_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            // A provider can deliver a delayed transcript after interruption.
+                            // End the old bridge and create a fresh one only on reconnection.
+                            up_forward_task.abort();
+                            if let Some(up) = upstream.take() {
+                                up.close().await;
+                            }
+                        }
+                        let _=direct_tx.send(WsMessage::Text(json!({"type":"voice.review_note",
+                            "sessionId":session,"requestId":id.chars().take(96).collect::<String>(),"phase":phase})
+                            .to_string().into())).await;
+                    }
+                    _ if !state.voice.accepts_audio(&session) => continue,
                     Some("ping") => {
                         let _ = direct_tx
-                            .send(WsMessage::Text(json!({ "type": "pong" }).to_string().into()))
+                            .send(WsMessage::Text(
+                                json!({ "type": "pong" }).to_string().into(),
+                            ))
                             .await;
                     }
                     Some("audio_pcm") => {
                         if let Some(sr) = v["sampleRate"].as_u64() {
                             pcm_sample_rate = (sr as u32).clamp(8_000, 48_000);
                         }
-                        if let Some(pid) = v["projectId"].as_str() {
-                            active_project = Some(pid.to_string());
-                        }
-                        if let Some(tid) = v["threadId"].as_str() {
-                            active_thread = Some(tid.to_string());
-                        }
                         if let Some(b64) = v["dataBase64"].as_str()
                             && let Ok(bytes) = B64.decode(b64.trim())
                         {
                             if let Some(ref up) = upstream {
                                 up.append_pcm(bytes, pcm_sample_rate).await;
-                            } else if pcm_buf.len() < 4 * 1024 * 1024 {
+                            } else if local_audio && pcm_buf.len() + bytes.len() <= 4 * 1024 * 1024
+                            {
                                 pcm_buf.extend_from_slice(&bytes);
+                            } else if local_audio {
+                                let _=direct_tx.send(WsMessage::Text(json!({"type":"voice.error","message":"That recording is too long. Try a shorter request."}).to_string().into())).await;
+                                break;
                             }
                         }
                     }
@@ -3616,33 +4340,32 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
                             let tx_c = direct_tx.clone();
                             let gen_c = tts_gen.clone();
                             let my_gen = gen_c.load(std::sync::atomic::Ordering::SeqCst);
-                            let pid_opt = v["projectId"]
-                                .as_str()
-                                .map(str::to_string)
-                                .or_else(|| active_project.clone());
-                            let tid_opt = v["threadId"]
-                                .as_str()
-                                .map(str::to_string)
-                                .or_else(|| active_thread.clone());
-                            let gear_opt = v["gear"].as_str().map(str::to_string);
+                            let Some(mut req) = socket_request(&state, &session, &v) else {
+                                let _=direct_tx.send(WsMessage::Text(json!({"type":"voice.error","message":"The voice destination changed. Return to its original chat."}).to_string().into())).await;
+                                continue;
+                            };
+                            let session_c = session.clone();
                             tokio::spawn(async move {
                                 let cfg = state_c.voice.load_config(&state_c.db);
                                 let masker = state_c.vault.masker();
-                                match transcribe_local_whisper(&cfg.local_whisper_url, wav, &masker)
+                                if !state_c.voice.accepts_audio(&session_c)
+                                    || cfg.provider != "local_whisper_piper"
+                                    || !cfg.enabled
+                                {
+                                    return;
+                                }
+                                match cfg
+                                    .transcribe_local(&state_c.db.data_dir, wav, &masker)
                                     .await
                                 {
                                     Ok(transcript) if !transcript.trim().is_empty() => {
-                                        if gen_c.load(std::sync::atomic::Ordering::SeqCst) != my_gen
+                                        if !state_c.voice.accepts_audio(&session_c)
+                                            || gen_c.load(std::sync::atomic::Ordering::SeqCst)
+                                                != my_gen
                                         {
                                             return;
                                         }
-                                        let req = VoiceDispatchRequest {
-                                            project_id: pid_opt,
-                                            thread_id: tid_opt,
-                                            transcript,
-                                            gear: gear_opt,
-                                            require_confirm_on_external: true,
-                                        };
+                                        req.transcript = transcript;
                                         match state_c
                                             .voice
                                             .dispatch_intent(
@@ -3679,28 +4402,6 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
                                                         payload.to_string().into(),
                                                     ))
                                                     .await;
-                                                if gen_c.load(std::sync::atomic::Ordering::SeqCst)
-                                                    != my_gen
-                                                {
-                                                    return;
-                                                }
-                                                if let Some(pcm24k) = synthesize_local_piper(
-                                                    &cfg.local_piper_url,
-                                                    &rep.spoken_response,
-                                                    cfg.speed,
-                                                )
-                                                .await
-                                                {
-                                                    if gen_c
-                                                        .load(std::sync::atomic::Ordering::SeqCst)
-                                                        != my_gen
-                                                    {
-                                                        return;
-                                                    }
-                                                    let _ = tx_c
-                                                        .send(WsMessage::Binary(pcm24k.into()))
-                                                        .await;
-                                                }
                                             }
                                             Err(e) => {
                                                 let _ = tx_c
@@ -3766,56 +4467,41 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
                                 .into(),
                             ))
                             .await;
-                        let state_c = state.clone();
-                        let tx_c = direct_tx.clone();
-                        let gen_c = tts_gen.clone();
-                        let my_gen = gen_c.load(std::sync::atomic::Ordering::SeqCst);
-                        let summary_text = snap.spoken_summary;
-                        tokio::spawn(async move {
-                            let cfg = state_c.voice.load_config(&state_c.db);
-                            if let Some(pcm24k) = synthesize_local_piper(
-                                &cfg.local_piper_url,
-                                &summary_text,
-                                cfg.speed,
-                            )
-                            .await
-                            {
-                                if gen_c.load(std::sync::atomic::Ordering::SeqCst) != my_gen {
-                                    return;
-                                }
-                                let _ = tx_c.send(WsMessage::Binary(pcm24k.into())).await;
-                            } else if gen_c.load(std::sync::atomic::Ordering::SeqCst) == my_gen {
-                                let _ = tx_c
-                                    .send(WsMessage::Text(
-                                        json!({
-                                            "type": "voice.tts_audio",
-                                            "mode": "browser",
-                                            "text": summary_text,
-                                            "mime": "audio/wav",
-                                            "audioBase64": null
-                                        })
-                                        .to_string()
-                                        .into(),
-                                    ))
-                                    .await;
-                            }
-                        });
+                        if local_audio {
+                            queue_local_voice_reply(
+                                state.clone(),
+                                direct_tx.clone(),
+                                tts_gen.clone(),
+                                session.clone(),
+                                snap.spoken_summary,
+                            );
+                        } else {
+                            let _ = direct_tx.send(WsMessage::Text(json!({
+                                "type":"voice.tts_audio", "mode":"browser", "text":snap.spoken_summary,
+                                "mime":"audio/wav", "audioBase64":null
+                            }).to_string().into())).await;
+                        }
                     }
                     Some("audio_transcript") => {
-                        let text = v["text"].as_str().unwrap_or("").to_string();
-                        let req = VoiceDispatchRequest {
-                            project_id: v["projectId"].as_str().map(str::to_string),
-                            thread_id: v["threadId"].as_str().map(str::to_string),
-                            transcript: text,
-                            gear: v["gear"].as_str().map(str::to_string),
-                            require_confirm_on_external: true,
+                        if v["interim"] == true || v["final"] == false {
+                            continue;
+                        }
+                        let Some(mut req) = socket_request(&state, &session, &v) else {
+                            let _=direct_tx.send(WsMessage::Text(json!({"type":"voice.error","message":"The voice destination changed. Return to its original chat."}).to_string().into())).await;
+                            continue;
                         };
+                        req.transcript = v["text"].as_str().unwrap_or_default().into();
                         let state_c = state.clone();
                         let tx_c = direct_tx.clone();
                         tokio::spawn(async move {
                             match state_c
                                 .voice
-                                .dispatch_intent(&state_c.db, &state_c.settings, &state_c.vault, req)
+                                .dispatch_intent(
+                                    &state_c.db,
+                                    &state_c.settings,
+                                    &state_c.vault,
+                                    req,
+                                )
                                 .await
                             {
                                 Ok(rep) => {
@@ -3862,6 +4548,7 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
             _ => {}
         }
     }
+    tts_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if let Some(up) = upstream {
         up.close().await;
     }
@@ -3893,9 +4580,7 @@ async fn post_desktop_focus(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let provided = body
-        .and_then(|Json(v)| v.token)
-        .unwrap_or_default();
+    let provided = body.and_then(|Json(v)| v.token).unwrap_or_default();
     match expected {
         Some(exp) if !exp.is_empty() && exp == provided => {
             let _ = state.desktop_focus_tx.send(());
@@ -3913,19 +4598,108 @@ async fn post_desktop_focus(
 #[serde(rename_all = "camelCase")]
 struct TranscribeReq {
     wav_base64: String,
+    #[serde(default)]
+    local_only: bool,
+    #[serde(default)]
+    allow_cloud: bool,
+    #[serde(default)]
+    built_in: bool,
+}
+
+#[derive(Deserialize)]
+struct VoiceSource {
+    engine: Option<String>,
 }
 
 async fn post_voice_transcribe(
     State(state): State<Arc<AppState>>,
+    Query(source): Query<VoiceSource>,
     Json(req): Json<TranscribeReq>,
 ) -> ApiResult {
     let bytes = B64
         .decode(req.wav_base64.trim())
         .map_err(|_| ApiError::bad_request("invalid_audio", "Invalid audio recording."))?;
-    let transcript = transcribe_wav(&state.db, &state.vault, bytes)
+    if bytes.len() <= 44 || bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
+        return Err(ApiError::bad_request(
+            "invalid_audio",
+            "Record a valid WAV clip before transcribing.",
+        ));
+    }
+    let mut cfg = state.voice.load_config(&state.db);
+    let explicit = source.engine.is_some() || req.built_in;
+    match source.engine.as_deref() {
+        Some("whisper" | "built_in") => cfg.local_voice_source = "built_in".into(),
+        Some("http" | "local") if !req.built_in => cfg.local_voice_source = "http".into(),
+        None if req.built_in => cfg.local_voice_source = "built_in".into(),
+        None => {}
+        _ => {
+            return Err(ApiError::bad_request(
+                "speech_source",
+                "Choose one speech engine.",
+            ));
+        }
+    }
+    let text = if explicit
+        || req.local_only
+        || !req.allow_cloud
+        || cfg.local_only_dictation
+        || cfg.provider == "local_whisper_piper"
+    {
+        cfg.transcribe_local(&state.db.data_dir, bytes, &state.vault.masker())
+            .await
+    } else {
+        transcribe_wav(&state.db, &state.vault, bytes).await
+    }
+    .map_err(|msg| {
+        ApiError::service_unavailable("stt_unavailable", state.vault.masker().mask(&msg))
+    })?;
+    Ok(Json(json!({ "text": text })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SynthesizeReq {
+    text: String,
+    engine: Option<String>,
+    #[serde(default)]
+    built_in: bool,
+}
+
+async fn post_voice_synthesize(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<SynthesizeReq>,
+) -> ApiResult {
+    let mut cfg = state.voice.load_config(&state.db);
+    match req.engine.as_deref() {
+        Some("built_in") => cfg.local_voice_source = "built_in".into(),
+        Some("http") if !req.built_in => cfg.local_voice_source = "http".into(),
+        None if req.built_in => cfg.local_voice_source = "built_in".into(),
+        None => {}
+        _ => {
+            return Err(ApiError::bad_request(
+                "speech_source",
+                "Choose one local speaker.",
+            ));
+        }
+    }
+    let text = state.vault.masker().mask(req.text.trim());
+    if text.is_empty() || text.chars().count() > 1200 {
+        return Err(ApiError::bad_request(
+            "speech_text",
+            "Use between one and 1,200 characters for local playback.",
+        ));
+    }
+    let pcm = cfg
+        .speak_local(&state.db.data_dir, &text)
         .await
-        .map_err(|msg| ApiError::service_unavailable("stt_unavailable", msg))?;
-    Ok(Json(json!({ "text": transcript })))
+        .map_err(|msg| {
+            ApiError::service_unavailable("local_speaker", state.vault.masker().mask(&msg))
+        })?;
+    Ok(Json(json!({
+        "engine": if cfg.kokoro() { "kokoro" } else { "piper" },
+        "speaker": cfg.local_speaker(),
+        "wavBase64": B64.encode(pcm16_to_wav(&pcm, 24_000))
+    })))
 }
 
 #[derive(Deserialize, Default)]
@@ -4078,13 +4852,21 @@ async fn post_companion_revoke(
     Ok(Json(json!({ "ok": true, "revokedCount": revoked_count })))
 }
 
-fn require_companion_auth(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+fn require_companion_auth(
+    state: &AppState,
+    headers: &HeaderMap,
+    allow_read_only_code: bool,
+) -> Result<(), ApiError> {
     let auth = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
-    let code = headers
-        .get("x-companion-code")
-        .and_then(|v| v.to_str().ok());
+    let code = if allow_read_only_code {
+        headers
+            .get("x-companion-code")
+            .and_then(|v| v.to_str().ok())
+    } else {
+        None
+    };
     if verify_companion_auth(&state.db, auth, code) {
         Ok(())
     } else {
@@ -4096,7 +4878,7 @@ async fn get_companion_overview(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> ApiResult {
-    require_companion_auth(&state, &headers)?;
+    require_companion_auth(&state, &headers, true)?;
     let overview = build_companion_overview(&state.db, &state.vault).await?;
     Ok(Json(serde_json::to_value(overview).unwrap_or_default()))
 }
@@ -4104,6 +4886,9 @@ async fn get_companion_overview(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CompanionTriageActionReq {
+    review_token: Option<String>,
+    #[serde(default)]
+    expected_version: i64,
     action: String,
     #[serde(default)]
     note: String,
@@ -4119,7 +4904,7 @@ async fn post_companion_triage_action(
     UrlPath(id): UrlPath<String>,
     Json(req): Json<CompanionTriageActionReq>,
 ) -> ApiResult {
-    require_companion_auth(&state, &headers)?;
+    require_companion_auth(&state, &headers, false)?;
     let masker = state.vault.masker();
     let is_artifact = req.kind.as_deref() == Some("artifact") || id.starts_with("art_");
     if is_artifact {
@@ -4134,17 +4919,34 @@ async fn post_companion_triage_action(
             &id,
             mapped,
             &req.note,
-            req.thread_id.as_deref(),
+            DecisionTarget {
+                thread_id: req.thread_id.as_deref(),
+                expected_version: req.expected_version,
+                expected_status: Some("pending"),
+            },
             &masker,
         )?;
         state.broadcast(json!({
             "type": "artifact.updated",
             "artifactId": id,
+            "version": decision.version,
             "status": decision.decision
         }));
-        return Ok(Json(json!({ "ok": true, "item": artifact, "decision": decision })));
+        if !decision.thread_id.is_empty() {
+            state.broadcast(json!({ "type": "thread.updated", "threadId": decision.thread_id }));
+        }
+        return Ok(Json(
+            json!({ "ok": true, "item": artifact, "decision": decision }),
+        ));
     }
-    let item = apply_triage_action(&state.db, &id, &req.action, &masker.mask(&req.note))?;
+    let item = answer_pending_request(
+        &state,
+        &id,
+        &req.action,
+        &req.note,
+        false,
+        req.review_token.as_deref(),
+    )?;
     state.broadcast(json!({ "type": "triage.updated", "projectId": item.project_id }));
     Ok(Json(json!({ "ok": true, "item": item })))
 }
@@ -4161,7 +4963,7 @@ async fn post_companion_steer(
     headers: HeaderMap,
     Json(req): Json<CompanionSteerReq>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    require_companion_auth(&state, &headers)?;
+    require_companion_auth(&state, &headers, false)?;
     if load_thread_json(&state.db, &req.thread_id)?.is_none() {
         return Err(ApiError::not_found("thread_not_found", "Thread not found."));
     }
@@ -4196,11 +4998,24 @@ async fn handle_terminal_ws(
     worktree: Option<String>,
 ) {
     let root = state.project_root(project_id.as_deref());
-    let cwd = root
-        .as_deref()
-        .and_then(|r| resolve_worktree_path(r, worktree.as_deref()).ok())
-        .or_else(|| root.clone())
-        .unwrap_or_else(|| general_workspace_dir(&state.db.data_dir));
+    let cwd = match execution_dir(
+        &state.db.data_dir,
+        project_id.as_deref(),
+        root.as_deref(),
+        worktree.as_deref(),
+    ) {
+        Ok(dir) => dir,
+        Err(error) => {
+            let _ = socket
+                .send(WsMessage::Text(
+                    json!({ "type": "error", "message": error.to_string() })
+                        .to_string()
+                        .into(),
+                ))
+                .await;
+            return;
+        }
+    };
 
     let mut env_vars: Vec<(String, String)> = state
         .settings
@@ -4216,7 +5031,9 @@ async fn handle_terminal_ws(
         Err(err) => {
             let _ = socket
                 .send(WsMessage::Text(
-                    json!({ "type": "error", "message": err }).to_string().into(),
+                    json!({ "type": "error", "message": err })
+                        .to_string()
+                        .into(),
                 ))
                 .await;
             return;
@@ -4288,10 +5105,7 @@ async fn handle_terminal_ws(
     }
 }
 
-async fn ws_events(
-    ws: WebSocketUpgrade,
-    State(state): State<Arc<AppState>>,
-) -> Response {
+async fn ws_events(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> Response {
     ws.on_upgrade(move |socket| handle_events_ws(socket, state))
 }
 
@@ -4418,7 +5232,10 @@ async fn post_github_setup(
         if let Some(obj) = res.as_object_mut() {
             obj.insert(
                 "launchUrl".into(),
-                Value::String(format!("{origin}/api/github/launch?state={}", pct_enc_query(&st))),
+                Value::String(format!(
+                    "{origin}/api/github/launch?state={}",
+                    pct_enc_query(&st)
+                )),
             );
         }
     }
@@ -4462,7 +5279,9 @@ async fn get_github_created(
     let st = q.get("state").map(String::as_str).unwrap_or("");
     match github::handle_created(&state.vault, code, st).await {
         Ok(url) => Redirect::to(&url).into_response(),
-        Err(why) => Redirect::to(&format!("/?github=error&why={}", pct_enc_query(&why))).into_response(),
+        Err(why) => {
+            Redirect::to(&format!("/?github=error&why={}", pct_enc_query(&why))).into_response()
+        }
     }
 }
 
@@ -4484,7 +5303,8 @@ async fn get_github_callback(
             "Sign-in was cancelled ({})",
             err.chars().take(60).collect::<String>()
         );
-        return Redirect::to(&format!("/?github=error&why={}", pct_enc_query(&msg))).into_response();
+        return Redirect::to(&format!("/?github=error&why={}", pct_enc_query(&msg)))
+            .into_response();
     }
     let code = q.get("code").map(String::as_str).unwrap_or("");
     let st = q.get("state").map(String::as_str).unwrap_or("");
@@ -4493,7 +5313,9 @@ async fn get_github_callback(
             let _ = state.desktop_focus_tx.send(());
             Redirect::to("/?github=connected").into_response()
         }
-        Err(why) => Redirect::to(&format!("/?github=error&why={}", pct_enc_query(&why))).into_response(),
+        Err(why) => {
+            Redirect::to(&format!("/?github=error&why={}", pct_enc_query(&why))).into_response()
+        }
     }
 }
 
@@ -4514,8 +5336,7 @@ async fn get_github_repos(
 }
 
 async fn post_github_disconnect(State(state): State<Arc<AppState>>) -> ApiResult {
-    github::disconnect(&state.db, &state.vault)
-        .map_err(|m| ApiError::internal(m))?;
+    github::disconnect(&state.db, &state.vault).map_err(ApiError::internal)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -4579,19 +5400,21 @@ async fn post_github_project(
     state
         .db
         .with(|c| {
-            c.execute(
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
                 "INSERT INTO projects (id, name, path, default_branch, protected_branch, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?5)",
                 rusqlite::params![id, proj_name, norm_path, default_branch, now],
             )?;
-            c.execute(
+            tx.execute(
                 "INSERT OR REPLACE INTO github_project_links (project_id, repo, default_branch, status, error, updated_at)
                  VALUES (?1, ?2, ?3, 'ready', '', ?4)",
                 rusqlite::params![id, repo, default_branch, now],
             )?;
+            tx.commit()?;
             Ok(())
         })
-        .map_err(|e| ApiError::internal(e.to_string()))?;
+        .map_err(|_| ApiError::internal(format!("The copy is at {norm_path}. Open that folder after restoring local database access.")))?;
 
     let project = json!({
         "id": id,
@@ -4609,17 +5432,19 @@ async fn post_github_project(
 async fn get_project_github(
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult {
-    let Some(root) = state.project_root(Some(&id)) else {
-        return Err(ApiError::not_found("project_not_found", "Project not found."));
-    };
-    let ov = github::inspect_project_github(&state.db, &state.vault, &root).await;
+    let root = require_project_root(&state, &id)?;
+    let dir = resolve_worktree_path(&root, q.get("worktree").map(String::as_str))?;
+    let ov = github::inspect_project_github(&state.db, &state.vault, &dir).await;
     Ok(Json(serde_json::to_value(ov).unwrap_or_default()))
 }
 
 #[derive(Deserialize)]
 struct CreateGithubRepoReq {
     name: Option<String>,
+    worktree: Option<String>,
+    branch: Option<String>,
 }
 
 async fn post_project_github_create_repo(
@@ -4628,8 +5453,14 @@ async fn post_project_github_create_repo(
     Json(req): Json<CreateGithubRepoReq>,
 ) -> ApiResult {
     let Some(root) = state.project_root(Some(&id)) else {
-        return Err(ApiError::not_found("project_not_found", "Project not found."));
+        return Err(ApiError::not_found(
+            "project_not_found",
+            "Project not found.",
+        ));
     };
+    let dir = resolve_worktree_path(&root, req.worktree.as_deref())?;
+    github::selected_branch(&dir, req.branch.as_deref())
+        .map_err(|m| ApiError::conflict("github_checkout_changed", m))?;
     let folder_name = root
         .file_name()
         .and_then(|s| s.to_str())
@@ -4642,44 +5473,46 @@ async fn post_project_github_create_repo(
         .filter(|s| !s.is_empty())
         .unwrap_or(&folder_name)
         .to_string();
-    let res = github::create_private_repo_for_project(
-        &state.db,
-        &state.vault,
-        &id,
-        &target_name,
-        &root,
-    )
-    .await
-    .map_err(|m| ApiError::conflict("github_create_repo_failed", m))?;
+    let res =
+        github::create_private_repo_for_project(&state.db, &state.vault, &id, &target_name, &dir)
+            .await
+            .map_err(|m| ApiError::conflict("github_create_repo_failed", m))?;
     Ok(Json(res))
 }
 
-#[derive(Deserialize)]
-struct PushGithubReq {
-    branch: String,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GithubCheckout {
     worktree: Option<String>,
+    branch: Option<String>,
+    owner_repo: Option<String>,
+}
+
+impl GithubCheckout {
+    fn resolve(&self, state: &AppState, id: &str) -> Result<(PathBuf, String, String), ApiError> {
+        let root = require_project_root(state, id)?;
+        let dir = resolve_worktree_path(&root, self.worktree.as_deref())?;
+        let branch = github::selected_branch(&dir, self.branch.as_deref())
+            .map_err(|m| ApiError::conflict("github_checkout_changed", m))?;
+        let repo = github::selected_origin(&dir, self.owner_repo.as_deref())
+            .map_err(|m| ApiError::conflict("github_destination_changed", m))?;
+        Ok((dir, branch, repo))
+    }
 }
 
 async fn post_project_github_push(
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
-    Json(req): Json<PushGithubReq>,
+    Json(req): Json<GithubCheckout>,
 ) -> ApiResult {
-    let Some(root) = state.project_root(Some(&id)) else {
-        return Err(ApiError::not_found("project_not_found", "Project not found."));
-    };
-    let dir = match req.worktree.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "main") {
-        Some(wt) => resolve_worktree_path(&root, Some(wt))?,
-        None => root.clone(),
-    };
-    let ov = github::inspect_project_github(&state.db, &state.vault, &root).await;
-    let Some(repo) = ov.owner_repo else {
+    if req.branch.is_none() {
         return Err(ApiError::bad_request(
-            "not_github_repo",
-            "Project has no GitHub origin remote.",
+            "branch_required",
+            "Choose a branch to push.",
         ));
-    };
-    let branch = github::push_work_branch(&state.db, &state.vault, &dir, &repo, req.branch.trim())
+    }
+    let (dir, branch, repo) = req.resolve(&state, &id)?;
+    let branch = github::push_work_branch(&state.db, &state.vault, &dir, &repo, &branch)
         .await
         .map_err(|m| ApiError::conflict("github_push_failed", m))?;
     Ok(Json(json!({ "ok": true, "branch": branch })))
@@ -4688,21 +5521,17 @@ async fn post_project_github_push(
 async fn post_project_github_latest(
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
+    request: Option<Json<GithubCheckout>>,
 ) -> ApiResult {
-    let Some(root) = state.project_root(Some(&id)) else {
-        return Err(ApiError::not_found("project_not_found", "Project not found."));
-    };
-    let ov = github::inspect_project_github(&state.db, &state.vault, &root).await;
-    let Some(repo) = ov.owner_repo else {
-        return Err(ApiError::bad_request(
-            "not_github_repo",
-            "Project has no GitHub origin remote.",
-        ));
-    };
-    let msg = github::fetch_latest_main(&state.db, &state.vault, &root, &repo)
+    let req = request.map(|Json(value)| value).unwrap_or_default();
+    let (dir, branch, repo) = req.resolve(&state, &id)?;
+    vectocode_core::git::ensure_checkout_idle(&state.db, &id, &dir)?;
+    let msg = github::fetch_latest_branch(&state.db, &state.vault, &dir, &repo, &branch)
         .await
         .map_err(|m| ApiError::conflict("github_fetch_failed", m))?;
-    Ok(Json(json!({ "ok": true, "message": msg })))
+    Ok(Json(
+        json!({ "ok": true, "branch": branch, "message": msg }),
+    ))
 }
 
 async fn post_project_github_pr(
@@ -4711,7 +5540,10 @@ async fn post_project_github_pr(
     Json(req): Json<github::CreatePrRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let Some(root) = state.project_root(Some(&id)) else {
-        return Err(ApiError::not_found("project_not_found", "Project not found."));
+        return Err(ApiError::not_found(
+            "project_not_found",
+            "Project not found.",
+        ));
     };
     let resolved = state.settings.resolve(Some(&id), Some(&root));
     let footer = if resolved.effective["gitAttribution"]["enabled"]
@@ -4724,7 +5556,8 @@ async fn post_project_github_pr(
     } else {
         None
     };
-    let pr = github::create_pull_request(&root, &state.vault, req, footer.as_deref())
+    let dir = resolve_worktree_path(&root, req.worktree.as_deref())?;
+    let pr = github::create_pull_request(&dir, &state.vault, req, footer.as_deref())
         .await
         .map_err(|m| ApiError::conflict("github_pr_failed", m))?;
     Ok((StatusCode::CREATED, Json(json!({ "pullRequest": pr }))))
@@ -4823,7 +5656,9 @@ async fn post_passwords_import(
 ) -> ApiResult {
     let raw = req.csv.or(req.text).unwrap_or_default();
     let res = passwords::import_csv(&state.vault, &state.db.data_dir, &raw)?;
-    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+    Ok(Json(
+        serde_json::to_value(res).unwrap_or_else(|_| json!({})),
+    ))
 }
 
 // =========================================================================
@@ -4868,7 +5703,9 @@ async fn post_browser_live_action(
     Json(req): Json<BrowserActionReq>,
 ) -> ApiResult {
     let res = state.live_browser.perform_action(req).await?;
-    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+    Ok(Json(
+        serde_json::to_value(res).unwrap_or_else(|_| json!({})),
+    ))
 }
 
 async fn get_browser_live_snapshot(State(state): State<Arc<AppState>>) -> ApiResult {
@@ -4909,13 +5746,12 @@ async fn post_browser_live_vault_fill(
         .live_browser
         .vault_fill(&state.vault, &entry_id, req.submit)
         .await?;
-    Ok(Json(serde_json::to_value(res).unwrap_or_else(|_| json!({}))))
+    Ok(Json(
+        serde_json::to_value(res).unwrap_or_else(|_| json!({})),
+    ))
 }
 
-async fn ws_browser(
-    ws: WebSocketUpgrade,
-    State(state): State<Arc<AppState>>,
-) -> Response {
+async fn ws_browser(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> Response {
     ws.on_upgrade(move |socket| handle_browser_ws(socket, state))
 }
 
@@ -4932,27 +5768,26 @@ async fn handle_browser_ws(socket: WebSocket, state: Arc<AppState>) {
         width: st.width,
         height: st.height,
     };
-    if let Ok(txt) = serde_json::to_string(&initial_meta) {
-        if sender.send(WsMessage::Text(txt.into())).await.is_err() {
-            return;
-        }
+    if let Ok(txt) = serde_json::to_string(&initial_meta)
+        && sender.send(WsMessage::Text(txt.into())).await.is_err()
+    {
+        return;
     }
-    if let Some(frame) = state.live_browser.latest_frame().await {
-        if let Ok(txt) = serde_json::to_string(&frame) {
-            if sender.send(WsMessage::Text(txt.into())).await.is_err() {
-                return;
-            }
-        }
+    if let Some(frame) = state.live_browser.latest_frame().await
+        && let Ok(txt) = serde_json::to_string(&frame)
+        && sender.send(WsMessage::Text(txt.into())).await.is_err()
+    {
+        return;
     }
 
     let send_task = tokio::spawn(async move {
         loop {
             match rx.recv().await {
                 Ok(ev) => {
-                    if let Ok(txt) = serde_json::to_string(&ev) {
-                        if sender.send(WsMessage::Text(txt.into())).await.is_err() {
-                            break;
-                        }
+                    if let Ok(txt) = serde_json::to_string(&ev)
+                        && sender.send(WsMessage::Text(txt.into())).await.is_err()
+                    {
+                        break;
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
@@ -5158,6 +5993,10 @@ async fn post_connector_disconnect(
 ) -> ApiResult {
     let disconnected = connectors::disconnect_connector(&state.vault, &state.db.data_dir, &id)
         .map_err(|m| ApiError::bad_request("connector_disconnect_failed", m))?;
+    if id == "mcp_builtin" {
+        vectocode_core::connector_grants::forget(&state.db, "global", None, "vectocode-tools")
+            .map_err(ApiError::internal)?;
+    }
     Ok(Json(json!({ "ok": true, "disconnected": disconnected })))
 }
 
@@ -5204,12 +6043,7 @@ async fn post_mcp_builtin(
 mod tests {
     use super::*;
 
-    async fn spawn_test_server() -> (
-        PathBuf,
-        Arc<AppState>,
-        String,
-        tokio::task::JoinHandle<()>,
-    ) {
+    async fn spawn_test_server() -> (PathBuf, Arc<AppState>, String, tokio::task::JoinHandle<()>) {
         // Safe in unit tests run with --test-threads=1
         unsafe {
             std::env::set_var("VECTOCODE_TEST_ADAPTER", "1");
@@ -5498,6 +6332,129 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connector_access_roundtrip_respects_chat_model_plan_and_fingerprint() {
+        let (dir, _state, base, server_handle) = spawn_test_server().await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let access = format!("{base}/api/extensions/access");
+        let custom = format!("{access}/custom");
+        let body = json!({
+            "name":"Blender", "scope":"global",
+            "config":{"command":"fixture-inert","args":["never-run"]}
+        });
+        let created: Value = client
+            .post(&custom)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(created["id"], "global:Blender");
+        assert_eq!(
+            client
+                .post(&custom)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let target = format!("{access}?model=codex:fixture");
+        let first: Value = client
+            .get(&target)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let entry = &first["entries"][0];
+        assert_eq!(entry["state"], "blocked");
+        assert!(!first.to_string().contains("never-run"));
+        let change = json!({
+            "id":created["id"], "scope":"global", "mode":"selected",
+            "models":["codex:fixture"], "fingerprint":entry["fingerprint"]
+        });
+        client
+            .put(&access)
+            .json(&change)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let preview: Value = client
+            .get(&target)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(preview["entries"][0]["state"], "allowed");
+        for (shield, expected) in [("Balanced", "allowed"), ("Plan", "blocked")] {
+            let thread: Value = client
+                .post(format!("{base}/api/threads"))
+                .json(&json!({"model":"codex:fixture","shieldMode":shield}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let id = thread["thread"]["id"].as_str().unwrap();
+            let url = format!("{access}?thread_id={id}&model=agy:another&provider=agy");
+            let result: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
+            assert_eq!(result["provider"], "codex");
+            assert_eq!(result["entries"][0]["state"], expected);
+            assert_eq!(
+                client
+                    .get(format!("{url}&project_id=mismatch"))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+        let remove = format!("{custom}?id=global:Blender&fingerprint=");
+        assert_eq!(
+            client
+                .delete(format!("{remove}stale"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let fingerprint = entry["fingerprint"].as_str().unwrap();
+        client
+            .delete(format!("{remove}{fingerprint}"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let empty: Value = client
+            .get(&target)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(empty["entries"], json!([]));
+        server_handle.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn vault_verify_and_delete_respect_explicit_scope() {
         let (dir, _state, base, server_handle) = spawn_test_server().await;
         let client = reqwest::Client::new();
@@ -5593,8 +6550,11 @@ mod tests {
         let ui_dir = dir.join("ui-dist");
         let assets_dir = ui_dir.join("assets");
         std::fs::create_dir_all(&assets_dir).expect("create temp ui assets dir");
-        std::fs::write(ui_dir.join("index.html"), "<!doctype html><title>VectoCode</title>")
-            .expect("write index.html");
+        std::fs::write(
+            ui_dir.join("index.html"),
+            "<!doctype html><title>VectoCode</title>",
+        )
+        .expect("write index.html");
         std::fs::write(assets_dir.join("index-test.js"), "console.log(1);")
             .expect("write asset js");
 
@@ -5610,11 +6570,7 @@ mod tests {
         });
 
         let client = reqwest::Client::new();
-        let index_res = client
-            .get(format!("{base}/"))
-            .send()
-            .await
-            .expect("GET /");
+        let index_res = client.get(format!("{base}/")).send().await.expect("GET /");
         assert_eq!(index_res.status(), StatusCode::OK);
         let index_cc = index_res
             .headers()

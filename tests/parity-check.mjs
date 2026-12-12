@@ -424,11 +424,15 @@ async function main() {
     assert.equal(afterRestart.json.effective.effort, "high");
     assert.equal(afterRestart.json.effective.env.OVERRIDE_VAR, "from_local");
 
-    // 2. All 35 slash commands + aliases + custom .vectocode/commands/*.md + !cmd + @file + steer
-    logStep("2/7 Executing all 35 slash commands, aliases, custom commands, !cmd, @file, and mid-run steer...");
+    // 2. All 36 slash commands + aliases + custom .vectocode/commands/*.md + !cmd + @file + steer
+    logStep("2/7 Executing all 36 slash commands, aliases, custom commands, !cmd, @file, and mid-run steer...");
     const cmdListRes = await apiJson(baseUrl, "GET", `/api/commands?project_id=${projectId}`);
     assert.equal(cmdListRes.status, 200);
     const registeredNames = new Set((cmdListRes.json.commands || []).map((c) => c.name));
+    assert.equal(schema.slashCommands.length, 36);
+    assert.equal(cmdListRes.json.commands.filter((c) => c.source === "builtin").length, 36);
+    const catalog = schema.slashCommands.flatMap((c) => [c.name, ...c.aliases]);
+    assert.equal(catalog.length, new Set(catalog).size, "Built-in names and aliases must be unique");
     for (const c of schema.slashCommands) {
       assert.ok(registeredNames.has(c.name), `Command registry missing ${c.name}`);
     }
@@ -617,14 +621,28 @@ async function main() {
     assert.equal(diffRes.status, 200);
     assert.ok(!diffRes.text.includes(secretVal), "Diff API leaked secret value!");
 
-    // Masking in !cmd output
+    // A stale chat cannot run a shell command in a different checkout.
+    const stale = await apiJson(baseUrl, "POST", "/api/commands/execute", {
+      input: "!echo stale_target", projectId, threadId, worktree: "wt-verify",
+    });
+    assert.equal(stale.status, 400);
+    assert.match(stale.json.error, /worktree changed/i);
+
+    const isolated = await apiJson(baseUrl, "POST", "/api/threads", {
+      projectId, worktree: "wt-verify", title: "Masking in isolated worktree",
+    });
+    assert.equal(isolated.status, 201);
     const bangLeakRes = await apiJson(baseUrl, "POST", "/api/commands/execute", {
       input: `!echo ${secretVal}`,
       projectId,
-      threadId,
+      threadId: isolated.json.thread.id,
       worktree: "wt-verify",
     });
     assert.equal(bangLeakRes.status, 200);
+    assert.equal(bangLeakRes.json.data.exitCode, 0);
+    assert.ok(bangLeakRes.json.message.includes("***"), "The shell did not mask its output");
+    assert.ok(bangLeakRes.json.data.stdout.includes("***"), "The shell did not mask stdout");
+    assert.ok(!bangLeakRes.text.includes(secretVal), "The shell response leaked its input");
     assert.ok(!bangLeakRes.json.message.includes(secretVal), `!cmd message leaked secret value: ${bangLeakRes.json.message}`);
     assert.ok(
       !JSON.stringify(bangLeakRes.json.data || {}).includes(secretVal),

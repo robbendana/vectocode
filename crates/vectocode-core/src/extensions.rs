@@ -1,8 +1,8 @@
-use crate::db::{Db, DbResult, home_dir, now_ms};
+use crate::db::{Db, DbResult, now_ms};
 use crate::settings::ResolvedSettings;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -52,6 +52,9 @@ pub fn project_mcp_path(project_root: &Path) -> PathBuf {
 }
 
 fn read_mcp_file(path: &Path) -> Value {
+    if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) {
+        return json!({ "mcpServers": {} });
+    }
     if !path.exists() {
         return json!({ "mcpServers": {} });
     }
@@ -106,8 +109,16 @@ fn parse_codex_toml_mcp_names(path: &Path) -> Vec<String> {
     let mut out = Vec::new();
     for line in raw.lines() {
         let trimmed = line.split('#').next().unwrap_or("").trim();
-        if let Some(rest) = trimmed.strip_prefix("[mcp_servers.").and_then(|s| s.strip_suffix(']')) {
-            let name = rest.split('.').next().unwrap_or("").trim().trim_matches('"');
+        if let Some(rest) = trimmed
+            .strip_prefix("[mcp_servers.")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            let name = rest
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"');
             if !name.is_empty() && !out.contains(&name.to_string()) {
                 out.push(name.to_string());
             }
@@ -116,12 +127,19 @@ fn parse_codex_toml_mcp_names(path: &Path) -> Vec<String> {
     out
 }
 
-fn scan_available_cli_tools() -> InheritedMcpReport {
-    let home = home_dir();
+fn scan_available_cli_tools(data_dir: &Path) -> InheritedMcpReport {
+    let home = crate::connector_grants::profile_home(data_dir);
+    let codex_home = crate::connector_grants::codex_home(&home);
 
     let mut claude = Vec::new();
-    push_unique_names(&mut claude, read_mcp_server_names(&home.join(".claude.json")));
-    push_unique_names(&mut claude, read_mcp_server_names(&home.join(".claude/settings.json")));
+    push_unique_names(
+        &mut claude,
+        read_mcp_server_names(&home.join(".claude.json")),
+    );
+    push_unique_names(
+        &mut claude,
+        read_mcp_server_names(&home.join(".claude/settings.json")),
+    );
     if let Ok(raw) = std::fs::read_to_string(home.join(".claude/settings.json"))
         && let Ok(v) = serde_json::from_str::<Value>(&raw)
         && let Some(obj) = v["enabledPlugins"].as_object()
@@ -133,7 +151,10 @@ fn scan_available_cli_tools() -> InheritedMcpReport {
             }
         }
     }
-    push_unique_names(&mut claude, read_dir_plugin_names(&home.join(".claude/plugins")));
+    push_unique_names(
+        &mut claude,
+        read_dir_plugin_names(&home.join(".claude/plugins")),
+    );
 
     let mut agy = Vec::new();
     push_unique_names(
@@ -154,8 +175,14 @@ fn scan_available_cli_tools() -> InheritedMcpReport {
     );
 
     let mut codex = Vec::new();
-    push_unique_names(&mut codex, read_mcp_server_names(&home.join(".codex/mcp_config.json")));
-    push_unique_names(&mut codex, parse_codex_toml_mcp_names(&home.join(".codex/config.toml")));
+    push_unique_names(
+        &mut codex,
+        read_mcp_server_names(&codex_home.join("mcp_config.json")),
+    );
+    push_unique_names(
+        &mut codex,
+        parse_codex_toml_mcp_names(&codex_home.join("config.toml")),
+    );
 
     InheritedMcpReport { claude, agy, codex }
 }
@@ -183,10 +210,22 @@ pub fn get_mcp_config(
         .as_bool()
         .unwrap_or(false);
 
-    let available = scan_available_cli_tools();
-    let claude = if inherit_claude { available.claude.clone() } else { Vec::new() };
-    let agy = if inherit_agy { available.agy.clone() } else { Vec::new() };
-    let codex = if inherit_codex { available.codex.clone() } else { Vec::new() };
+    let available = scan_available_cli_tools(data_dir);
+    let claude = if inherit_claude {
+        available.claude.clone()
+    } else {
+        Vec::new()
+    };
+    let agy = if inherit_agy {
+        available.agy.clone()
+    } else {
+        Vec::new()
+    };
+    let codex = if inherit_codex {
+        available.codex.clone()
+    } else {
+        Vec::new()
+    };
 
     McpConfigResponse {
         global,
@@ -212,17 +251,54 @@ pub fn save_mcp_config(
         }
         other => return Err(format!("Unsupported MCP scope '{other}'.")),
     };
-    let servers_obj = if mcp_servers.is_object() {
-        mcp_servers
-    } else {
-        Value::Object(Map::new())
-    };
+    if !mcp_servers.is_object() {
+        return Err("Enter a JSON object of named tools. Existing tools are unchanged.".into());
+    }
+    let mut saved = existing_mcp_config(&path)?;
+    saved["mcpServers"] = mcp_servers;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let body = serde_json::to_string_pretty(&json!({ "mcpServers": servers_obj }))
-        .map_err(|e| e.to_string())?;
-    std::fs::write(&path, body).map_err(|e| e.to_string())
+    // Never truncate the working configuration while preparing a replacement.
+    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts
+        .open(&tmp)
+        .map_err(|_| "Could not prepare the tool list.")?;
+    let result = (|| -> std::io::Result<()> {
+        serde_json::to_writer_pretty(&file, &saved)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, &path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("Could not save the tool list. Existing tools are unchanged.".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn existing_mcp_config(path: &Path) -> Result<Value, String> {
+    let invalid = "Could not read the saved tool list. Repair it before making changes.";
+    if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) {
+        return Err("Choose a regular VectoCode configuration file and directory.".into());
+    }
+    let body = match std::fs::read_to_string(path) {
+        Ok(body) => body,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({"mcpServers":{}})),
+        Err(_) => return Err(invalid.into()),
+    };
+    let config: Value = serde_json::from_str(&body).map_err(|_| invalid)?;
+    if !config["mcpServers"].is_object() {
+        return Err(invalid.into());
+    }
+    Ok(config)
 }
 
 /// Progressive-disclosure SKILL.md scanner (reads only frontmatter name + short description).
@@ -364,9 +440,8 @@ pub fn create_skill(
     } else {
         format!("{body}\n")
     };
-    let content = format!(
-        "---\nname: {quoted_name}\ndescription: {quoted_desc}\n---\n\n{markdown_body}"
-    );
+    let content =
+        format!("---\nname: {quoted_name}\ndescription: {quoted_desc}\n---\n\n{markdown_body}");
 
     let skill_file = skill_dir.join("SKILL.md");
     std::fs::write(&skill_file, content).map_err(|e| e.to_string())?;
@@ -466,7 +541,9 @@ fn scan_skills_dir(
 
 fn parse_frontmatter_scalar(raw: &str) -> String {
     let t = raw.trim();
-    if t.starts_with('"') && t.ends_with('"') && t.len() >= 2
+    if t.starts_with('"')
+        && t.ends_with('"')
+        && t.len() >= 2
         && let Ok(parsed) = serde_json::from_str::<String>(t)
     {
         return parsed;
@@ -547,9 +624,8 @@ pub fn save_rule(
 ) -> Result<(), String> {
     let path = match source.trim() {
         "AGENTS.md" | "CLAUDE.md" | ".vectocode/rules.md" => {
-            let root = project_root.ok_or_else(|| {
-                "A project must be selected to update project rules.".to_string()
-            })?;
+            let root = project_root
+                .ok_or_else(|| "A project must be selected to update project rules.".to_string())?;
             root.join(source.trim())
         }
         "global/AGENTS.md" => data_dir.join("AGENTS.md"),
@@ -595,6 +671,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn malformed_tool_saves_leave_both_scopes_intact() {
+        let dir = std::env::temp_dir().join(format!("vc-tools-{}", uuid::Uuid::new_v4()));
+        let data = dir.join("data");
+        let project = dir.join("project");
+        let global = json!({ "sample": { "command": "global-example" } });
+        let local = json!({ "sample": { "command": "project-example" } });
+        save_mcp_config(&data, "global", Some(&project), global.clone()).unwrap();
+        save_mcp_config(&data, "project", Some(&project), local.clone()).unwrap();
+        for scope in ["global", "project"] {
+            for bad in [Value::Null, json!([]), json!(""), json!(false), json!(17)] {
+                assert!(save_mcp_config(&data, scope, Some(&project), bad).is_err());
+            }
+        }
+        assert!(save_mcp_config(&data, "project", None, json!({})).is_err());
+        assert_eq!(read_mcp_file(&global_mcp_path(&data))["mcpServers"], global);
+        assert_eq!(
+            read_mcp_file(&project_mcp_path(&project))["mcpServers"],
+            local
+        );
+        save_mcp_config(&data, "project", Some(&project), json!({})).unwrap();
+        assert_eq!(
+            read_mcp_file(&project_mcp_path(&project))["mcpServers"],
+            json!({})
+        );
+        assert_eq!(read_mcp_file(&global_mcp_path(&data))["mcpServers"], global);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn create_discover_and_delete_skills_with_path_safety() {
         let dir = std::env::temp_dir().join(format!("vc-ext-skill-test-{}", uuid::Uuid::new_v4()));
         let data_dir = dir.join("data");
@@ -605,7 +710,15 @@ mod tests {
         // Reject traversal, empty names, and missing project root
         for bad in ["", "   ", "../evil", "foo/bar", "foo\\bar", "---"] {
             assert!(
-                create_skill(&data_dir, Some(&project_root), "global", bad, "desc", "body").is_err(),
+                create_skill(
+                    &data_dir,
+                    Some(&project_root),
+                    "global",
+                    bad,
+                    "desc",
+                    "body"
+                )
+                .is_err(),
                 "expected create_skill to reject name '{bad}'"
             );
         }
@@ -627,7 +740,11 @@ mod tests {
         assert_eq!(global_skill.slug, "plain-english-summarizer");
         assert_eq!(global_skill.name, "Plain-English Summarizer!");
         assert_eq!(global_skill.scope, "global");
-        assert!(data_dir.join("skills/plain-english-summarizer/SKILL.md").is_file());
+        assert!(
+            data_dir
+                .join("skills/plain-english-summarizer/SKILL.md")
+                .is_file()
+        );
 
         // Create project skill
         let project_skill = create_skill(
@@ -641,7 +758,11 @@ mod tests {
         .unwrap();
         assert_eq!(project_skill.slug, "pre-launch-checker");
         assert_eq!(project_skill.scope, "project");
-        assert!(project_root.join(".vectocode/skills/pre-launch-checker/SKILL.md").is_file());
+        assert!(
+            project_root
+                .join(".vectocode/skills/pre-launch-checker/SKILL.md")
+                .is_file()
+        );
 
         // Max 48-char slug enforcement
         let long_skill = create_skill(
@@ -658,9 +779,21 @@ mod tests {
 
         // discover_skills finds all created skills
         let found = discover_skills(&data_dir, Some(&project_root));
-        assert!(found.iter().any(|s| s.slug == "plain-english-summarizer" && s.scope == "global"));
-        assert!(found.iter().any(|s| s.slug == "pre-launch-checker" && s.scope == "project"));
-        assert!(found.iter().any(|s| s.slug == long_skill.slug && s.scope == "global"));
+        assert!(
+            found
+                .iter()
+                .any(|s| s.slug == "plain-english-summarizer" && s.scope == "global")
+        );
+        assert!(
+            found
+                .iter()
+                .any(|s| s.slug == "pre-launch-checker" && s.scope == "project")
+        );
+        assert!(
+            found
+                .iter()
+                .any(|s| s.slug == long_skill.slug && s.scope == "global")
+        );
 
         // Reject unsafe delete slugs and folders without SKILL.md
         for bad_slug in ["", "../outside", "a/b", "a\\b", "BadCaps", "has space"] {
@@ -676,23 +809,34 @@ mod tests {
         assert!(non_skill_dir.join("notes.txt").is_file());
 
         // Clean deletion for project and global skills
-        assert_eq!(
-            delete_skill(&data_dir, Some(&project_root), "project", "pre-launch-checker").unwrap(),
-            true
+        assert!(
+            delete_skill(
+                &data_dir,
+                Some(&project_root),
+                "project",
+                "pre-launch-checker"
+            )
+            .unwrap()
         );
-        assert_eq!(
-            delete_skill(&data_dir, Some(&project_root), "project", "pre-launch-checker").unwrap(),
-            false
+        assert!(
+            !delete_skill(
+                &data_dir,
+                Some(&project_root),
+                "project",
+                "pre-launch-checker"
+            )
+            .unwrap()
         );
-        assert_eq!(
-            delete_skill(&data_dir, Some(&project_root), "global", "plain-english-summarizer")
-                .unwrap(),
-            true
+        assert!(
+            delete_skill(
+                &data_dir,
+                Some(&project_root),
+                "global",
+                "plain-english-summarizer"
+            )
+            .unwrap()
         );
-        assert_eq!(
-            delete_skill(&data_dir, Some(&project_root), "global", &long_skill.slug).unwrap(),
-            true
-        );
+        assert!(delete_skill(&data_dir, Some(&project_root), "global", &long_skill.slug).unwrap());
 
         let remaining = discover_skills(&data_dir, Some(&project_root));
         assert!(remaining.is_empty());

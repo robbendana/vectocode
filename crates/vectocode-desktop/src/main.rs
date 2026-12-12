@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Assets, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    Assets, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_dialog::DialogExt;
 use tracing_subscriber::EnvFilter;
 use url::Url;
@@ -78,7 +80,10 @@ fn sanitize_asset_rel_path(raw_key: &str) -> Option<PathBuf> {
     }
 }
 
-fn extract_embedded_ui_dist<R: Runtime>(assets: &dyn Assets<R>, data_dir: &Path) -> Option<PathBuf> {
+fn extract_embedded_ui_dist<R: Runtime>(
+    assets: &dyn Assets<R>,
+    data_dir: &Path,
+) -> Option<PathBuf> {
     let target_dir = data_dir.join("ui-dist");
     let index_bytes = assets
         .get(&"index.html".into())
@@ -169,7 +174,98 @@ fn remove_own_instance_lock(data_dir: &Path, owner_pid: u32) {
     }
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+struct ExitWork {
+    timers: Option<usize>,
+    calls: usize,
+    runs: usize,
+}
+
+impl ExitWork {
+    fn current(state: &AppState) -> Self {
+        Self {
+            timers: state.desktop_timer_count(),
+            calls: usize::from(state.voice.desktop_call_active()),
+            runs: state.run_registry.running_count(),
+        }
+    }
+
+    fn needs_confirmation(self) -> bool {
+        self.timers != Some(0) || self.calls != 0 || self.runs != 0
+    }
+
+    fn summary(self) -> String {
+        let timers = self
+            .timers
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "busy".into());
+        format!(
+            "Active tasks: {}   •   Voice calls: {}   •   Timers: {timers}",
+            self.runs, self.calls
+        )
+    }
+}
+
+fn hide_on_close(state: &AppState) -> bool {
+    state.settings.resolve(None, None).effective["runInBackground"]
+        .as_bool()
+        .unwrap_or(false)
+}
+
+fn exit_receipt(data_dir: &Path) -> PathBuf {
+    data_dir.join("desktop-last-exit.json")
+}
+
+fn last_interruption(data_dir: &Path) -> Option<ExitWork> {
+    let bytes = std::fs::read(exit_receipt(data_dir)).ok()?;
+    let report: ExitWork = serde_json::from_slice(&bytes).ok()?;
+    report.needs_confirmation().then_some(report)
+}
+
+fn request_exit<R: Runtime>(handle: &tauri::AppHandle<R>, label: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static EXIT_PENDING: AtomicBool = AtomicBool::new(false);
+    if EXIT_PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = handle.clone();
+    let label = label.to_owned();
+    let work = ExitWork::current(&app.state::<DesktopServerInfo>().state);
+    let finish = move |confirmed: bool| {
+        if !confirmed {
+            EXIT_PENDING.store(false, Ordering::SeqCst);
+            if let Some(win) = app.get_webview_window(&label) {
+                present_window(&win);
+            }
+            return;
+        }
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.eval("window.dispatchEvent(new Event('pagehide'))");
+        }
+        let info = app.state::<DesktopServerInfo>();
+        shutdown_desktop_runtime(&info.state, &info.data_dir);
+        app.exit(0);
+    };
+    if work.needs_confirmation() {
+        handle.dialog().message(format!("{}\n\nQuitting stops active work, voice capture and timers. Review interrupted tasks on your next launch. Saved schedules stay paused until you restart them.", work.summary()))
+            .title("Quit VectoCode?")
+            .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into()))
+            .show(finish);
+    } else {
+        finish(true);
+    }
+}
+
 fn shutdown_desktop_runtime(state: &AppState, data_dir: &Path) {
+    let work = ExitWork::current(state);
+    if work.needs_confirmation()
+        && let Ok(bytes) = serde_json::to_vec(&work)
+    {
+        let _ = std::fs::write(exit_receipt(data_dir), bytes);
+    }
+    let _ = state.voice.end_desktop_call(&state.db, &state.vault);
+    state.run_registry.stop_on_exit();
+    let engine = state.clone();
     let _ = state.keep_awake.set_enabled(false);
     let browser = state.live_browser.clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -179,6 +275,10 @@ fn shutdown_desktop_runtime(state: &AppState, data_dir: &Path) {
             .build()
         {
             rt.block_on(async {
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(500), engine.stop_desktop_timers())
+                        .await;
+                engine.run_registry.stop_on_exit();
                 let _ = tokio::time::timeout(Duration::from_secs(3), browser.stop()).await;
             });
         }
@@ -215,6 +315,10 @@ fn try_focus_existing_instance(data_dir: &Path) -> bool {
     {
         return false;
     }
+    focus_from_marker(data_dir)
+}
+
+fn focus_from_marker(data_dir: &Path) -> bool {
     let path = instance_lock_path(data_dir);
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return false;
@@ -283,18 +387,14 @@ fn build_main_window<R: Runtime>(
     startup_url: &Url,
     data_dir: &Path,
 ) -> Result<WebviewWindow<R>, String> {
-    let primary = WebviewWindowBuilder::new(
-        app,
-        "main",
-        WebviewUrl::External(startup_url.clone()),
-    )
-    .title("VectoCode")
-    .inner_size(1400.0, 880.0)
-    .min_inner_size(960.0, 620.0)
-    .resizable(true)
-    .visible(true)
-    .focused(true)
-    .build();
+    let primary = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(startup_url.clone()))
+        .title("VectoCode")
+        .inner_size(1400.0, 880.0)
+        .min_inner_size(960.0, 620.0)
+        .resizable(true)
+        .visible(true)
+        .focused(true)
+        .build();
 
     match primary {
         Ok(win) => Ok(win),
@@ -322,7 +422,9 @@ fn build_main_window<R: Runtime>(
             .data_directory(session_dir)
             .build()
             .map_err(|second_err| {
-                format!("primary WebView failed ({first_err}); fallback WebView failed ({second_err})")
+                format!(
+                    "primary WebView failed ({first_err}); fallback WebView failed ({second_err})"
+                )
             })
         }
     }
@@ -455,7 +557,10 @@ fn main() {
     let (addr, base_url, server_state) = match start_embedded_server(context.assets(), &data_dir) {
         Ok(res) => res,
         Err(err) => {
-            report_fatal_startup_error(&data_dir, &format!("failed to start embedded VectoCode server: {err}"));
+            report_fatal_startup_error(
+                &data_dir,
+                &format!("failed to start embedded VectoCode server: {err}"),
+            );
             std::process::exit(1);
         }
     };
@@ -479,7 +584,10 @@ fn main() {
         path: lock_path,
         pid: std::process::id(),
     };
-    tracing::info!("VectoCode Desktop connected to local engine at {}", base_url);
+    tracing::info!(
+        "VectoCode Desktop connected to local engine at {}",
+        base_url
+    );
 
     let launch_v = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -491,7 +599,6 @@ fn main() {
         .expect("valid companion url");
     let data_dir_for_setup = data_dir.clone();
     let data_dir_for_err = data_dir.clone();
-    let data_dir_for_close = data_dir.clone();
 
     let run_res = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -505,6 +612,16 @@ fn main() {
             let window = build_main_window(app, &startup_url, &data_dir_for_setup)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             present_window(&window);
+            if let Some(work) = last_interruption(&data_dir_for_setup) {
+                let path = exit_receipt(&data_dir_for_setup);
+                app.dialog().message(format!("{}\n\nReview the last task in each chat before continuing. Restart saved schedules and voice calls explicitly.", work.summary()))
+                    .title("Work stopped when VectoCode closed")
+                    .show(move |_| {
+                        if last_interruption(path.parent().unwrap_or(Path::new(""))) == Some(work) {
+                            let _ = std::fs::remove_file(path);
+                        }
+                    });
+            }
             let main_label = window.label().to_string();
 
             let mut focus_rx = server_state.desktop_focus_tx.subscribe();
@@ -542,12 +659,7 @@ fn main() {
                                 present_window(&win);
                             }
                         }
-                        "quit" => {
-                            if let Some(info) = app_handle.try_state::<DesktopServerInfo>() {
-                                shutdown_desktop_runtime(&info.state, &info.data_dir);
-                            }
-                            app_handle.exit(0);
-                        }
+                        "quit" => request_exit(app_handle, &label),
                         _ => {}
                     }
                 })
@@ -575,16 +687,11 @@ fn main() {
             let state_for_close = server_state.clone();
             window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    let resolved = state_for_close.settings.resolve(None, None);
-                    let run_in_bg = resolved.effective["runInBackground"]
-                        .as_bool()
-                        .unwrap_or(false);
-                    if run_in_bg {
-                        api.prevent_close();
+                    api.prevent_close();
+                    if hide_on_close(&state_for_close) {
                         let _ = win_clone.hide();
                     } else {
-                        shutdown_desktop_runtime(&state_for_close, &data_dir_for_close);
-                        win_clone.app_handle().exit(0);
+                        request_exit(win_clone.app_handle(), win_clone.label());
                     }
                 }
             });
@@ -594,7 +701,10 @@ fn main() {
         .run(context);
 
     if let Err(err) = run_res {
-        report_fatal_startup_error(&data_dir_for_err, &format!("error while running VectoCode desktop: {err}"));
+        report_fatal_startup_error(
+            &data_dir_for_err,
+            &format!("error while running VectoCode desktop: {err}"),
+        );
         std::process::exit(1);
     }
 }
@@ -670,6 +780,101 @@ mod tests {
             !lock_path.exists(),
             "shutdown_desktop_runtime should remove own desktop-instance.json"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn desktop_focus_reuses_the_live_owner_and_recovers_a_stale_marker() {
+        let dir = std::env::temp_dir().join(format!("vc-desktop-focus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let path = instance_lock_path(&dir);
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(
+            &path,
+            format!(r#"{{"pid":1,"port":{port},"token":"only-fixture"}}"#),
+        )
+        .unwrap();
+        let existing = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while !request.ends_with(b"}") {
+                let n = client.read(&mut buffer).unwrap();
+                assert!(n > 0 && request.len() < 8192);
+                request.extend_from_slice(&buffer[..n]);
+            }
+            let text = String::from_utf8(request).unwrap();
+            assert!(text.starts_with("POST /api/desktop/focus "));
+            assert!(text.ends_with(r#"{"token":"only-fixture"}"#));
+            client
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+        assert!(focus_from_marker(&dir));
+        existing.join().unwrap();
+        assert!(path.is_file());
+        assert!(!focus_from_marker(&dir));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn desktop_exit_distinguishes_background_close_from_quitting_active_work() {
+        let dir = std::env::temp_dir().join(format!("vc-desktop-exit-{}", std::process::id()));
+        let state = AppState::new(dir.clone(), dir.join("ui")).unwrap();
+        assert!(!hide_on_close(&state));
+        for value in [true, false, true] {
+            state
+                .settings
+                .update_scope(
+                    "global",
+                    None,
+                    None,
+                    &serde_json::json!({"runInBackground":value}),
+                )
+                .unwrap();
+            assert_eq!(hide_on_close(&state), value);
+        }
+        let _ = state.keep_awake.set_enabled(true);
+        assert!(!ExitWork::current(&state).needs_confirmation());
+        state
+            .voice
+            .start_session(
+                &state.db,
+                &state.vault,
+                None,
+                None,
+                Some("local_whisper_piper"),
+            )
+            .unwrap();
+        let run = state.run_registry.register("running");
+        let work = ExitWork::current(&state);
+        assert_eq!(work.calls, 1);
+        assert_eq!(work.runs, 1);
+        assert!(work.needs_confirmation());
+        for timers in [None, Some(1)] {
+            let timers_only = ExitWork {
+                timers,
+                calls: 0,
+                runs: 0,
+            };
+            assert!(timers_only.needs_confirmation());
+            assert!(timers_only.summary().contains("Timers"));
+        }
+        assert!(state.keep_awake.is_enabled());
+        assert!(!*run.borrow());
+        assert!(last_interruption(&dir).is_none());
+        shutdown_desktop_runtime(&state, &dir);
+        assert_eq!(last_interruption(&dir), Some(work));
+        assert!(!state.voice.desktop_call_active());
+        assert!(!state.keep_awake.is_enabled());
+        assert!(*run.borrow());
+        assert!(!ExitWork::current(&state).needs_confirmation());
+        drop(state);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

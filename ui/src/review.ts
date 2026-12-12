@@ -1,41 +1,63 @@
 import { esc, icon, $ } from "./dom";
-import { state, emit, on, toast, activeThread } from "./state";
+import { state, emit, on, toast, activeThread, inProject } from "./state";
 import { get, post, patch, del, q, tryGet, ApiError } from "./api";
 import { acts } from "./actions";
 import type { ReviewComment, CommentKind } from "./types";
 import { toggleMic, stopMic } from "./mic";
 import { focusGuard } from "./guard";
-import { refreshMessages, loadThreads } from "./data";
+import { refreshMessages, loadThreads, loadArtifacts } from "./data";
+import { confirmBox } from "./overlays";
+import { initReplyEditor } from "./reply-editor";
 
 export const rv: {
   comments: ReviewComment[];
-  inline: { kind: CommentKind; filePath?: string; hunkId?: string; lineStart?: number; lineEnd?: number; artifactId?: string } | null;
+  receipt?: { id:string; threadId:string; content:string };
+  inline: { kind: CommentKind; filePath?: string; hunkId?: string; lineStart?: number; lineEnd?: number; artifactId?: string; body?: string; voice?: string; saving?: boolean } | null;
 } = { comments: [], inline: null };
 
 let snap: Snap | null = null;
 let selTimer: number | undefined;
 
 interface Snap {
-  text: string; kind: CommentKind; filePath?: string; hunkId?: string; lineStart?: number; lineEnd?: number; artifactId?: string; rect: DOMRect;
+  voice?: string;
+  saving?: boolean;
+  text: string; kind: CommentKind; filePath?: string; hunkId?: string; lineStart?: number; lineEnd?: number; artifactId?: string; version?: number; rect: DOMRect;
 }
 
 // ---------- data ----------
+let commentsRequest = 0;
 export async function loadComments(): Promise<void> {
-  const r = await tryGet<{ comments: ReviewComment[] }>(`/api/review/comments${q({ project_id: state.projectId })}`, { comments: [] });
-  rv.comments = r.comments;
+  const project = state.projectId, request = ++commentsRequest;
+  const r = await tryGet<{ comments: ReviewComment[] }>(`/api/review/comments${q({ project_id: project })}`, { comments: rv.comments });
+  if (request !== commentsRequest || state.projectId !== project) return;
+  rv.comments = r.comments.filter((c) => inProject(c.projectId));
   emit("review");
 }
 
 export async function createComment(c: Partial<ReviewComment>): Promise<ReviewComment | null> {
+  const artifact = state.artifacts.find((a) => a.id === c.artifactId);
+  if (c.artifactId && (!artifact || !inProject(artifact.projectId) || (artifact.version ?? 1) !== c.version)) {
+    toast("The preview changed. Review this version before saving your note.", true);
+    return null;
+  }
+  const owner = artifact?.threadId ? state.threads.find((t) => t.id === artifact.threadId) : activeThread();
+  if (artifact?.threadId && (!owner || !inProject(owner.projectId))) {
+    toast("Open the original chat to save this note.", true);
+    return null;
+  }
   try {
     const r = await post<{ comment: ReviewComment }>("/api/review/comments", {
       status: "draft",
       ...c,
-      projectId: c.projectId || state.projectId || "",
-      threadId: c.threadId || state.threadId || "",
+      voiceTranscript: undefined,
+      projectId: artifact?.projectId || state.projectId || "",
+      threadId: artifact?.threadId || state.threadId || "",
+      worktree: artifact?.threadId ? owner?.worktree || "main" : state.worktree,
     });
     if (!r.comment) throw new Error("The engine did not return the saved comment.");
-    rv.comments = [...rv.comments, r.comment];
+    if (!inProject(r.comment.projectId)) return r.comment;
+    commentsRequest++;
+    rv.comments = [...rv.comments.filter((comment) => comment.id !== r.comment.id), r.comment];
     emit("review");
     return r.comment;
   } catch (e) {
@@ -43,27 +65,57 @@ export async function createComment(c: Partial<ReviewComment>): Promise<ReviewCo
     return null;
   }
 }
-export async function removeComment(id: string): Promise<void> {
-  try { await del(`/api/review/comments/${id}`); rv.comments = rv.comments.filter((c) => c.id !== id); emit("review"); }
-  catch (e) { toast((e as Error).message, true); }
+export async function removeComment(id: string): Promise<boolean> {
+  if (!rv.comments.some((c) => c.id === id && c.status === "draft")) return false;
+  try { await del(`/api/review/comments/${id}`); commentsRequest++; rv.comments = rv.comments.filter((c) => c.id !== id); emit("review"); return true; }
+  catch (e) { toast((e as Error).message, true); return false; }
 }
-export async function updateComment(id: string, body: Record<string, unknown>): Promise<void> {
-  try { const r = await patch<{ comment: ReviewComment }>(`/api/review/comments/${id}`, body); rv.comments = rv.comments.map((c) => (c.id === id ? r.comment : c)); emit("review"); }
-  catch (e) { toast((e as Error).message, true); }
+export async function updateComment(id: string, body: Record<string, unknown>): Promise<boolean> {
+  try {
+    const r = await patch<{ comment: ReviewComment }>(`/api/review/comments/${id}`, body);
+    if (r.comment?.id !== id) throw new Error("The engine did not return the saved comment.");
+    commentsRequest++; rv.comments = rv.comments.map((c) => (c.id === id ? r.comment : c)); emit("review");
+    return true;
+  } catch (e) { toast((e as Error).message, true); return false; }
 }
 
-export const drafts = (): ReviewComment[] => rv.comments.filter((c) => c.status === "draft" && (!c.threadId || c.threadId === state.threadId));
+export function inChat(c: ReviewComment): boolean {
+  return inProject(c.projectId) && (!c.threadId || c.threadId === state.threadId)
+    && (!c.worktree || c.worktree === state.worktree);
+}
+const needsReattaching = (c: ReviewComment) => !c.worktree && !c.artifactId && c.status === "draft" &&
+  (c.targetKind === "file_selection" || c.targetKind === "diff_hunk");
+export const drafts = (): ReviewComment[] => rv.comments.filter((c) => {
+  if (c.status !== "draft" || !inChat(c) || needsReattaching(c)) return false;
+  if (!c.artifactId) return true;
+  const artifact = state.artifacts.find((a) => a.id === c.artifactId);
+  return !!artifact && (!artifact.threadId || artifact.threadId === state.threadId)
+    && (c.version ?? 1) === (artifact.version ?? 1);
+});
 
+let sending = false;
 export async function sendBatch(ids?: string[]): Promise<boolean> {
-  const list = ids ?? drafts().map((c) => c.id);
+  const eligible = drafts().map((c) => c.id);
+  const list = ids ?? eligible;
+  if (sending) return false;
   if (!list.length) return false;
   if (!state.threadId) { toast("Open a chat first, so your notes have somewhere to go.", true); return false; }
+  if (list.some((id) => !eligible.includes(id))) {
+    toast("These notes belong to another chat or version. Open the original review to continue.", true);
+    return false;
+  }
+  sending = true;
   try {
-    const r = await post<{ sentCount: number }>("/api/review/comments/send-batch", { threadId: state.threadId, commentIds: list, intro: "Please address these review notes:" });
+    const r = await post<{ sentCount: number; message?:{id:string;threadId:string;content:string} }>("/api/review/comments/send-batch", { threadId: state.threadId, commentIds: list, intro: "Please address these review notes:" });
+    rv.receipt = r.message;
     toast(`Sent ${r.sentCount} comment${r.sentCount === 1 ? "" : "s"} to the chat.`);
     await loadComments(); await refreshMessages(); await loadThreads();
     return true;
-  } catch (e) { toast(e instanceof ApiError && e.status === 0 ? "Sending needs the engine, which is not running." : (e as Error).message, true); return false; }
+  } catch (e) {
+    toast(e instanceof ApiError && e.status === 0 ? "Sending needs the engine, which is not running." : (e as Error).message, true);
+    if (e instanceof ApiError && e.status === 409) await Promise.all([loadComments(), loadArtifacts()]);
+    return false;
+  } finally { sending = false; }
 }
 
 // ---------- shared small views ----------
@@ -82,6 +134,7 @@ export function renderDraftBar(): void {
 }
 
 const where = (c: ReviewComment): string => {
+  if (c.targetKind === "artifact_note") return c.replyTo ? "Reply" : "Review note";
   if (c.targetKind === "artifact_pin") return `Pin ${c.pinNumber ?? ""}`;
   if (c.targetKind === "diff_hunk") return `Changed section${c.lineStart ? ` · line ${c.lineStart}${c.lineEnd && c.lineEnd !== c.lineStart ? "-" + c.lineEnd : ""}` : ""}`;
   if (c.targetKind === "file_selection") return `${c.filePath ? c.filePath.split("/").pop() : "Selection"}${c.lineStart ? ` · line ${c.lineStart}${c.lineEnd && c.lineEnd !== c.lineStart ? "-" + c.lineEnd : ""}` : ""}`;
@@ -89,16 +142,17 @@ const where = (c: ReviewComment): string => {
 };
 export function commentCard(c: ReviewComment): string {
   return `<div class="icmt ${c.status}" data-comment="${esc(c.id)}"><div class="icmt-h"><span class="badge ${c.status === "draft" ? "vecto" : "dim"}">${esc(c.status)}</span><span class="mono ell">${esc(where(c))}</span>${c.status === "draft" ? `<button class="x-btn" data-act="del-comment" data-id="${esc(c.id)}" aria-label="Delete comment">${icon("x", 12)}</button>` : ""}</div>
+    ${needsReattaching(c) ? '<div class="icmt-q">This older note has no worktree. Copy it to a new note before sending.</div>' : ""}
     ${c.quoteText ? `<div class="icmt-q">${esc(c.quoteText.slice(0, 160))}</div>` : ""}<div class="icmt-b">${esc(c.body)}</div></div>`;
 }
 
 // the comment cards and the open composer for one anchor (a hunk, or a file)
 export function inlineBlock(kind: CommentKind, filePath: string, hunkId?: string): string {
-  const cs = rv.comments.filter((c) => c.targetKind === kind && c.filePath === filePath && (kind !== "diff_hunk" || c.hunkId === hunkId) && !c.artifactId);
+  const cs = rv.comments.filter((c) => inChat(c) && c.targetKind === kind && c.filePath === filePath && (kind !== "diff_hunk" || c.hunkId === hunkId) && !c.artifactId);
   const i = rv.inline;
   const open = i && i.kind === kind && i.filePath === filePath && i.hunkId === hunkId;
   return `${cs.map(commentCard).join("")}${open ? `<div class="icmt-compose" data-inline><div class="mono" style="font-size:10.5px;color:var(--text-3)">Comment on ${i!.lineStart ? `line ${i!.lineStart}${i!.lineEnd && i!.lineEnd !== i!.lineStart ? "-" + i!.lineEnd : ""} of ` : ""}${esc(filePath)}</div>
-    <textarea class="field" rows="2" id="inline-text" placeholder="What should change here?" aria-label="Comment"></textarea>
+    <textarea class="field" rows="2" id="inline-text" placeholder="What should change here?" aria-label="Comment">${esc(i?.body ?? "")}</textarea>
     <div class="btn-row"><button class="btn-sec btn-sm mic-btn" data-mic data-act="inline-mic" aria-label="Dictate" aria-pressed="false">${icon("mic", 13)}</button><button class="btn-cta btn-sm" data-act="inline-save">Save draft</button><button class="btn-ghost btn-sm" data-act="inline-cancel">Cancel</button></div></div>` : ""}`;
 }
 
@@ -111,14 +165,13 @@ function takeSnapshot(): Snap | null {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
   const text = sel.toString().trim();
-  if (text.length < 3) return null;
+  if (!text) return null;
   const range = sel.getRangeAt(0);
-  const host = (range.commonAncestorContainer instanceof Element ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement)?.closest<HTMLElement>("[data-sel], .lead-text");
+  const host = (range.commonAncestorContainer instanceof Element ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement)?.closest<HTMLElement>("[data-sel]");
   if (!host) return null;
-  if (host.closest(".hl-pop")) return null;
+  if (host.closest(".hl-pop,dialog")) return null;
   const rect = range.getBoundingClientRect();
   if (!rect.width && !rect.height) return null;
-  if (host.classList.contains("lead-text") && host.closest("#thread-col")) return { text, kind: "thread_quote", rect };
   const kind = host.dataset.sel;
   if (kind === "file") {
     const a = lineOf(range.startContainer), b = lineOf(range.endContainer);
@@ -128,11 +181,11 @@ function takeSnapshot(): Snap | null {
     const dl = (n: Node) => { const e = (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>(".dl"); return e ? Array.from(host.querySelectorAll(".dl")).indexOf(e) + 1 : undefined; };
     return { text, kind: "diff_hunk", filePath: host.dataset.path, hunkId: host.dataset.hunk, lineStart: dl(range.startContainer), lineEnd: dl(range.endContainer), rect };
   }
-  if (kind === "doc") return { text, kind: "file_selection", filePath: host.dataset.path || undefined, artifactId: host.dataset.artifact, rect };
+  if (kind === "doc") return { text, kind: "file_selection", filePath: host.dataset.path || undefined, artifactId: host.dataset.artifact, version: Number(host.dataset.artifactVersion) || undefined, rect };
   return null;
 }
 
-function closePop(): void { stopMic(); document.getElementById("hl-pop")?.remove(); snap = null; }
+function closePop(): void { if (snap) stopMic(true); document.getElementById("hl-pop")?.remove(); snap = null; }
 
 function openPop(s: Snap): void {
   closePop();
@@ -156,13 +209,37 @@ function openPop(s: Snap): void {
 }
 
 function pendingFields(c: Snap, body: string, voice: string | null): Partial<ReviewComment> {
-  return { targetKind: c.kind, quoteText: c.text, filePath: c.filePath ?? null, hunkId: c.hunkId ?? null, lineStart: c.lineStart ?? null, lineEnd: c.lineEnd ?? null, artifactId: c.artifactId ?? null, body: body || (c.kind === "thread_quote" ? "(quoted)" : "(see selection)"), voiceTranscript: voice };
+  return { targetKind: c.kind, quoteText: c.text, filePath: c.filePath ?? null, hunkId: c.hunkId ?? null, lineStart: c.lineStart ?? null, lineEnd: c.lineEnd ?? null, artifactId: c.artifactId ?? null, version: c.version, body: body || (c.kind === "thread_quote" ? "(quoted)" : "(see selection)"), voiceTranscript: voice };
 }
 
-let lastVoice: string | null = null;
+async function saveSelection(send: boolean): Promise<void> {
+  const original = snap;
+  if (!original || original.saving) return;
+  const field = $<HTMLTextAreaElement>("#hl-text");
+  const note = field?.value.trim() ?? "";
+  original.saving = true;
+  if (field) field.readOnly = true;
+  const c = await createComment(pendingFields(original, note, original.voice ?? null));
+  original.saving = false;
+  if (field) field.readOnly = false;
+  if (!c || snap !== original) return;
+  closePop();
+  window.getSelection()?.removeAllRanges();
+  if (send) await sendBatch([c.id]);
+  else toast(`Saved to your review notes (${drafts().length}).`);
+}
 
 export function initReview(): void {
-  on("project-reset", () => { rv.inline = null; closePop(); });
+  initReplyEditor();
+  let currentThread = state.threadId;
+  const reset = () => { if (rv.inline) stopMic(true); rv.inline = null; clearTimeout(selTimer); if (snap) closePop(); };
+  on("project-reset", () => { rv.receipt = undefined; rv.comments = []; reset(); });
+  on("worktree-reset", reset);
+  on("nav", () => { if (currentThread !== state.threadId) { currentThread = state.threadId; reset(); } });
+  document.addEventListener("input", (event) => {
+    const input = event.target as HTMLTextAreaElement;
+    if (input.id === "inline-text" && rv.inline) rv.inline.body = input.value;
+  });
   on("review", () => { renderDraftBar(); });
   on("nav", () => renderDraftBar());
   on("rp", () => renderDraftBar());
@@ -178,50 +255,60 @@ export function initReview(): void {
       if (s) openPop(s); else if (pop && !pop.contains(document.activeElement)) closePop();
     }, 260);
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && snap && !e.defaultPrevented) { closePop(); e.preventDefault(); } });
   document.addEventListener("mousedown", (e) => { const p = document.getElementById("hl-pop"); if (p && !p.contains(e.target as Node)) { /* selection change will decide */ } });
 
   acts["hl-close"] = () => closePop();
-  acts["hl-mic"] = (b) => { const t = $<HTMLTextAreaElement>("#hl-text"); if (t) toggleMic(b, t, (v) => { lastVoice = v; }); };
+  acts["hl-mic"] = (b) => {
+    const field = $<HTMLTextAreaElement>("#hl-text"), original = snap;
+    if (field && original && !original.saving) toggleMic(b, field, (v) => { original.voice = v; }, () => snap === original && field.isConnected);
+  };
   acts["hl-quote"] = () => {
     if (!snap) return;
     const note = $<HTMLTextAreaElement>("#hl-text")?.value.trim() ?? "";
     state.chips.push({ kind: "quote", label: snap.text.slice(0, 40), value: "quote:" + Date.now(), text: snap.text } as any);
+    if (!document.getElementById("prompt")) emit("outputs-exit-big", "nav");
+    document.body.classList.remove("m-rp");
     emit("composer"); closePop();
     const ta = document.getElementById("prompt") as HTMLTextAreaElement | null;
-    if (ta) { if (note) ta.value = note; ta.dispatchEvent(new Event("input")); ta.focus(); }
+    if (ta) { if (note) ta.value = [ta.value, note].filter(Boolean).join("\n\n"); ta.dispatchEvent(new Event("input")); queueMicrotask(() => ta.focus()); }
     toast("Quote added to your message.");
   };
-  acts["hl-batch"] = async () => {
-    if (!snap) return;
-    const note = $<HTMLTextAreaElement>("#hl-text")?.value.trim() ?? "";
-    const c = await createComment(pendingFields(snap, note, lastVoice)); lastVoice = null;
-    if (c) { closePop(); window.getSelection()?.removeAllRanges(); toast(`Saved to your review notes (${drafts().length}).`); }
-  };
+  acts["hl-batch"] = () => saveSelection(false);
   acts["hl-send"] = async () => {
     if (!snap) return;
     if (focusGuard()) return;
     if (!state.threadId) { toast("Open a chat first, so your note has somewhere to go.", true); return; }
-    const note = $<HTMLTextAreaElement>("#hl-text")?.value.trim() ?? "";
-    const c = await createComment(pendingFields(snap, note, lastVoice)); lastVoice = null;
-    if (c) { closePop(); window.getSelection()?.removeAllRanges(); await sendBatch([c.id]); }
+    const owner = state.artifacts.find((a) => a.id === snap?.artifactId)?.threadId;
+    if (owner && owner !== state.threadId) { toast("Open the original chat to send this note.", true); return; }
+    await saveSelection(true);
   };
   acts["send-batch"] = async () => { if (focusGuard()) return; await sendBatch(); };
-  acts["clear-drafts"] = async () => { for (const c of drafts()) await removeComment(c.id); };
+  acts["clear-drafts"] = async () => {
+    const pending = drafts();
+    if (pending.length && await confirmBox("Clear draft notes?", "This deletes the unsent review notes for this chat.", "Clear")) {
+      for (const c of pending) if (drafts().some((note) => note.id === c.id)) await removeComment(c.id);
+    }
+  };
   acts["del-comment"] = (b) => void removeComment(b.dataset.id!);
   acts["cmt-open"] = (b) => {
     rv.inline = { kind: b.dataset.kind as CommentKind, filePath: b.dataset.path, hunkId: b.dataset.hunk || undefined, lineStart: b.dataset.line ? Number(b.dataset.line) : undefined, lineEnd: b.dataset.line ? Number(b.dataset.line) : undefined };
     emit("inline");
     setTimeout(() => document.getElementById("inline-text")?.focus(), 30);
   };
-  acts["inline-cancel"] = () => { rv.inline = null; stopMic(); emit("inline"); };
-  acts["inline-mic"] = (b) => { const t = $<HTMLTextAreaElement>("#inline-text"); if (t) toggleMic(b, t, (v) => { lastVoice = v; }); };
+  acts["inline-cancel"] = () => { rv.inline = null; stopMic(true); emit("inline"); };
+  acts["inline-mic"] = (b) => {
+    const field = $<HTMLTextAreaElement>("#inline-text"), original = rv.inline;
+    if (field && original && !original.saving) toggleMic(b, field, (v) => { original.voice = v; }, () => rv.inline === original && field.isConnected);
+  };
   acts["inline-save"] = async () => {
     const i = rv.inline; const t = $<HTMLTextAreaElement>("#inline-text"); if (!i || !t) return;
     const body = t.value.trim(); if (!body) { toast("Write a note first.", true); return; }
-    const c = await createComment({ targetKind: i.kind, filePath: i.filePath ?? null, hunkId: i.hunkId ?? null, lineStart: i.lineStart ?? null, lineEnd: i.lineEnd ?? null, body, voiceTranscript: lastVoice });
-    lastVoice = null; stopMic();
-    if (c) { rv.inline = null; emit("inline"); toast("Saved to your review notes."); }
+    if (i.saving) return;
+    i.saving = true;
+    const c = await createComment({ targetKind: i.kind, filePath: i.filePath ?? null, hunkId: i.hunkId ?? null, lineStart: i.lineStart ?? null, lineEnd: i.lineEnd ?? null, body, voiceTranscript: i.voice ?? null });
+    i.saving = false;
+    if (c && rv.inline === i && i.body?.trim() === body) { stopMic(true); rv.inline = null; emit("inline"); toast("Saved to your review notes."); }
   };
   void get; void activeThread;
 }

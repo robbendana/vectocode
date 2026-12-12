@@ -1,5 +1,5 @@
 import { esc, icon, $ } from "./dom";
-import { state, emit, persist, toast } from "./state";
+import { state, emit, on, persist, toast } from "./state";
 import { get, post, q, tryGet, ApiError, wsUrl } from "./api";
 import { acts } from "./actions";
 import type { LiveBrowserStatus, PasswordSummary } from "./types";
@@ -79,13 +79,26 @@ let bws: WebSocket | null = null;
 let wsReconnectTimer: number | undefined;
 let ro: ResizeObserver | null = null;
 let resizeTimer: number | undefined;
-let urlMatchTimer: number | undefined;
+let addressDraft: string | null = null;
+let matchesRequest = 0;
+let browserRequest = 0, inspectionRequest = 0;
 let lastSentSize = "";
 let moveAt = 0;
 let lastFrameImg: HTMLImageElement | null = null;
 let pendingFrameSrc: string | null = null;
 let decodingFrame = false;
 let viewRect = { left: 0, top: 0, width: 1280, height: 800 };
+
+function clearStream(): void {
+  ++matchesRequest;
+  pendingFrameSrc = null;
+  lastFrameImg = null;
+  lastSentSize = "";
+  const canvas = document.getElementById("brw-canvas") as HTMLCanvasElement | null;
+  if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+  matches = []; lastMatchedUrl = ""; fillMenuOpen = false;
+  updateFillControl();
+}
 
 function sendWs(payload: Record<string, unknown>): boolean {
   if (!bws || bws.readyState !== WebSocket.OPEN) return false;
@@ -143,10 +156,13 @@ function loadNextFrame(): void {
   pendingFrameSrc = null;
   decodingFrame = true;
   const img = new Image();
+  const socket = bws;
   img.onload = () => {
     decodingFrame = false;
-    lastFrameImg = img;
-    drawFrameToCanvas();
+    if (socket && socket === bws && brw.running) {
+      lastFrameImg = img;
+      drawFrameToCanvas();
+    }
     if (pendingFrameSrc) loadNextFrame();
   };
   img.onerror = () => {
@@ -178,23 +194,21 @@ function applyStatus(st: Partial<LiveBrowserStatus> & Record<string, any>): void
 
   if (brw.running !== prevRunning) {
     if (!brw.running) {
-      lastFrameImg = null;
-      pendingFrameSrc = null;
-      fillMenuOpen = false;
+      clearStream();
     }
     refreshPaneIfVisible();
   } else {
     syncUrlInput();
     syncToolbarStates();
   }
-  if (brw.url && brw.url !== prevUrl) {
+  if (brw.running && brw.url && brw.url !== prevUrl) {
     void refreshVaultMatches(brw.url);
   }
 }
 
 function syncUrlInput(): void {
   const inp = document.getElementById("brw-url") as HTMLInputElement | null;
-  if (inp && document.activeElement !== inp && brw.url) {
+  if (inp && addressDraft === null && document.activeElement !== inp && brw.url) {
     inp.value = brw.url;
   }
 }
@@ -234,10 +248,13 @@ function connectBrowserWs(): void {
   } catch {
     return;
   }
+  const socket = bws;
   bws.onopen = () => {
+    if (socket !== bws) return;
     notifyBrowserResize();
   };
   bws.onmessage = (ev) => {
+    if (socket !== bws) return;
     let m: any;
     try { m = JSON.parse(ev.data); } catch { return; }
     if (m.type === "meta") {
@@ -259,7 +276,9 @@ function connectBrowserWs(): void {
     }
   };
   bws.onclose = () => {
+    if (socket !== bws) return;
     bws = null;
+    clearStream();
     if (brw.running && state.live && !state.demo) {
       clearTimeout(wsReconnectTimer);
       wsReconnectTimer = window.setTimeout(() => {
@@ -271,16 +290,20 @@ function connectBrowserWs(): void {
 
 function closeBrowserWs(): void {
   clearTimeout(wsReconnectTimer);
+  clearTimeout(resizeTimer);
+  clearStream();
   try { bws?.close(); } catch { /* ignore */ }
   bws = null;
 }
 
 async function refreshStatus(): Promise<void> {
+  const request = ++browserRequest;
   const st = await tryGet<LiveBrowserStatus & Record<string, any>>("/api/browser/live/status", {
     running: false,
     chromiumAvailable: false,
     url: brw.url,
   });
+  if (request !== browserRequest) return;
   applyStatus(st);
   if (brw.running) {
     connectBrowserWs();
@@ -289,21 +312,18 @@ async function refreshStatus(): Promise<void> {
 }
 
 async function refreshVaultMatches(targetUrl: string): Promise<void> {
+  const request = ++matchesRequest;
   const clean = (targetUrl || "").trim();
-  if (!clean || !/^https?:\/\//i.test(clean)) {
-    if (matches.length) {
-      matches = [];
-      fillMenuOpen = false;
-      updateFillControl();
-    }
-    return;
-  }
+  if (clean !== lastMatchedUrl) { matches = []; fillMenuOpen = false; updateFillControl(); }
   lastMatchedUrl = clean;
+  if (!brw.running || !/^https?:\/\//i.test(clean)) return;
+  let origin: string;
+  try { origin = new URL(clean).origin; } catch { return; }
   const r = await tryGet<{ matches?: PasswordSummary[]; entries?: PasswordSummary[] } | PasswordSummary[]>(
-    `/api/passwords/match${q({ url: clean })}`,
+    `/api/passwords/match${q({ url: origin })}`,
     { matches: [] }
   );
-  if (lastMatchedUrl !== clean) return;
+  if (request !== matchesRequest || !brw.running || lastMatchedUrl !== clean || brw.url !== clean) return;
   const list = Array.isArray(r) ? r : (r?.matches ?? r?.entries ?? []);
   matches = Array.isArray(list) ? list : [];
   if (!matches.length) fillMenuOpen = false;
@@ -311,7 +331,7 @@ async function refreshVaultMatches(targetUrl: string): Promise<void> {
 }
 
 function fillControlHtml(): string {
-  if (!matches.length) return "";
+  if (!matches.length || brw.loading || !brw.running || addressDraft !== null || lastMatchedUrl !== brw.url) return "";
   return `<div class="brw-fill-wrap" id="brw-fill-wrap" style="position:relative;display:inline-flex">
     <button class="btn-sec btn-sm brw-fill-btn" data-testid="brw-fill-login" data-act="brw-fill-toggle" aria-expanded="${fillMenuOpen}" title="Fill a saved login from your encrypted Password Vault" style="display:inline-flex;align-items:center;gap:5px">
       ${icon("key", 12)}<span>Fill saved login</span><span class="mono" style="font-size:10.5px;color:var(--vecto)">${matches.length}</span>
@@ -362,7 +382,16 @@ function updatePcDrawer(): void {
   if (host) host.innerHTML = pcDrawerHtml();
 }
 
+function forgetInspection(): void {
+  ++inspectionRequest;
+  Object.assign(pc, { open: false, loading: false, error: "", width: 0, height: 0, pngBase64: "", windows: [] });
+  updatePcDrawer();
+}
+
 async function fetchPcInspection(): Promise<void> {
+  if (!pc.open) return;
+  const request = ++inspectionRequest;
+  pc.pngBase64 = ""; pc.windows = []; pc.width = pc.height = 0;
   pc.loading = true;
   pc.error = "";
   updatePcDrawer();
@@ -371,17 +400,18 @@ async function fetchPcInspection(): Promise<void> {
       get<{ width: number; height: number; pngBase64: string }>("/api/computer/screenshot"),
       tryGet<{ windows: PcWindow[] }>("/api/computer/windows", { windows: [] }),
     ]);
+    if (request !== inspectionRequest || !pc.open) return;
     pc.width = shot?.width ?? 0;
     pc.height = shot?.height ?? 0;
     pc.pngBase64 = shot?.pngBase64 ?? "";
     pc.windows = Array.isArray(wins?.windows) ? wins.windows : [];
   } catch (e) {
+    if (request !== inspectionRequest || !pc.open) return;
     pc.error = e instanceof ApiError && e.status === 0
       ? "Screen inspection needs the VectoCode engine running."
       : (e as Error).message;
   } finally {
-    pc.loading = false;
-    updatePcDrawer();
+    if (request === inspectionRequest) { pc.loading = false; updatePcDrawer(); }
   }
 }
 
@@ -495,9 +525,11 @@ export function notifyBrowserResize(): void {
 }
 
 async function startBrowser(targetUrl?: string, visibleOverride?: boolean): Promise<void> {
+  if (brw.loading) return;
+  const request = ++browserRequest;
   const raw = (targetUrl ?? ($<HTMLInputElement>("#brw-url")?.value.trim() || brw.url || "https://example.com")).trim();
   const url = normalizeBrowserUrl(raw) || "https://example.com";
-  brw.url = url;
+  addressDraft = url;
   const wrap = document.getElementById("brw-canvas-wrap");
   const width = wrap && wrap.clientWidth >= 320 ? Math.min(2560, Math.round(wrap.clientWidth)) : brw.width || 1280;
   const height = wrap && wrap.clientHeight >= 240 ? Math.min(1600, Math.round(wrap.clientHeight)) : brw.height || 800;
@@ -510,6 +542,8 @@ async function startBrowser(targetUrl?: string, visibleOverride?: boolean): Prom
       height,
       visible: visibleOverride ?? brw.visible,
     });
+    if (request !== browserRequest) return;
+    if (addressDraft === url) addressDraft = null;
     lastSentSize = "";
     applyStatus(st);
     connectBrowserWs();
@@ -523,11 +557,11 @@ async function startBrowser(targetUrl?: string, visibleOverride?: boolean): Prom
 }
 
 async function stopBrowser(): Promise<void> {
+  ++browserRequest;
   brw.loading = true;
   refreshPaneIfVisible();
   try {
     await post("/api/browser/live/stop", {});
-    brw.running = false;
     closeBrowserWs();
     applyStatus({ running: false, visible: false });
   } catch (e) {
@@ -541,14 +575,17 @@ async function stopBrowser(): Promise<void> {
 async function navigateBrowser(rawUrl: string): Promise<void> {
   const url = normalizeBrowserUrl(rawUrl);
   if (!url) { toast("Type a web address first.", true); return; }
-  brw.url = url;
-  syncUrlInput();
+  addressDraft = url;
+  updateFillControl();
   if (!brw.running) {
     await startBrowser(url);
     return;
   }
+  const request = ++browserRequest;
   try {
     const st = await post<LiveBrowserStatus & Record<string, any>>("/api/browser/live/navigate", { url });
+    if (request !== browserRequest) return;
+    if (addressDraft === url) addressDraft = null;
     applyStatus(st);
     connectBrowserWs();
     void refreshVaultMatches(st.url || url);
@@ -581,7 +618,7 @@ export function openPcScreenInspect(): void {
 }
 
 export function paneBrowser(b: HTMLElement): void {
-  if (!brw.statusChecked && !state.demo) {
+  if (!brw.statusChecked && !state.demo && !brw.loading) {
     void refreshStatus();
   } else if (brw.running && (!bws || bws.readyState !== WebSocket.OPEN)) {
     connectBrowserWs();
@@ -598,7 +635,7 @@ export function paneBrowser(b: HTMLElement): void {
       <button class="x-btn" data-act="brw-forward" aria-label="Forward" title="Forward" ${brw.running ? "" : "disabled"}>${icon("forward", 14)}</button>
       <button class="x-btn" data-act="brw-reload" aria-label="Reload" title="Reload" ${brw.running ? "" : "disabled"}>${icon("refresh", 13)}</button>
       <button class="btn-ghost btn-sm" data-act="brw-home" aria-label="Home" title="Go to start page">Home</button>
-      <input class="field mono" id="brw-url" type="text" value="${esc(brw.url)}" placeholder="Type a website address, e.g. github.com or example.com" aria-label="Website address">
+      <input class="field mono" id="brw-url" type="text" value="${esc(addressDraft ?? brw.url)}" placeholder="Type a website address, e.g. github.com or example.com" aria-label="Website address">
       <button class="btn-sec btn-sm" data-act="brw-go">Go</button>
       <span id="brw-fill-host">${fillControlHtml()}</span>
       <button class="btn-sec btn-sm ${brw.visible ? "on" : ""}" data-act="brw-popout" aria-pressed="${brw.visible}" title="Open in a separate browser window" style="display:inline-flex;align-items:center;gap:5px">${icon("external", 12)}<span>Separate window</span></button>
@@ -608,7 +645,7 @@ export function paneBrowser(b: HTMLElement): void {
     </div>
     <div id="brw-pc-host">${pcDrawerHtml()}</div>
     <div class="brw-stage" id="brw-canvas-wrap">
-      <canvas id="brw-canvas" class="brw-canvas" tabindex="0" aria-label="Live built-in browser view" style="${brw.running ? "width:100%;height:100%" : "position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none"}"></canvas>
+      <canvas id="brw-canvas" class="brw-canvas" tabindex="${brw.running ? 0 : -1}" aria-label="Live built-in browser view" style="${brw.running ? "width:100%;height:100%" : "position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none"}"></canvas>
       <div class="brw-idle ${brw.running ? "hidden" : ""}" data-testid="browser-idle">
         <div style="color:var(--text-3)">${icon("globe", 26)}</div>
         <div style="font-size:15px;font-weight:600;color:var(--text)">Built-in Browser</div>
@@ -641,12 +678,16 @@ export function paneBrowser(b: HTMLElement): void {
 }
 
 export function initBrowserPane(): void {
+  on("project-reset", forgetInspection);
+  on("worktree-reset", forgetInspection);
+  on("rp", () => { if (!state.rpOpen || state.rpTab !== "browser" || state.transcriptViewer) forgetInspection(); });
+  on("nav", () => { if (state.view !== "chat" || state.rpTab !== "browser") forgetInspection(); });
   document.addEventListener("input", (e) => {
     const t = e.target as HTMLInputElement;
     if (t.id === "brw-url") {
-      brw.url = t.value;
-      clearTimeout(urlMatchTimer);
-      urlMatchTimer = window.setTimeout(() => void refreshVaultMatches(brw.url), 180);
+      addressDraft = t.value === brw.url ? null : t.value;
+      fillMenuOpen = false;
+      updateFillControl();
     }
   });
   document.addEventListener("click", (e) => {
@@ -711,15 +752,16 @@ export function initBrowserPane(): void {
     const entryId = b.dataset.id;
     fillMenuOpen = false;
     updateFillControl();
-    if (!entryId) return;
+    if (!entryId || brw.loading || addressDraft !== null || lastMatchedUrl !== brw.url || !matches.some((m) => m.id === entryId)) return;
     if (!brw.running) { toast("Start the built-in browser first.", true); return; }
     try {
       const r = await post<{ ok: boolean; filledUsername: boolean; filledPassword: boolean; submitted: boolean }>(
         "/api/browser/live/vault-fill",
-        { entryId, submit: true }
+        { entryId, submit: false }
       );
       if (r.filledUsername || r.filledPassword) {
-        toast(r.submitted ? "Filled login and signed in." : "Filled login from your vault.");
+        toast(r.filledUsername && r.filledPassword ? "Filled login details. Review them before signing in." :
+          r.filledUsername ? "Filled username only. Review it before signing in." : "Filled password only. Review it before signing in.");
       } else {
         toast("No visible login form found on this page.", true);
       }
@@ -729,6 +771,7 @@ export function initBrowserPane(): void {
   };
   acts["brw-inspect-pc"] = () => {
     pc.open = !pc.open;
+    if (!pc.open) forgetInspection();
     const btn = document.querySelector<HTMLElement>('[data-testid="brw-inspect-pc"]');
     if (btn) {
       btn.classList.toggle("on", pc.open);
@@ -740,7 +783,7 @@ export function initBrowserPane(): void {
   };
   acts["brw-inspect-refresh"] = () => void fetchPcInspection();
   acts["brw-inspect-close"] = () => {
-    pc.open = false;
+    forgetInspection();
     const btn = document.querySelector<HTMLElement>('[data-testid="brw-inspect-pc"]');
     if (btn) {
       btn.classList.remove("on");

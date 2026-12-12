@@ -200,8 +200,6 @@ fn infer_search_provider(explicit: &str, api_key: &str) -> String {
         "tavily".to_string()
     } else if k.starts_with("pplx-") {
         "perplexity".to_string()
-    } else if k.starts_with("BSA") {
-        "brave".to_string()
     } else {
         "brave".to_string()
     }
@@ -383,22 +381,35 @@ pub fn list_connectors(
             };
             (connected, status, b.account, detail)
         } else {
-            (false, "disconnected".to_string(), None, default_detail.to_string())
+            (
+                false,
+                "disconnected".to_string(),
+                None,
+                default_detail.to_string(),
+            )
         }
     };
 
-    let (notion_ok, notion_status, notion_acc, notion_detail) =
-        blob_state(notion_blob, "Connect an integration token to search Notion pages and databases.");
-    let (slack_ok, slack_status, slack_acc, slack_detail) =
-        blob_state(slack_blob, "Connect a Slack bot token to list channels and post updates.");
-    let (linear_ok, linear_status, linear_acc, linear_detail) =
-        blob_state(linear_blob, "Connect a Linear API key to read and create Linear issues.");
+    let (notion_ok, notion_status, notion_acc, notion_detail) = blob_state(
+        notion_blob,
+        "Connect an integration token to search Notion pages and databases.",
+    );
+    let (slack_ok, slack_status, slack_acc, slack_detail) = blob_state(
+        slack_blob,
+        "Connect a Slack bot token to list channels and post updates.",
+    );
+    let (linear_ok, linear_status, linear_acc, linear_detail) = blob_state(
+        linear_blob,
+        "Connect a Linear API key to read and create Linear issues.",
+    );
     let (search_ok, search_status, search_acc, search_detail) = blob_state(
         search_blob,
         "Connect Brave, Tavily, Exa, or Perplexity for live web search.",
     );
-    let (hook_ok, hook_status, hook_acc, hook_detail) =
-        blob_state(webhook_blob, "Trigger n8n, Zapier, Make, or custom HTTPS webhooks.");
+    let (hook_ok, hook_status, hook_acc, hook_detail) = blob_state(
+        webhook_blob,
+        "Trigger n8n, Zapier, Make, or custom HTTPS webhooks.",
+    );
 
     let (gws_ok, gws_status, gws_acc, gws_detail) = if let Some(b) = gws_blob {
         let status = if b.last_status.is_empty() {
@@ -421,7 +432,10 @@ pub fn list_connectors(
             true,
             "connected".to_string(),
             Some(gws_local.join(", ")),
-            format!("Detected local Google Workspace tools: {}.", gws_local.join(", ")),
+            format!(
+                "Detected local Google Workspace tools: {}.",
+                gws_local.join(", ")
+            ),
         )
     } else {
         (
@@ -437,7 +451,9 @@ pub fn list_connectors(
             id: "github".into(),
             name: "GitHub".into(),
             category: "Workspace".into(),
-            description: "Connect repositories, branches, and pull requests via VectoCode's GitHub App.".into(),
+            description:
+                "Connect repositories, branches, and pull requests via VectoCode's GitHub App."
+                    .into(),
             connected: gh_connected,
             status: gh_state.into(),
             account: gh_login,
@@ -483,7 +499,8 @@ pub fn list_connectors(
             id: "linear".into(),
             name: "Linear".into(),
             category: "Workspace".into(),
-            description: "Inspect your Linear workspace, list issues, and create issues via GraphQL.".into(),
+            description:
+                "Inspect your Linear workspace, list issues, and create issues via GraphQL.".into(),
             connected: linear_ok,
             status: linear_status,
             account: linear_acc,
@@ -556,7 +573,9 @@ pub fn list_connectors(
             id: "google_workspace".into(),
             name: "Google Workspace".into(),
             category: "Workspace".into(),
-            description: "Docs, Drive, Gmail, and Calendar integration via local skills or OAuth token.".into(),
+            description:
+                "Docs, Drive, Gmail, and Calendar integration via local skills or OAuth token."
+                    .into(),
             connected: gws_ok,
             status: gws_status,
             account: gws_acc,
@@ -573,14 +592,21 @@ pub fn list_connectors(
             id: "mcp_builtin".into(),
             name: "VectoCode Built-in MCP".into(),
             category: "Automation".into(),
-            description: "Expose Browser, Computer Use, Vault autofill, and Connectors to AI models.".into(),
+            description:
+                "Expose Browser, Computer Use, Vault autofill, and Connectors to AI models.".into(),
             connected: mcp_connected,
-            status: if mcp_connected { "connected" } else { "disconnected" }.into(),
+            status: if mcp_connected {
+                "connected"
+            } else {
+                "disconnected"
+            }
+            .into(),
             account: mcp_url,
             detail: if mcp_connected {
                 "Registered as 'vectocode-tools' in global mcp_config.json.".into()
             } else {
-                "One-click registration writes 'vectocode-tools' into global mcp_config.json.".into()
+                "One-click registration writes 'vectocode-tools' into global mcp_config.json."
+                    .into()
             },
             fields: vec![ConnectorField {
                 key: "apiUrl".into(),
@@ -626,7 +652,9 @@ async fn connect_connector_with_endpoints(
     let cid = id.trim();
     match cid {
         "github" => {
-            return Err("Connect GitHub using the one-click GitHub App flow in Settings -> GitHub.".into());
+            return Err(
+                "Connect GitHub using the one-click GitHub App flow in Settings -> GitHub.".into(),
+            );
         }
         "mcp_builtin" => {
             let override_url = req
@@ -651,7 +679,14 @@ async fn connect_connector_with_endpoints(
             }
             let mut fields = HashMap::new();
             fields.insert("token".into(), tok.to_string());
-            save_stored(vault, cid, &StoredConnectorBlob { fields, ..Default::default() })?;
+            save_stored(
+                vault,
+                cid,
+                &StoredConnectorBlob {
+                    fields,
+                    ..Default::default()
+                },
+            )?;
         }
         "slack" => {
             let tok = req.fields.get("token").map(|s| s.trim()).unwrap_or("");
@@ -660,7 +695,14 @@ async fn connect_connector_with_endpoints(
             }
             let mut fields = HashMap::new();
             fields.insert("token".into(), tok.to_string());
-            save_stored(vault, cid, &StoredConnectorBlob { fields, ..Default::default() })?;
+            save_stored(
+                vault,
+                cid,
+                &StoredConnectorBlob {
+                    fields,
+                    ..Default::default()
+                },
+            )?;
         }
         "linear" => {
             let key = req.fields.get("apiKey").map(|s| s.trim()).unwrap_or("");
@@ -669,7 +711,14 @@ async fn connect_connector_with_endpoints(
             }
             let mut fields = HashMap::new();
             fields.insert("apiKey".into(), key.to_string());
-            save_stored(vault, cid, &StoredConnectorBlob { fields, ..Default::default() })?;
+            save_stored(
+                vault,
+                cid,
+                &StoredConnectorBlob {
+                    fields,
+                    ..Default::default()
+                },
+            )?;
         }
         "web_search" => {
             let key = req.fields.get("apiKey").map(|s| s.trim()).unwrap_or("");
@@ -681,14 +730,26 @@ async fn connect_connector_with_endpoints(
             let mut fields = HashMap::new();
             fields.insert("provider".into(), provider);
             fields.insert("apiKey".into(), key.to_string());
-            save_stored(vault, cid, &StoredConnectorBlob { fields, ..Default::default() })?;
+            save_stored(
+                vault,
+                cid,
+                &StoredConnectorBlob {
+                    fields,
+                    ..Default::default()
+                },
+            )?;
         }
         "webhooks" => {
             let raw_url = req.fields.get("url").map(|s| s.trim()).unwrap_or("");
             let clean_url = validate_webhook_url(raw_url, ep.allow_loopback_webhook)?;
             let mut fields = HashMap::new();
             fields.insert("url".into(), clean_url);
-            if let Some(label) = req.fields.get("label").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            if let Some(label) = req
+                .fields
+                .get("label")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
                 fields.insert("label".into(), label.to_string());
             }
             if let Some(sec) = req
@@ -699,16 +760,34 @@ async fn connect_connector_with_endpoints(
             {
                 fields.insert("secretHeader".into(), sec.to_string());
             }
-            save_stored(vault, cid, &StoredConnectorBlob { fields, ..Default::default() })?;
+            save_stored(
+                vault,
+                cid,
+                &StoredConnectorBlob {
+                    fields,
+                    ..Default::default()
+                },
+            )?;
         }
         "google_workspace" => {
-            let tok = req.fields.get("accessToken").map(|s| s.trim()).unwrap_or("");
+            let tok = req
+                .fields
+                .get("accessToken")
+                .map(|s| s.trim())
+                .unwrap_or("");
             if tok.is_empty() {
                 return Err("Provide a Google Workspace OAuth access token to store.".into());
             }
             let mut fields = HashMap::new();
             fields.insert("accessToken".into(), tok.to_string());
-            save_stored(vault, cid, &StoredConnectorBlob { fields, ..Default::default() })?;
+            save_stored(
+                vault,
+                cid,
+                &StoredConnectorBlob {
+                    fields,
+                    ..Default::default()
+                },
+            )?;
         }
         other => return Err(format!("Unknown connector '{other}'.")),
     }
@@ -745,7 +824,10 @@ async fn test_connector_with_endpoints(
                 status: st.to_string(),
                 account: login.clone(),
                 detail: if ok {
-                    format!("Connected to GitHub as {}.", login.as_deref().unwrap_or("user"))
+                    format!(
+                        "Connected to GitHub as {}.",
+                        login.as_deref().unwrap_or("user")
+                    )
                 } else {
                     "GitHub is not connected yet.".into()
                 },
@@ -754,14 +836,18 @@ async fn test_connector_with_endpoints(
         "mcp_builtin" => {
             let servers = read_mcp_servers_map(&global_mcp_path(data_dir));
             let entry = servers.get("vectocode-tools");
-            let url = entry.and_then(|v| v.get("url")).and_then(Value::as_str).map(str::to_string);
+            let url = entry
+                .and_then(|v| v.get("url"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let ok = entry.is_some();
             return Ok(ConnectorTestResult {
                 ok,
                 status: if ok { "connected" } else { "disconnected" }.into(),
                 account: url,
                 detail: if ok {
-                    "Built-in MCP server 'vectocode-tools' is registered in global mcp_config.json.".into()
+                    "Built-in MCP server 'vectocode-tools' is registered in global mcp_config.json."
+                        .into()
                 } else {
                     "Built-in MCP server is not registered yet.".into()
                 },
@@ -780,7 +866,10 @@ async fn test_connector_with_endpoints(
                     ok: true,
                     status: "connected".into(),
                     account: Some(local.join(", ")),
-                    detail: format!("Detected local Google Workspace tools: {}.", local.join(", ")),
+                    detail: format!(
+                        "Detected local Google Workspace tools: {}.",
+                        local.join(", ")
+                    ),
                 });
             }
         }
@@ -808,7 +897,11 @@ async fn test_connector_with_endpoints(
                 detail: "Linear API key verified.".into(),
             },
             "web_search" => {
-                let prov = blob.fields.get("provider").cloned().unwrap_or_else(|| "brave".into());
+                let prov = blob
+                    .fields
+                    .get("provider")
+                    .cloned()
+                    .unwrap_or_else(|| "brave".into());
                 ConnectorTestResult {
                     ok: true,
                     status: "connected".into(),
@@ -845,7 +938,9 @@ async fn test_connector_with_endpoints(
             "linear" => test_linear(&client, &blob, ep.linear_url).await,
             "web_search" => test_web_search(&client, &blob, ep).await,
             "webhooks" => test_webhook(&client, &blob, ep.allow_loopback_webhook).await,
-            "google_workspace" => test_google_workspace(&client, &blob, ep.google_userinfo_url).await,
+            "google_workspace" => {
+                test_google_workspace(&client, &blob, ep.google_userinfo_url).await
+            }
             _ => return Err(format!("Unknown connector '{cid}'.")),
         }
     };
@@ -858,11 +953,19 @@ async fn test_connector_with_endpoints(
 }
 
 /// Removes a connector's encrypted secrets from `SecretVault` (or removes `vectocode-tools` from MCP config).
-pub fn disconnect_connector(vault: &SecretVault, data_dir: &Path, id: &str) -> Result<bool, String> {
+pub fn disconnect_connector(
+    vault: &SecretVault,
+    data_dir: &Path,
+    id: &str,
+) -> Result<bool, String> {
     match id.trim() {
         "github" => {
-            let a = vault.delete_internal_secret("github_app_credentials").unwrap_or(false);
-            let b = vault.delete_internal_secret("github_user_session").unwrap_or(false);
+            let a = vault
+                .delete_internal_secret("github_app_credentials")
+                .unwrap_or(false);
+            let b = vault
+                .delete_internal_secret("github_user_session")
+                .unwrap_or(false);
             Ok(a || b)
         }
         "mcp_builtin" => {
@@ -915,7 +1018,9 @@ async fn run_connector_action_with_endpoints(
             "status" => Ok(github::status(db, vault)),
             "list_repos" => {
                 let q = params["query"].as_str().unwrap_or("");
-                Ok(json!({ "connector": "github", "action": "list_repos", "repos": github::list_repos(db, q) }))
+                Ok(
+                    json!({ "connector": "github", "action": "list_repos", "repos": github::list_repos(db, q) }),
+                )
             }
             _ => Err(format!("Unsupported GitHub connector action '{act}'.")),
         };
@@ -940,7 +1045,9 @@ async fn run_connector_action_with_endpoints(
         "slack" => run_slack_action(&client, &blob, act, &params, ep.slack_base).await,
         "linear" => run_linear_action(&client, &blob, act, &params, ep.linear_url).await,
         "web_search" => run_web_search_action(&client, &blob, act, &params, ep).await,
-        "webhooks" => run_webhook_action(&client, &blob, act, &params, ep.allow_loopback_webhook).await,
+        "webhooks" => {
+            run_webhook_action(&client, &blob, act, &params, ep.allow_loopback_webhook).await
+        }
         "google_workspace" => {
             run_google_workspace_action(&client, &blob, act, ep.google_userinfo_url).await
         }
@@ -948,7 +1055,11 @@ async fn run_connector_action_with_endpoints(
     }
 }
 
-async fn test_notion(client: &Client, blob: &StoredConnectorBlob, base: &str) -> ConnectorTestResult {
+async fn test_notion(
+    client: &Client,
+    blob: &StoredConnectorBlob,
+    base: &str,
+) -> ConnectorTestResult {
     let tok = blob.fields.get("token").map(String::as_str).unwrap_or("");
     let url = format!("{}/v1/users/me", base.trim_end_matches('/'));
     match client
@@ -993,7 +1104,11 @@ async fn test_notion(client: &Client, blob: &StoredConnectorBlob, base: &str) ->
     }
 }
 
-async fn test_slack(client: &Client, blob: &StoredConnectorBlob, base: &str) -> ConnectorTestResult {
+async fn test_slack(
+    client: &Client,
+    blob: &StoredConnectorBlob,
+    base: &str,
+) -> ConnectorTestResult {
     let tok = blob.fields.get("token").map(String::as_str).unwrap_or("");
     let url = format!("{}/auth.test", base.trim_end_matches('/'));
     match client.post(&url).bearer_auth(tok).send().await {
@@ -1048,7 +1163,11 @@ fn linear_auth_value(key: &str) -> String {
     }
 }
 
-async fn test_linear(client: &Client, blob: &StoredConnectorBlob, url: &str) -> ConnectorTestResult {
+async fn test_linear(
+    client: &Client,
+    blob: &StoredConnectorBlob,
+    url: &str,
+) -> ConnectorTestResult {
     let key = blob.fields.get("apiKey").map(String::as_str).unwrap_or("");
     match client
         .post(url)
@@ -1205,14 +1324,19 @@ async fn test_webhook(
         .map(String::as_str)
         .filter(|s| !s.is_empty())
     {
-        req = req.header("Authorization", sec).header("X-Webhook-Secret", sec);
+        req = req
+            .header("Authorization", sec)
+            .header("X-Webhook-Secret", sec);
     }
     match req.send().await {
         Ok(r) if r.status().is_success() => ConnectorTestResult {
             ok: true,
             status: "connected".into(),
             account: Some(label),
-            detail: format!("Webhook endpoint answered with HTTP {}.", r.status().as_u16()),
+            detail: format!(
+                "Webhook endpoint answered with HTTP {}.",
+                r.status().as_u16()
+            ),
         },
         Ok(r) => ConnectorTestResult {
             ok: false,
@@ -1234,7 +1358,11 @@ async fn test_google_workspace(
     blob: &StoredConnectorBlob,
     userinfo_url: &str,
 ) -> ConnectorTestResult {
-    let tok = blob.fields.get("accessToken").map(String::as_str).unwrap_or("");
+    let tok = blob
+        .fields
+        .get("accessToken")
+        .map(String::as_str)
+        .unwrap_or("");
     match client.get(userinfo_url).bearer_auth(tok).send().await {
         Ok(r) if r.status().is_success() => {
             let v: Value = r.json().await.unwrap_or(Value::Null);
@@ -1316,11 +1444,18 @@ async fn run_slack_action(
     let base = base.trim_end_matches('/');
     match action {
         "list_channels" | "conversations.list" => {
-            let limit = params["limit"].as_u64().unwrap_or(50).clamp(1, 200).to_string();
+            let limit = params["limit"]
+                .as_u64()
+                .unwrap_or(50)
+                .clamp(1, 200)
+                .to_string();
             let resp = client
                 .get(format!("{base}/conversations.list"))
                 .bearer_auth(tok)
-                .query(&[("types", "public_channel,private_channel"), ("limit", &limit)])
+                .query(&[
+                    ("types", "public_channel,private_channel"),
+                    ("limit", &limit),
+                ])
                 .send()
                 .await
                 .map_err(|e| format!("Slack conversations.list failed: {e}"))?;
@@ -1538,7 +1673,9 @@ async fn run_webhook_action(
         .map(String::as_str)
         .filter(|s| !s.is_empty())
     {
-        req = req.header("Authorization", sec).header("X-Webhook-Secret", sec);
+        req = req
+            .header("Authorization", sec)
+            .header("X-Webhook-Secret", sec);
     }
     let resp = req
         .send()
@@ -1549,7 +1686,7 @@ async fn run_webhook_action(
     if !(200..300).contains(&code) {
         return Err(format!("Webhook endpoint returned HTTP {code}."));
     }
-    let parsed = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| Value::String(text));
+    let parsed = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
     Ok(json!({
         "connector": "webhooks",
         "action": "trigger",
@@ -1566,7 +1703,11 @@ async fn run_google_workspace_action(
 ) -> Result<Value, String> {
     match action {
         "status" | "userinfo" => {
-            let tok = blob.fields.get("accessToken").map(String::as_str).unwrap_or("");
+            let tok = blob
+                .fields
+                .get("accessToken")
+                .map(String::as_str)
+                .unwrap_or("");
             let resp = client
                 .get(userinfo_url)
                 .bearer_auth(tok)
@@ -1727,12 +1868,22 @@ mod tests {
                 "mcp_builtin"
             ]
         );
-        assert!(items.iter().find(|c| c.id == "mcp_builtin").unwrap().connected);
+        assert!(
+            items
+                .iter()
+                .find(|c| c.id == "mcp_builtin")
+                .unwrap()
+                .connected
+        );
 
         assert!(disconnect_connector(&vault, &dir, "mcp_builtin").unwrap());
         let cfg_after = get_mcp_config(&dir, None, &settings);
         assert!(cfg_after.global["mcpServers"]["custom-mcp"].is_object());
-        assert!(cfg_after.global["mcpServers"].get("vectocode-tools").is_none());
+        assert!(
+            cfg_after.global["mcpServers"]
+                .get("vectocode-tools")
+                .is_none()
+        );
 
         // Webhook SSRF checks
         assert!(validate_webhook_url("http://169.254.169.254/latest/meta-data", false).is_err());
@@ -1806,10 +1957,20 @@ mod tests {
         .await
         .unwrap();
         assert!(s_res.ok);
-        assert_eq!(s_res.account.as_deref(), Some("VectoCodeTeam (vectocode-bot)"));
-        let ch = run_connector_action_with_endpoints(&db, &vault, "slack", "list_channels", json!({}), ep)
-            .await
-            .unwrap();
+        assert_eq!(
+            s_res.account.as_deref(),
+            Some("VectoCodeTeam (vectocode-bot)")
+        );
+        let ch = run_connector_action_with_endpoints(
+            &db,
+            &vault,
+            "slack",
+            "list_channels",
+            json!({}),
+            ep,
+        )
+        .await
+        .unwrap();
         assert_eq!(ch["channels"][0]["name"], "general");
         let posted = run_connector_action_with_endpoints(
             &db,
@@ -1839,9 +2000,16 @@ mod tests {
         .unwrap();
         assert!(l_res.ok);
         assert_eq!(l_res.account.as_deref(), Some("Linear Tester"));
-        let issues = run_connector_action_with_endpoints(&db, &vault, "linear", "list_issues", json!({}), ep)
-            .await
-            .unwrap();
+        let issues = run_connector_action_with_endpoints(
+            &db,
+            &vault,
+            "linear",
+            "list_issues",
+            json!({}),
+            ep,
+        )
+        .await
+        .unwrap();
         assert_eq!(issues["data"]["issues"]["nodes"][0]["identifier"], "VC-1");
 
         // Web Search (Brave)
@@ -1912,7 +2080,10 @@ mod tests {
             "BSA-valid-key-999",
             "super-hook-secret-xyz",
         ] {
-            assert!(!listed_json.contains(secret), "list_connectors leaked secret");
+            assert!(
+                !listed_json.contains(secret),
+                "list_connectors leaked secret"
+            );
             for entry in std::fs::read_dir(&dir).unwrap().flatten() {
                 if entry.path().is_file() {
                     let raw = std::fs::read_to_string(entry.path()).unwrap_or_default();

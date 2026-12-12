@@ -82,7 +82,7 @@ function killProcessTree(proc) {
 
 export async function runStandaloneDesktopCheck() {
   const exeName = process.platform === "win32" ? "vectocode-desktop.exe" : "vectocode-desktop";
-  const deskPath = path.join(ROOT, "target", "release", exeName);
+  const deskPath = process.env.VECTOCODE_DESKTOP_BIN || path.join(ROOT, "target", "release", exeName);
   assert.ok(fs.existsSync(deskPath), `Missing release desktop binary: ${deskPath}`);
 
   const stat = fs.statSync(deskPath);

@@ -1,0 +1,122 @@
+.plugin-manager { color:var(--text); font-size:14px; min-width:0; overflow-wrap:anywhere; }
+.plugin-manager .plugin-header, .plugin-manager .plugin-line, .plugin-manager .plugin-scopes { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.plugin-manager .plugin-header { justify-content:space-between; margin:0 0 10px; }
+.plugin-manager .plugin-header h2 { font:600 19px/1.3 var(--font); letter-spacing:-.45px; }
+.plugin-manager .plugin-help { color:var(--text-2); font-size:13.5px; line-height:1.55; margin:10px 0 17px; }
+.plugin-manager .btn-row { display:flex; gap:9px; flex-wrap:wrap; }
+.plugin-manager .btn-sec, .plugin-manager .btn-cta, .plugin-manager .btn-ghost { font-size:13px; min-height:34px; }
+.plugin-manager .plugin-scopes { width:fit-content; max-width:100%; padding:4px; gap:4px; border-radius:8px; background:var(--line); margin-top:22px; }
+.plugin-manager .plugin-scopes button { display:flex; align-items:center; gap:8px; font-weight:500; padding:9px 13px; font-size:13px; color:var(--text-2); border-radius:5px; text-align:left; }
+.plugin-manager .plugin-scopes button[aria-pressed="true"] { color:var(--text); background:var(--line-3); }
+.plugin-manager .plugin-group { margin:24px 0; }
+.plugin-manager .plugin-group h3 { display:flex; font-size:14px; font-weight:550; align-items:center; gap:12px; padding-bottom:10px; border-bottom:1px solid var(--line-2); }
+.plugin-manager .plugin-group h3 span, .plugin-manager .plugin-line span { font-size:12.5px; font-weight:400; color:var(--text-2); }
+.plugin-manager .plugin-line span { display:flex; margin-left:auto; gap:6px; align-items:center; }
+.plugin-manager .plugin-line { text-align:left; width:100%; padding:14px 0; min-height:50px; font-weight:500; }
+.plugin-manager .plugin-line strong { font-weight:550; font-size:14px; color:var(--text); }
+.plugin-manager .plugin-line code { font:12px/1.5 var(--mono); color:var(--text-2); background:var(--line); padding:1px 5px; border-radius:4px; }
+.plugin-manager .plugin-line[aria-expanded="false"] > svg { transform:rotate(-90deg); }
+.plugin-manager .plugin-item { border-bottom:1px solid var(--line-2); }
+.plugin-manager .plugin-expanded { padding:0 0 20px 25px; }
+.plugin-manager .plugin-expanded .hrow, .plugin-manager .hline-card { background:none; border:0; border-radius:0; box-shadow:none; }
+.plugin-manager .plugin-expanded .hrow { padding:4px 0; }
+.plugin-manager .plugin-expanded .view-lead { margin:0 0 7px; color:var(--text-2); }
+.plugin-manager label { display:grid; font-size:13px; gap:6px; min-width:0; width:100%; }
+.plugin-manager label .field { min-width:0; width:100%; }
+.plugin-manager .plugin-expanded [data-act="plugin-use"] { align-self:flex-end; }
+.plugin-manager [role="alert"] { color:var(--red); }
+.plugin-manager [data-act="plugin-refresh"] { color:var(--text-2); }
+.plugin-manager button:focus-visible { outline:2px solid var(--vc-accent-ink); outline-offset:2px; }
+@media(max-width:650px) {
+  .plugin-manager .plugin-expanded { padding-left:0; }
+  .plugin-manager .plugin-scopes button, .plugin-manager .btn-sec, .plugin-manager .btn-cta { min-height:44px; }
+}
+
+/* Extensions shares the settings dialog. Use the same surface, spacing,
+   scroll behavior and focus treatment in each extension category. */
+#settings-layer > #page[aria-label="Extensions"] {
+  width:min(1030px,100%);
+  height:min(776px,100%);
+}
+@media(max-width:540px), (max-height:480px) {
+  #settings-layer > #page[aria-label="Extensions"] { height:100%; }
+}
+#settings-layer .settings-shell.ext-shell { margin:0; width:100%; min-width:0; }
+#settings-layer .ext-shell .sr-nav { display:flex; }
+#settings-layer .ext-shell .sr-grp { display:flex; }
+#settings-layer .ext-shell .sr-btn { display:flex; align-items:center; text-align:left; }
+#settings-layer .ext-shell .ext-count { margin-left:auto; color:var(--text-3); font-size:12px; font-variant-numeric:tabular-nums; }
+#settings-layer .ext-shell .settings-main { min-width:0; }
+#settings-layer .ext-detail { min-width:0; font-size:var(--vc-size,14px); overflow-wrap:anywhere; }
+#settings-layer .ext-detail > :is(.view-lead,.set-pane-head p), .plugin-manager .plugin-help {
+  color:var(--text-2);
+  font-size:var(--vc-size,13.5px);
+  line-height:1.55;
+  margin:8px 0 19px;
+}
+#settings-layer .ext-detail > div + div:not(.access-manager) { margin-top:22px; }
+#settings-layer .ext-detail .catalog-grid { display:block; border-top:1px solid var(--settings-line); }
+#settings-layer .ext-detail .catalog-card,
+#settings-layer .ext-detail .mcp-card {
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  gap:18px;
+  background:transparent;
+  box-shadow:none;
+  min-height:66px;
+  border:0;
+  border-bottom:1px solid var(--settings-line);
+  padding:13px 0;
+  border-radius:0;
+}
+#settings-layer .ext-detail :is(.catalog-card,.mcp-card) > button { width:auto; flex:none; margin:0; }
+#settings-layer .ext-detail .catalog-card .t,
+#settings-layer .ext-detail .set-group-title { color:var(--text); font-size:14px; font-weight:550; letter-spacing:-.012em; text-transform:none; }
+#settings-layer .ext-detail .catalog-card .s { font-size:13px; color:var(--text-2); line-height:1.52; margin-top:3px; }
+#settings-layer .ext-detail .access-head h3 { font-size:19px; font-weight:580; letter-spacing:-.033em; }
+#settings-layer .ext-detail :is(.plugin-help,.plugin-description) { margin:10px 0 16px; }
+#settings-layer .ext-detail .plugin-description { color:var(--text-2); font-size:13px; margin:4px 0 9px; }
+#settings-layer .ext-detail .plugin-header { margin:0 0 10px; }
+#settings-layer .ext-detail .plugin-header h2 { margin:0; }
+#settings-layer .plugin-manager .plugin-link { line-height:inherit; font-weight:500; color:var(--vc-accent-ink,var(--vecto)); text-underline-offset:3px; }
+#settings-layer .plugin-manager .plugin-link:hover { text-decoration:underline; }
+#settings-layer .plugin-manager .plugin-scopes { background:var(--settings-control); }
+#settings-layer .plugin-manager .plugin-scopes button[aria-pressed="true"] { background:var(--settings-edge); color:var(--text); }
+#settings-layer .plugin-manager .plugin-item { border-color:var(--settings-line); }
+#settings-layer .plugin-manager .plugin-line { padding:15px 0; gap:11px; }
+#settings-layer .plugin-manager .plugin-line:hover strong { color:var(--vc-accent-ink,var(--vecto)); }
+#settings-layer .plugin-manager .plugin-line code { max-width:100%; white-space:normal; }
+#settings-layer .ext-detail .plugin-manager .plugin-entry { padding:8px 0; border:none; gap:6px; line-height:1.5; align-items:stretch; }
+#settings-layer .ext-detail .plugin-manager .plugin-entry + .plugin-entry { border-top:1px solid var(--settings-line); margin-top:12px; padding-top:16px; }
+#settings-layer .plugin-entry .txt { display:flex; gap:8px; flex-wrap:wrap; align-items:baseline; }
+#settings-layer .plugin-entry .txt .t { font-size:12px; font-family:var(--mono); font-weight:500; color:var(--text-2); }
+#settings-layer .plugin-entry .txt .s { margin-top:0; font-size:12px; color:var(--text-3); }
+#settings-layer .plugin-entry [data-act="plugin-use"] { display:inline-flex; margin-top:4px; justify-content:center; gap:7px; align-self:flex-end; }
+#settings-layer .plugin-editor > .hrow { padding:6px 0; gap:13px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+#settings-layer .plugin-editor > .hrow > :is(p,b,.btn-row,.plugin-entry,.set-group-title,[role="alert"]),
+#settings-layer .plugin-editor label:has(textarea,select,#plugin-description) { grid-column:1 / -1; }
+#settings-layer .plugin-editor select { max-width:100%; }
+#settings-layer .plugin-editor :is(.s,.plugin-description) { color:var(--text-2); line-height:1.55; font-size:13px; margin:0; }
+#settings-layer .plugin-editor label { font-size:13px; font-weight:500; }
+#settings-layer .plugin-editor label .field { font-size:13.5px; font-weight:400; padding:0 11px; min-height:34px; }
+#settings-layer .plugin-editor label textarea.field { padding-block:9px; }
+#settings-layer .plugin-expanded > .btn-row { margin-top:12px; }
+#settings-layer .plugin-expanded > .btn-row [data-act="plugin-use"] { align-self:stretch; gap:7px; }
+#settings-layer .plugin-editor textarea.field { line-height:1.55; min-height:100px; }
+#settings-layer .ext-detail .plugin-manager [data-act="plugin-refresh"] { padding:7px 0; }
+#settings-layer .ext-detail :is(.btn-row,.ctl) { flex-wrap:wrap; }
+@media(min-width:861px) {
+  #settings-layer .ext-shell { grid-template-columns:208px minmax(0,1fr); }
+  #settings-layer .ext-shell .sr-btn { width:100%; }
+}
+@media(max-width:860px) {
+  #settings-layer .ext-shell .sr-btn { flex:none; white-space:nowrap; }
+  #settings-layer .ext-shell .sr-btn .ext-count { margin-left:6px; }
+  #settings-layer .ext-shell .sr-nav { scrollbar-width:none; }
+  #settings-layer .ext-detail :is(.catalog-card,.mcp-card) { gap:10px; flex-wrap:wrap; }
+  #settings-layer .ext-detail .plugin-editor > .hrow { grid-template-columns:minmax(0,1fr); }
+  #settings-layer .plugin-manager .plugin-line { gap:6px 9px; }
+  #settings-layer .plugin-manager .plugin-line code { order:4; flex-basis:100%; padding:0 0 0 23px; background:none; }
+}

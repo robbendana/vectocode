@@ -196,11 +196,11 @@ Write-Output "$($bounds.Width),$($bounds.Height)"
         let (w, h) = parse_png_dimensions(&bytes)
             .or_else(|| parse_wh_pair(&stdout))
             .unwrap_or((0, 0));
-        return Ok(ComputerScreenshot {
+        Ok(ComputerScreenshot {
             width: w,
             height: h,
             png_base64: B64.encode(&bytes),
-        });
+        })
     }
 
     #[cfg(target_os = "macos")]
@@ -211,11 +211,11 @@ Write-Output "$($bounds.Width),$($bounds.Height)"
             .await
             .map_err(|e| format!("macOS screen capture could not be read: {e}"))?;
         let (w, h) = parse_png_dimensions(&bytes).unwrap_or((0, 0));
-        return Ok(ComputerScreenshot {
+        Ok(ComputerScreenshot {
             width: w,
             height: h,
             png_base64: B64.encode(&bytes),
-        });
+        })
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -234,11 +234,11 @@ Write-Output "$($bounds.Width),$($bounds.Height)"
             .await
             .map_err(|e| format!("Linux screen capture could not be read: {e}"))?;
         let (w, h) = parse_png_dimensions(&bytes).unwrap_or((0, 0));
-        return Ok(ComputerScreenshot {
+        Ok(ComputerScreenshot {
             width: w,
             height: h,
             png_base64: B64.encode(&bytes),
-        });
+        })
     }
 }
 
@@ -342,7 +342,12 @@ end tell"#;
             let ids_raw =
                 run_simple_cmd("xdotool", &["search", "--onlyvisible", "--name", "."], 8).await?;
             let mut wins = Vec::new();
-            for wid in ids_raw.lines().map(str::trim).filter(|s| !s.is_empty()).take(50) {
+            for wid in ids_raw
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .take(50)
+            {
                 let title = run_simple_cmd("xdotool", &["getwindowname", wid], 3)
                     .await
                     .unwrap_or_default()
@@ -429,7 +434,9 @@ pub async fn perform_action(
     match act.as_str() {
         "click" | "double_click" | "move" => {
             if req.x.is_none() || req.y.is_none() {
-                return Err(format!("Computer action '{act}' requires x and y coordinates."));
+                return Err(format!(
+                    "Computer action '{act}' requires x and y coordinates."
+                ));
             }
         }
         "type" => {
@@ -438,7 +445,12 @@ pub async fn perform_action(
             }
         }
         "press" => {
-            if req.key.as_deref().map(str::trim).is_none_or(|s| s.is_empty()) {
+            if req
+                .key
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(|s| s.is_empty())
+            {
                 return Err("Computer action 'press' requires a key name.".into());
             }
         }
@@ -584,8 +596,7 @@ async fn execute_os_input(act: &str, req: &ComputerActionReq) -> Result<(), Stri
                 let script = format!("tell application \"System Events\" to key code {code}");
                 run_simple_cmd("osascript", &["-e", &script], 8).await?;
             } else if key.chars().count() == 1 {
-                let script =
-                    "on run argv\ntell application \"System Events\" to keystroke (item 1 of argv)\nend run";
+                let script = "on run argv\ntell application \"System Events\" to keystroke (item 1 of argv)\nend run";
                 run_simple_cmd("osascript", &["-e", script, key], 8).await?;
             } else {
                 return Err(format!("Unsupported macOS key '{key}'."));
@@ -617,7 +628,17 @@ async fn execute_os_input(act: &str, req: &ComputerActionReq) -> Result<(), Stri
             let y = req.y.unwrap_or(0).to_string();
             run_simple_cmd(
                 "xdotool",
-                &["mousemove", &x, &y, "click", "--repeat", "2", "--delay", "40", "1"],
+                &[
+                    "mousemove",
+                    &x,
+                    &y,
+                    "click",
+                    "--repeat",
+                    "2",
+                    "--delay",
+                    "40",
+                    "1",
+                ],
                 8,
             )
             .await?;
@@ -649,7 +670,10 @@ async fn execute_os_input(act: &str, req: &ComputerActionReq) -> Result<(), Stri
 
 #[cfg(windows)]
 fn encode_ps_utf16le(script: &str) -> String {
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let bytes: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
     B64.encode(bytes)
 }
 
@@ -697,7 +721,8 @@ async fn run_ps_script(
 
 #[cfg(not(windows))]
 async fn run_simple_cmd(bin: &str, args: &[&str], timeout_secs: u64) -> Result<String, String> {
-    let resolved = resolve_bin_path(bin).ok_or_else(|| format!("Tool '{bin}' not found on PATH."))?;
+    let resolved =
+        resolve_bin_path(bin).ok_or_else(|| format!("Tool '{bin}' not found on PATH."))?;
     let mut cmd = Command::new(resolved);
     no_window_tokio(&mut cmd);
     cmd.args(args)
@@ -772,7 +797,12 @@ fn parse_tab_windows(raw: &str) -> Vec<DesktopWindow> {
             let mut parts = line.splitn(3, '\t');
             let title = parts.next()?.trim().to_string();
             let process_name = parts.next().unwrap_or("").trim().to_string();
-            let pid = parts.next().unwrap_or("0").trim().parse::<u32>().unwrap_or(0);
+            let pid = parts
+                .next()
+                .unwrap_or("0")
+                .trim()
+                .parse::<u32>()
+                .unwrap_or(0);
             if title.is_empty() {
                 None
             } else {
@@ -811,7 +841,11 @@ pub fn map_key_to_sendkeys(raw_key: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("Key name cannot be empty.".into());
     }
-    let parts: Vec<&str> = trimmed.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = trimmed
+        .split('+')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
     if parts.is_empty() {
         return Err("Key name cannot be empty.".into());
     }
@@ -955,13 +989,17 @@ mod tests {
 
     #[test]
     fn sendkeys_escaping_and_parsers_work() {
-        assert_eq!(escape_sendkeys_text("a+b^(1)%~{}\n"), "a{+}b{^}{(}1{)}{%}{~}{{}{}}{ENTER}");
+        assert_eq!(
+            escape_sendkeys_text("a+b^(1)%~{}\n"),
+            "a{+}b{^}{(}1{)}{%}{~}{{}{}}{ENTER}"
+        );
         assert_eq!(map_key_to_sendkeys("Enter").unwrap(), "{ENTER}");
         assert_eq!(map_key_to_sendkeys("Ctrl+c").unwrap(), "^c");
         assert_eq!(map_key_to_sendkeys("Alt+F4").unwrap(), "%{F4}");
         assert!(map_key_to_sendkeys("UnknownKeyName").is_err());
 
-        let single = parse_windows_json(r#"{"title":"Notes","processName":"notepad","pid":42}"#).unwrap();
+        let single =
+            parse_windows_json(r#"{"title":"Notes","processName":"notepad","pid":42}"#).unwrap();
         assert_eq!(single.len(), 1);
         assert_eq!(single[0].title, "Notes");
         assert_eq!(single[0].pid, 42);

@@ -13,18 +13,15 @@ pub struct PtySession {
     pub shell_name: String,
 }
 
-fn default_shell() -> (&'static str, Vec<&'static str>, &'static str) {
-    #[cfg(windows)]
-    {
-        ("powershell.exe", vec!["-NoLogo"], "powershell")
-    }
-    #[cfg(not(windows))]
-    {
-        if Path::new("/bin/bash").exists() {
-            ("/bin/bash", vec!["-i"], "bash")
-        } else {
-            ("/bin/sh", vec!["-i"], "sh")
-        }
+type Shell<'a> = (&'a str, &'a [&'a str], &'a str);
+
+fn interactive_shell(windows: bool, bash_available: bool) -> Shell<'static> {
+    if windows {
+        ("powershell.exe", &["-NoLogo"], "powershell")
+    } else if bash_available {
+        ("/bin/bash", &["-i"], "bash")
+    } else {
+        ("/bin/sh", &["-i"], "sh")
     }
 }
 
@@ -36,6 +33,25 @@ impl PtySession {
         cols: u16,
         rows: u16,
     ) -> Result<Self, String> {
+        let bash_available = cfg!(unix) && Path::new("/bin/bash").is_file();
+        Self::spawn_with_shell(
+            cwd,
+            env_vars,
+            masker,
+            cols,
+            rows,
+            interactive_shell(cfg!(windows), bash_available),
+        )
+    }
+
+    fn spawn_with_shell(
+        cwd: &Path,
+        env_vars: &[(String, String)],
+        masker: SecretMasker,
+        cols: u16,
+        rows: u16,
+        (shell_bin, args, shell_name): Shell<'_>,
+    ) -> Result<Self, String> {
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -46,9 +62,8 @@ impl PtySession {
             })
             .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-        let (shell_bin, args, shell_name) = default_shell();
         let mut cmd = CommandBuilder::new(shell_bin);
-        for a in args {
+        for &a in args {
             cmd.arg(a);
         }
         cmd.cwd(cwd);
@@ -91,7 +106,11 @@ impl PtySession {
         let (in_tx, in_rx) = std::sync::mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
             while let Ok(bytes) = in_rx.recv() {
-                if writer.write_all(&bytes).and_then(|_| writer.flush()).is_err() {
+                if writer
+                    .write_all(&bytes)
+                    .and_then(|_| writer.flush())
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -129,19 +148,15 @@ impl PtySession {
         self.output_rx.recv().await
     }
 
-    pub async fn wait_exit_code(&mut self) -> u32 {
-        for _ in 0..20 {
-            if let Ok(Some(st)) = self.child.try_wait() {
-                return st.exit_code();
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-        self.child
-            .try_wait()
-            .ok()
-            .flatten()
-            .map(|st| st.exit_code())
-            .unwrap_or(0)
+    pub async fn wait_exit_code(&mut self) -> Option<u32> {
+        pending_exit(|| {
+            self.child
+                .try_wait()
+                .ok()
+                .flatten()
+                .map(|st| st.exit_code())
+        })
+        .await
     }
 
     pub fn close(&mut self) {
@@ -164,5 +179,52 @@ impl PtySession {
 impl Drop for PtySession {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+// A terminal stream can close before the process exits. Neither a timeout
+// nor a failed status lookup is evidence that an operation succeeded.
+async fn pending_exit(mut check: impl FnMut() -> Option<u32>) -> Option<u32> {
+    for _ in 0..20 {
+        if let Some(code) = check() {
+            return Some(code);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    check()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn interactive_shell_fallback_and_unavailable_executable_are_explicit() {
+        use super::*;
+        assert_eq!(interactive_shell(false, true).0, "/bin/bash");
+        assert_eq!(interactive_shell(false, false).0, "/bin/sh");
+        let windows = interactive_shell(true, true);
+        assert_eq!(windows.0, "powershell.exe");
+        assert_eq!(windows.1, ["-NoLogo"]);
+        let cwd = std::env::temp_dir();
+        let missing = cwd.join(format!("vc-missing-shell-{}", uuid::Uuid::new_v4()));
+        let result = PtySession::spawn_with_shell(
+            &cwd,
+            &[],
+            SecretMasker::new(),
+            80,
+            24,
+            (missing.to_str().unwrap(), windows.1, "powershell"),
+        );
+        assert!(matches!(result, Err(message) if message.contains("Failed to start shell")));
+    }
+
+    #[tokio::test]
+    async fn unavailable_terminal_exit_is_distinct_from_success() {
+        assert_eq!(super::pending_exit(|| None).await, None);
+        assert_eq!(super::pending_exit(|| Some(0)).await, Some(0));
+        let mut delayed = [None, Some(3)].into_iter();
+        assert_eq!(
+            super::pending_exit(|| delayed.next().flatten()).await,
+            Some(3)
+        );
     }
 }

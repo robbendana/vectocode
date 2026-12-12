@@ -1,0 +1,3195 @@
+{
+  "return": {
+    "title": "Come back to the right conversation",
+    "check": "Reopen seven projects with duplicate thread titles. Remove one saved copy and simulate a slow project list. No action can quietly move to the first available folder.",
+    "actions": [
+      "retry-projects"
+    ],
+    "controls": [
+      "sidebar.ts retry-projects"
+    ],
+    "events": [
+      "actions.ts root click",
+      "center.ts on nav",
+      "center.ts on projects",
+      "center.ts on thread",
+      "main.ts on nav",
+      "main.ts on rp",
+      "sidebar.ts on t"
+    ],
+    "requests": [
+      "data.ts GET /api/health",
+      "data.ts GET /api/projects",
+      "data.ts GET /api/threads",
+      "voice.ts GET /api/projects",
+      "voice.ts GET /api/threads"
+    ],
+    "endpoints": [
+      "GET /api/health -> lib.rs:health_handler",
+      "GET /api/projects -> lib.rs:list_projects",
+      "GET /api/threads -> lib.rs:list_threads"
+    ]
+  },
+  "local": {
+    "title": "Open a folder already on this computer",
+    "check": "Test cancellation, a manual path, unavailable native picker, an existing folder without Git, a stale path and two folders with the same final name.",
+    "actions": [
+      "add-project",
+      "quick-pick-folder"
+    ],
+    "controls": [
+      "center.ts quick-pick-folder",
+      "composer.ts add-project",
+      "panels.ts add-project",
+      "sidebar.ts add-project"
+    ],
+    "events": [
+      "main.ts document click",
+      "main.ts document contextmenu",
+      "overlays.ts $(\"#ap-tabs\", bg)! click",
+      "overlays.ts $(\"[data-browse]\", bg) click",
+      "overlays.ts $(\"[data-ok]\", bg)! click",
+      "overlays.ts b click"
+    ],
+    "fields": [
+      "overlays.ts button data-ap=\"github\"",
+      "overlays.ts button data-ap=\"local\"",
+      "overlays.ts button data-ok",
+      "overlays.ts button data-testid=\"browse-folder\"",
+      "overlays.ts button data-x",
+      "overlays.ts button data-x",
+      "overlays.ts input id=\"pj-name\"",
+      "overlays.ts input id=\"pj-path\""
+    ],
+    "requests": [
+      "native.ts POST /api/system/pick-folder",
+      "overlays.ts POST /api/projects"
+    ],
+    "endpoints": [
+      "POST /api/projects -> lib.rs:create_project",
+      "POST /api/system/pick-folder -> lib.rs:post_system_pick_folder"
+    ]
+  },
+  "new": {
+    "title": "Start from an idea or start inside a project",
+    "check": "Start with a safe copy selected. Try New chat and a suggested prompt while a general draft exists. No files are touched or text replaced without a deliberate send.",
+    "actions": [
+      "new-chat",
+      "quick-prompt"
+    ],
+    "controls": [
+      "center.ts quick-prompt",
+      "center.ts quick-prompt",
+      "center.ts quick-prompt",
+      "sidebar.ts new-chat",
+      "sidebar.ts new-chat"
+    ],
+    "commands": [
+      "/clear /new"
+    ],
+    "requests": [
+      "data.ts POST /api/threads"
+    ],
+    "endpoints": [
+      "POST /api/threads -> lib.rs:create_thread"
+    ]
+  },
+  "switch": {
+    "title": "Go from thread A to B and back",
+    "check": "Type in A, open B, receive an update for A, return, then reload. Compare the caret, selection, working copy, files, pins, pending notes and scroll. A late response for B must never appear in A.",
+    "actions": [
+      "chat-history",
+      "open-thread",
+      "toggle-group"
+    ],
+    "controls": [
+      "center.ts chat-history",
+      "sidebar.ts open-thread",
+      "sidebar.ts toggle-group"
+    ],
+    "events": [
+      "draft-reload.ts window pagehide",
+      "draft-worker.ts self connect",
+      "sidebar.ts document keydown"
+    ],
+    "callbacks": [
+      "draft-reload.ts worker.onerror",
+      "draft-reload.ts worker.port.onmessage",
+      "draft-worker.ts port.onmessage"
+    ],
+    "commands": [
+      "/resume /switch /conversation"
+    ],
+    "requests": [
+      "data.ts GET /api/threads/{}/messages"
+    ],
+    "endpoints": [
+      "GET /api/threads/{id}/messages -> lib.rs:get_thread_messages"
+    ]
+  },
+  "filter": {
+    "title": "Find a chat that disappeared",
+    "check": "Pin the only chat, change its status while hovering a different one, then apply conflicting filters. A clear route to the same conversation must remain.",
+    "actions": [
+      "open-sb-filter",
+      "sb-filter",
+      "sb-set",
+      "sb-toggle",
+      "toggle-sb-convs",
+      "toggle-sb-nav"
+    ],
+    "controls": [
+      "sidebar.ts open-sb-filter",
+      "sidebar.ts sb-filter",
+      "sidebar.ts sb-set",
+      "sidebar.ts sb-toggle",
+      "sidebar.ts toggle-sb-convs",
+      "sidebar.ts toggle-sb-nav"
+    ]
+  },
+  "organize": {
+    "title": "Rename, pin, archive, restore or delete",
+    "check": "Open B’s menu while drafting in A. Rename, pin, archive, restore, cancel deletion and confirm on a test thread. Confirm A’s draft and all project files survive.",
+    "actions": [
+      "archive-thread",
+      "ctx-archive",
+      "ctx-delete",
+      "ctx-pin",
+      "ctx-rename",
+      "delete-thread",
+      "pin-thread",
+      "rename-thread",
+      "thread-menu"
+    ],
+    "controls": [
+      "center.ts archive-thread",
+      "center.ts delete-thread",
+      "center.ts pin-thread",
+      "center.ts rename-thread",
+      "sidebar.ts ctx-archive",
+      "sidebar.ts ctx-delete",
+      "sidebar.ts ctx-pin",
+      "sidebar.ts ctx-rename",
+      "sidebar.ts thread-menu"
+    ],
+    "events": [
+      "center.ts document click",
+      "center.ts document keydown",
+      "sidebar.ts document click",
+      "sidebar.ts root() contextmenu"
+    ],
+    "commands": [
+      "/rename"
+    ],
+    "requests": [
+      "data.ts DELETE /api/threads/{}",
+      "data.ts PATCH /api/threads/{}",
+      "overlays.ts PATCH /api/projects/{}"
+    ],
+    "endpoints": [
+      "DELETE /api/projects/{id} -> lib.rs:delete_project",
+      "DELETE /api/threads/{id} -> lib.rs:delete_thread",
+      "PATCH /api/projects/{id} -> lib.rs:patch_project",
+      "PATCH /api/threads/{id} -> lib.rs:patch_thread"
+    ]
+  },
+  "target": {
+    "title": "Set the project and choose an isolated copy",
+    "check": "With two projects and No project selected, attempt creation. Then create a copy with a failed setup, change copies during a slow request and verify the terminal and file diff before any write.",
+    "actions": [
+      "new-worktree",
+      "pick-project",
+      "pick-worktree"
+    ],
+    "controls": [
+      "composer.ts new-worktree",
+      "composer.ts pick-project",
+      "composer.ts pick-project",
+      "composer.ts pick-worktree",
+      "panels.ts pick-worktree"
+    ],
+    "settings": [
+      "sharedCachePaths",
+      "worktreeInclude"
+    ],
+    "requests": [
+      "composer.ts POST /api/projects/{}/worktrees",
+      "data.ts GET /api/projects/{}/worktrees",
+      "voice.ts GET /api/projects/{}/worktrees"
+    ],
+    "endpoints": [
+      "DELETE /api/projects/{id}/worktrees/{wt_id} -> lib.rs:delete_project_worktree",
+      "GET /api/projects/{id}/worktrees -> lib.rs:list_project_worktrees",
+      "POST /api/projects/{id}/worktrees -> lib.rs:create_project_worktree"
+    ]
+  },
+  "attention": {
+    "title": "Handle a decision in another project",
+    "check": "Resolve the focused item from a second session just before selection. Repeat with an archived owner and duplicate titles. Escape restores the opener. Enter must never decide on the next row.",
+    "actions": [
+      "close-attention",
+      "jump-to-attention",
+      "open-attention"
+    ],
+    "controls": [
+      "attention.ts close-attention",
+      "attention.ts jump-to-attention",
+      "sidebar.ts open-attention"
+    ],
+    "events": [
+      "attention.ts dialog close",
+      "attention.ts on event"
+    ],
+    "fields": [
+      "attention.ts creates dialog"
+    ],
+    "requests": [
+      "data.ts GET /api/work/triage"
+    ],
+    "endpoints": [
+      "GET /api/work/triage -> lib.rs:get_work_triage"
+    ]
+  },
+  "hide": {
+    "title": "Collapse a pane and bring it back",
+    "check": "Try left alone, chat alone, tool alone, each two-pane pair and all three. Repeat at 200% zoom, with a long Spanish title, while streaming and while a browser or terminal owns focus.",
+    "actions": [
+      "close-panels",
+      "close-rp",
+      "toggle-rp",
+      "toggle-rp-expand",
+      "toggle-sb"
+    ],
+    "controls": [
+      "browser-pane.ts toggle-rp-expand",
+      "main.ts close-panels",
+      "main.ts toggle-rp",
+      "main.ts toggle-sb",
+      "panels.ts close-rp",
+      "panels.ts toggle-rp-expand",
+      "panels.ts toggle-rp-expand",
+      "panels.ts toggle-rp-expand"
+    ],
+    "events": [
+      "main.ts document keydown",
+      "main.ts separator dblclick",
+      "main.ts separator keydown",
+      "main.ts separator lostpointercapture",
+      "main.ts separator pointerdown",
+      "main.ts separator pointermove",
+      "main.ts window resize",
+      "main.ts window.matchMedia(\"(max-width: 860px)\") change",
+      "outputs.ts window resize"
+    ]
+  },
+  "tools": {
+    "title": "Open one tool beside the chat",
+    "check": "Open a pinned preview, a browser, a terminal and then a transcript. Step back through the tools and compare the thread, caret, process state and selected pin.",
+    "actions": [
+      "rp-launch-art",
+      "rp-launch-ext",
+      "rp-launch-pc",
+      "rp-launch-tab",
+      "rp-launch-term",
+      "rp-launch-url",
+      "rp-launcher",
+      "rp-tab"
+    ],
+    "controls": [
+      "panels.ts ${t.act}",
+      "panels.ts rp-launch-art",
+      "panels.ts rp-launch-tab",
+      "panels.ts rp-launch-url",
+      "panels.ts rp-launcher",
+      "panels.ts rp-tab"
+    ],
+    "events": [
+      "panels.ts document.getElementById(\"rp-tabs\")! keydown",
+      "panels.ts inp input",
+      "panels.ts inp keydown",
+      "panels.ts on nav",
+      "panels.ts on rp"
+    ],
+    "fields": [
+      "panels.ts input id=\"rp-launch-q\""
+    ]
+  },
+  "palette": {
+    "title": "Search by name or use only the keyboard",
+    "check": "Search Review with a draft, select empty results, open and dismiss help, and return from another app. A focus click or empty search must never send, approve or delete.",
+    "actions": [
+      "close-modal",
+      "open-palette",
+      "open-shortcuts"
+    ],
+    "controls": [
+      "overlays.ts close-modal",
+      "overlays.ts close-modal",
+      "sidebar.ts open-palette"
+    ],
+    "events": [
+      "guard.ts window blur",
+      "guard.ts window focus",
+      "overlays.ts $(\"[data-no]\", bg)! click",
+      "overlays.ts $(\"[data-ok]\", bg)! click",
+      "overlays.ts $(\"[data-yes]\", bg)! click",
+      "overlays.ts b click",
+      "overlays.ts bg keydown",
+      "overlays.ts bg mousedown",
+      "overlays.ts document keydown",
+      "overlays.ts input input",
+      "overlays.ts input keydown",
+      "overlays.ts input keydown",
+      "overlays.ts list click"
+    ],
+    "fields": [
+      "overlays.ts button data-no",
+      "overlays.ts button data-ok",
+      "overlays.ts button data-x",
+      "overlays.ts button data-x",
+      "overlays.ts button data-yes",
+      "overlays.ts button id=\"pal-item-${i}\"",
+      "overlays.ts input id=\"ask-in\"",
+      "overlays.ts input id=\"pal-q\"",
+      "overlays.ts textarea id=\"ask-in\""
+    ]
+  },
+  "lifecycle": {
+    "title": "Close the window, hide to tray or quit",
+    "check": "Cover both global settings, a second launch, tray restore, phone navigation, an active voice session and a forced interruption. Desktop behavior here is source evidence.",
+    "settings": [
+      "keepAwake",
+      "runInBackground"
+    ],
+    "requests": [
+      "native.ts GET /api/desktop/capabilities",
+      "native.ts POST /api/desktop/keep-awake"
+    ],
+    "endpoints": [
+      "GET /api/desktop/capabilities -> lib.rs:get_desktop_capabilities",
+      "POST /api/desktop/focus -> lib.rs:post_desktop_focus",
+      "POST /api/desktop/keep-awake -> lib.rs:post_desktop_keep_awake"
+    ]
+  },
+  "send": {
+    "title": "Send a request and know it arrived",
+    "check": "Simulate double Enter, a delayed first thread, disconnection after acceptance, provider error, typing more before acknowledgement and switching projects before the response.",
+    "actions": [
+      "send"
+    ],
+    "controls": [
+      "composer.ts send"
+    ],
+    "events": [
+      "composer.ts on t",
+      "composer.ts ta input",
+      "composer.ts ta keydown"
+    ],
+    "fields": [
+      "composer.ts textarea id=\"prompt\""
+    ],
+    "requests": [
+      "composer.ts POST /api/threads/{}/messages",
+      "composer.ts POST /api/threads/{}/runs"
+    ],
+    "endpoints": [
+      "POST /api/threads/{id}/messages -> lib.rs:post_thread_message",
+      "POST /api/threads/{id}/runs -> lib.rs:post_thread_run"
+    ]
+  },
+  "attach": {
+    "title": "Add files, a helper or selected text",
+    "check": "Test duplicate names from two copies, missing files, permission denial, a late picker after switching threads, a busy run, a quote alone and file-only input. Inspect the delivered content.",
+    "actions": [
+      "attach-files",
+      "ins",
+      "menu",
+      "pick-mention",
+      "rm-chip"
+    ],
+    "controls": [
+      "composer.ts attach-files",
+      "composer.ts ins",
+      "composer.ts ins",
+      "composer.ts menu",
+      "composer.ts menu",
+      "composer.ts menu",
+      "composer.ts menu",
+      "composer.ts menu",
+      "composer.ts pick-mention",
+      "composer.ts rm-chip"
+    ],
+    "events": [
+      "composer.ts box dragleave",
+      "composer.ts box dragover",
+      "composer.ts box drop",
+      "composer.ts document click",
+      "composer.ts document keydown"
+    ],
+    "requests": [
+      "composer.ts GET /api/mentions",
+      "native.ts POST /api/system/pick-files"
+    ],
+    "endpoints": [
+      "GET /api/mentions -> lib.rs:get_mentions",
+      "POST /api/system/pick-files -> lib.rs:post_system_pick_files"
+    ]
+  },
+  "commands": {
+    "title": "Run a slash command or insert a template",
+    "check": "Compare Tab, click, exact Enter, no arguments, wrong scope, disconnected engine and a result with ok set to false. Confirm template expansion is editable before dispatch.",
+    "actions": [
+      "pick-command"
+    ],
+    "controls": [
+      "composer.ts pick-command"
+    ],
+    "events": [
+      "composer.ts on commands"
+    ],
+    "commands": [
+      "/changelog",
+      "/goal",
+      "/grill /grill-me"
+    ],
+    "requests": [
+      "composer.ts POST /api/commands/execute",
+      "data.ts GET /api/commands"
+    ],
+    "endpoints": [
+      "GET /api/commands -> lib.rs:get_commands",
+      "POST /api/commands/execute -> lib.rs:post_execute_command"
+    ]
+  },
+  "modes": {
+    "title": "Choose the model, effort and way of working",
+    "check": "Try an unavailable model, rejected settings patch, explicitly pinned provider, two-phase task, a one-model setup and a team launch. The history names who actually worked.",
+    "actions": [
+      "pick-custom-model",
+      "pick-effort",
+      "pick-model"
+    ],
+    "controls": [
+      "composer.ts pick-custom-model",
+      "composer.ts pick-effort",
+      "composer.ts pick-model",
+      "composer.ts pick-model"
+    ],
+    "fields": [
+      "settings-view.ts input data-sv=\"model\"",
+      "settings-view.ts select data-sv=\"model\""
+    ],
+    "settings": [
+      "effort",
+      "model"
+    ],
+    "commands": [
+      "/boost",
+      "/effort",
+      "/flow",
+      "/model",
+      "/orchestrator /orch",
+      "/plan",
+      "/quick"
+    ]
+  },
+  "access": {
+    "title": "Check or change permissions before work",
+    "check": "Navigate backward through the composer using only the keyboard. Check thread changes, scope, write attempts in Plan and failed permission updates. No focus movement can grant authority.",
+    "actions": [
+      "pick-shield"
+    ],
+    "controls": [
+      "composer.ts pick-shield"
+    ],
+    "settings": [
+      "internetAccess",
+      "nonWorkspaceFileAccess",
+      "permissions.allow",
+      "permissions.ask",
+      "permissions.deny",
+      "sandbox.allowWrite",
+      "sandbox.allowedDomains",
+      "sandbox.enabled",
+      "shieldMode"
+    ],
+    "commands": [
+      "/shield /permissions"
+    ],
+    "choices": [
+      "SHIELDS Balanced -> Balanced",
+      "SHIELDS Full Auto -> Full Auto",
+      "SHIELDS Guarded -> Careful",
+      "SHIELDS Plan -> Plan only"
+    ]
+  },
+  "updates": {
+    "title": "Read progress while other tasks run",
+    "check": "Drop the event connection, reorder two updates and finish a background task while reading a previous answer. No focus jump, duplicated answer or regressed completion.",
+    "actions": [
+      "toggle-run",
+      "toggle-worker"
+    ],
+    "controls": [
+      "center.ts toggle-run",
+      "center.ts toggle-worker",
+      "center.ts toggle-worker"
+    ],
+    "events": [
+      "panels.ts on work"
+    ],
+    "callbacks": [
+      "data.ts ws.onclose",
+      "data.ts ws.onerror",
+      "data.ts ws.onmessage",
+      "data.ts ws.onopen"
+    ],
+    "fields": [
+      "markdown.ts a",
+      "markdown.ts input type=\"checkbox\""
+    ],
+    "requests": [
+      "data.ts GET /api/threads/{}/runs",
+      "data.ts GET /ws/events"
+    ],
+    "endpoints": [
+      "GET /api/threads/{id}/runs -> lib.rs:get_thread_runs",
+      "GET /ws/events -> lib.rs:ws_events"
+    ]
+  },
+  "steer": {
+    "title": "Correct a task already in progress",
+    "check": "Send one note during planning and another after dispatch. Fail the builder. Retry in the correct copy. Verify the right note survives, a different checkout cannot consume it, and each acknowledgement names one run.",
+    "requests": [
+      "composer.ts POST /api/threads/{}/steer"
+    ],
+    "endpoints": [
+      "POST /api/threads/{id}/steer -> lib.rs:post_thread_steer"
+    ]
+  },
+  "stop": {
+    "title": "Stop a task without discarding work",
+    "check": "Cancel during planning, file edits and team execution. Race cancellation against completion, then try from another process. Confirm the result names the requested run.",
+    "actions": [
+      "run-cancel"
+    ],
+    "controls": [
+      "center.ts run-cancel",
+      "verification.ts run-cancel"
+    ],
+    "requests": [
+      "center.ts POST /api/threads/{}/runs/{}/cancel",
+      "fleet.ts POST /api/threads/{}/runs/{}/cancel"
+    ],
+    "endpoints": [
+      "POST /api/threads/{id}/runs/{run_id}/cancel -> lib.rs:post_thread_run_cancel"
+    ]
+  },
+  "route": {
+    "title": "Assign work within the available allowance",
+    "check": "Compare one eligible model, both windows stale, a busy shared allowance, an unavailable pin, a paid-only fallback and a branch change before the build. Verify no hidden provider request.",
+    "actions": [
+      "quota-win",
+      "toggle-sb-quota"
+    ],
+    "controls": [
+      "sidebar.ts quota-win",
+      "sidebar.ts quota-win",
+      "sidebar.ts toggle-sb-quota"
+    ],
+    "endpoints": [
+      "POST /api/threads/{id}/route -> lib.rs:preview_thread_route"
+    ]
+  },
+  "handoff": {
+    "title": "Ask a different model to continue",
+    "check": "Repeat submit after a network failure. Change the source branch and attempt a same-provider follow-up. Check the actual excerpt cap, target, run count and untouched original answer.",
+    "actions": [
+      "run-handoff"
+    ],
+    "controls": [
+      "center.ts run-handoff"
+    ],
+    "events": [
+      "overlays.ts button click",
+      "overlays.ts form submit"
+    ],
+    "fields": [
+      "overlays.ts button data-x",
+      "overlays.ts button data-x",
+      "overlays.ts button type=\"submit\"",
+      "overlays.ts form",
+      "overlays.ts select",
+      "overlays.ts textarea"
+    ],
+    "requests": [
+      "overlays.ts POST /api/threads/{}/runs"
+    ]
+  },
+  "recover": {
+    "title": "Recover an interrupted task safely",
+    "check": "Simulate a crash mid-build, retain a second live owner and an old unowned run, move the branch and retry a previously recovered interruption. Only the abandoned eligible task may acquire one continuation."
+  },
+  "team": {
+    "title": "Give helpers separate folders",
+    "check": "Launch overlapping and disjoint folders, reduce capacity, fail one helper and cancel another. Check no conflicting reservation survives failed setup and the main folder stays independent.",
+    "settings": [
+      "ramHeavyBuildCap"
+    ],
+    "commands": [
+      "/agents",
+      "/hive /swarm"
+    ],
+    "endpoints": [
+      "POST /api/hive/runs -> lib.rs:post_hive_run"
+    ]
+  },
+  "coordination": {
+    "title": "Read helper updates or free a folder",
+    "check": "Post while one worker is waiting. Attempt to release a live folder, cancel a team and restart. Confirm updates, reservations and real process status are distinguishable.",
+    "actions": [
+      "hive-post",
+      "release-lease"
+    ],
+    "controls": [
+      "panels.ts hive-post",
+      "panels.ts release-lease"
+    ],
+    "fields": [
+      "panels.ts input id=\"hive-in\""
+    ],
+    "requests": [
+      "panels.ts DELETE /api/hive/leases/{}",
+      "panels.ts GET /api/hive/leases",
+      "panels.ts GET /api/hive/posts",
+      "panels.ts POST /api/hive/posts"
+    ],
+    "endpoints": [
+      "DELETE /api/hive/leases/{id} -> lib.rs:delete_hive_lease",
+      "GET /api/hive/leases -> lib.rs:get_hive_leases",
+      "GET /api/hive/posts -> lib.rs:get_hive_posts",
+      "POST /api/hive/leases -> lib.rs:post_hive_lease",
+      "POST /api/hive/posts -> lib.rs:post_hive_post"
+    ]
+  },
+  "decision": {
+    "title": "Approve, send back or reject a work item",
+    "check": "Open a decision, change the underlying files, resolve it elsewhere and return focus. No stale or focus-restoring click may supersede a newer decision. Confirm no unrequested publication.",
+    "actions": [
+      "review-act",
+      "tri-act"
+    ],
+    "controls": [
+      "center.ts review-act",
+      "center.ts review-act",
+      "center.ts review-act",
+      "panels.ts tri-act",
+      "panels.ts tri-act",
+      "panels.ts tri-act"
+    ],
+    "events": [
+      "center.ts window blur",
+      "center.ts window focus"
+    ],
+    "commands": [
+      "/review"
+    ],
+    "requests": [
+      "center.ts POST /api/work/triage/{}/action",
+      "panels.ts POST /api/work/triage/{}/action"
+    ],
+    "endpoints": [
+      "POST /api/work/triage/{id}/action -> lib.rs:post_triage_action"
+    ]
+  },
+  "evidence": {
+    "title": "Find out what actually passed",
+    "check": "Try clean and failing tracked changes, new untracked files, editing during inspection, a moved branch, two passing workers and a stale first worker. No combined pass can be inferred.",
+    "endpoints": [
+      "GET /api/threads/{id}/runs/{run_id}/evidence -> lib.rs:get_run_evidence"
+    ]
+  },
+  "usage": {
+    "title": "See what each provider is doing and using",
+    "check": "Open a task with two providers, one unmeasured helper, a stale window, a subscription and a local model. Compare each row with the underlying receipt. Omit the fixed team count and zero-dollar placeholders. Missing data must stay unknown in totals.",
+    "events": [
+      "settings-view.ts on quota"
+    ],
+    "callbacks": [
+      "data.ts setInterval"
+    ],
+    "fields": [
+      "settings-view.ts select id=\"usage-period\""
+    ],
+    "commands": [
+      "/usage /cost"
+    ],
+    "requests": [
+      "data.ts GET /api/quota",
+      "settings-view.ts POST /api/quota/refresh"
+    ],
+    "endpoints": [
+      "GET /api/quota -> lib.rs:get_quota",
+      "POST /api/quota/refresh -> lib.rs:post_quota_refresh"
+    ]
+  },
+  "memory": {
+    "title": "See what the conversation remembers",
+    "check": "Switch threads during a slow context read. Exercise a missing engine, a threshold change and manual cleanup while drafting. Confirm the summary and count belong to the intended thread.",
+    "settings": [
+      "autoCompact.enabled",
+      "autoCompact.windowPercent",
+      "autoCompact.windowTokens",
+      "autoMemoryEnabled"
+    ],
+    "commands": [
+      "/autocompact",
+      "/compact",
+      "/context"
+    ]
+  },
+  "files": {
+    "title": "Read a file without changing the target",
+    "check": "Open the same path in two copies and reverse their response order. Try a protected file, a binary file, long code, Markdown and a missing folder. Verify the actual task target remains unchanged.",
+    "actions": [
+      "file-mode",
+      "retry-folder",
+      "tree-dir",
+      "tree-file"
+    ],
+    "controls": [
+      "panels.ts file-mode",
+      "panels.ts file-mode",
+      "panels.ts retry-folder",
+      "panels.ts tree-dir",
+      "panels.ts tree-dir",
+      "panels.ts tree-file"
+    ],
+    "events": [
+      "panels.ts on files"
+    ],
+    "settings": [
+      "respectGitignore"
+    ],
+    "requests": [
+      "panels.ts GET /api/projects/{}/file-content",
+      "panels.ts GET /api/projects/{}/files"
+    ],
+    "endpoints": [
+      "GET /api/projects/{id}/file-content -> lib.rs:read_project_file",
+      "GET /api/projects/{id}/files -> lib.rs:list_project_files"
+    ]
+  },
+  "media": {
+    "title": "Inspect a PDF, image or video",
+    "check": "Test unsupported formats, extraction failure, unavailable browser PDF rendering, stale responses and identical filenames in two copies. Verify exactly what the next turn receives.",
+    "actions": [
+      "attach-media",
+      "media-extract"
+    ],
+    "controls": [
+      "media-review.ts media-extract",
+      "panels.ts attach-media",
+      "panels.ts media-extract"
+    ],
+    "requests": [
+      "media-review.ts POST /api/media/extract",
+      "panels.ts POST /api/media/extract",
+      "panels.ts POST /api/media/inspect"
+    ],
+    "endpoints": [
+      "GET /api/media/stream -> lib.rs:get_media_stream",
+      "POST /api/media/extract -> lib.rs:post_media_extract",
+      "POST /api/media/inspect -> lib.rs:post_media_inspect"
+    ]
+  },
+  "review": {
+    "title": "Open the result from its source turn",
+    "check": "Open B’s result from A’s project. Switch tabs and projects, resize, then deliver a new revision. The correct title, thread, version, selected pin, earlier notes and draft must stay distinguishable.",
+    "actions": [
+      "art-filter",
+      "copy-art-summary",
+      "doc-mode",
+      "open-art",
+      "open-outputs",
+      "review-owner",
+      "stage-big",
+      "stage-mode"
+    ],
+    "controls": [
+      "center.ts open-outputs",
+      "outputs.ts art-filter",
+      "outputs.ts copy-art-summary",
+      "outputs.ts doc-mode",
+      "outputs.ts doc-mode",
+      "outputs.ts open-art",
+      "outputs.ts review-owner",
+      "outputs.ts stage-big",
+      "outputs.ts stage-big",
+      "outputs.ts stage-mode",
+      "outputs.ts stage-mode"
+    ],
+    "events": [
+      "center.ts on outputs",
+      "outputs.ts on outputs-exit-big",
+      "outputs.ts on project-reset",
+      "outputs.ts on review",
+      "panels.ts on outputs"
+    ],
+    "requests": [
+      "data.ts GET /api/artifacts",
+      "review.ts GET /api/review/comments"
+    ],
+    "endpoints": [
+      "GET /api/artifacts -> lib.rs:get_artifacts",
+      "GET /api/artifacts/{id}/raw -> lib.rs:get_artifact_raw",
+      "GET /api/review/comments -> lib.rs:get_review_comments"
+    ]
+  },
+  "preview": {
+    "title": "Create a preview or open a local address",
+    "check": "Try malformed addresses, an unavailable local service, a disallowed host, a large image, fast type changes and a failed save. No false approval or persistent pin on a temporary view.",
+    "actions": [
+      "new-preview",
+      "open-in-browser",
+      "open-isolated",
+      "open-url"
+    ],
+    "controls": [
+      "outputs.ts new-preview",
+      "outputs.ts open-in-browser",
+      "outputs.ts open-isolated",
+      "outputs.ts open-url"
+    ],
+    "events": [
+      "overlays.ts $(\"#np-kind\", bg)! click",
+      "overlays.ts $<HTMLInputElement>(\"#np-file\", bg) change",
+      "overlays.ts b click",
+      "overlays.ts submit click"
+    ],
+    "callbacks": [
+      "overlays.ts r.onerror",
+      "overlays.ts r.onload"
+    ],
+    "fields": [
+      "outputs.ts input id=\"prev-url\"",
+      "overlays.ts button data-k=\"html\"",
+      "overlays.ts button data-k=\"image\"",
+      "overlays.ts button data-k=\"markdown\"",
+      "overlays.ts button data-k=\"url\"",
+      "overlays.ts button data-ok",
+      "overlays.ts button data-x",
+      "overlays.ts button data-x",
+      "overlays.ts input id=\"np-file\"",
+      "overlays.ts input id=\"np-in\"",
+      "overlays.ts input id=\"np-in\"",
+      "overlays.ts input id=\"np-title\"",
+      "overlays.ts textarea id=\"np-in\""
+    ],
+    "requests": [
+      "outputs.ts POST /api/preview/validate-url",
+      "overlays.ts POST /api/artifacts"
+    ],
+    "endpoints": [
+      "POST /api/artifacts -> lib.rs:post_artifact",
+      "POST /api/preview/validate-url -> lib.rs:post_preview_validate_url"
+    ]
+  },
+  "pin": {
+    "title": "Attach a note to a point on a preview",
+    "check": "Save pin 1 on Phone, resize, switch to Desktop, restore Phone, then load version 2. Fail a save and deny mic access. Pin 1 and unsent words must stay on the correct version.",
+    "actions": [
+      "pin-close",
+      "pin-drop",
+      "pin-mic",
+      "pin-open",
+      "pin-remove",
+      "pin-save",
+      "pin-toggle"
+    ],
+    "controls": [
+      "outputs.ts ${ox.pin ? \"pin-drop\" : \"\"}",
+      "outputs.ts pin-close",
+      "outputs.ts pin-mic",
+      "outputs.ts pin-open",
+      "outputs.ts pin-remove",
+      "outputs.ts pin-save",
+      "outputs.ts pin-toggle"
+    ],
+    "events": [
+      "outputs.ts document input",
+      "outputs.ts document keydown"
+    ],
+    "fields": [
+      "outputs.ts textarea id=\"pin-text\""
+    ],
+    "requests": [
+      "review.ts DELETE /api/review/comments/{}",
+      "review.ts PATCH /api/review/comments/{}",
+      "review.ts POST /api/review/comments"
+    ],
+    "endpoints": [
+      "DELETE /api/review/comments/{id} -> lib.rs:delete_review_comment_handler",
+      "PATCH /api/review/comments/{id} -> lib.rs:patch_review_comment_handler",
+      "POST /api/review/comments -> lib.rs:post_review_comment"
+    ]
+  },
+  "highlights": {
+    "title": "Quote a passage or comment on a selection",
+    "check": "Select across two lines, quote with a pre-existing draft, switch threads mid-dictation, lose focus and retry delivery. No duplicate notes or lost text.",
+    "actions": [
+      "hl-batch",
+      "hl-close",
+      "hl-mic",
+      "hl-quote",
+      "hl-send"
+    ],
+    "controls": [
+      "review.ts hl-batch",
+      "review.ts hl-close",
+      "review.ts hl-mic",
+      "review.ts hl-quote",
+      "review.ts hl-send"
+    ],
+    "events": [
+      "review.ts document keydown",
+      "review.ts document mousedown",
+      "review.ts document selectionchange"
+    ],
+    "fields": [
+      "review.ts textarea id=\"hl-text\""
+    ]
+  },
+  "inline": {
+    "title": "Comment on a changed line or section",
+    "check": "Edit line 12 after a note is saved. Switch projects with the same path and check both sides of a diff. A deleted line stays tied to its prior revision.",
+    "actions": [
+      "cmt-open",
+      "inline-cancel",
+      "inline-mic",
+      "inline-save",
+      "line-click"
+    ],
+    "controls": [
+      "panels.ts cmt-open",
+      "panels.ts cmt-open",
+      "panels.ts line-click",
+      "panels.ts line-click",
+      "review.ts inline-cancel",
+      "review.ts inline-mic",
+      "review.ts inline-save"
+    ],
+    "events": [
+      "panels.ts on inline",
+      "panels.ts on review",
+      "review.ts document input",
+      "review.ts on nav",
+      "review.ts on project-reset",
+      "review.ts on worktree-reset"
+    ],
+    "fields": [
+      "review.ts textarea id=\"inline-text\""
+    ]
+  },
+  "batch": {
+    "title": "Send several review notes together",
+    "check": "Mix valid, missing, cross-project, already-sent and stale notes. Simulate a database error after the first status change and a double click. Expect one complete message or every draft intact.",
+    "actions": [
+      "clear-drafts",
+      "del-comment",
+      "send-batch"
+    ],
+    "controls": [
+      "review.ts clear-drafts",
+      "review.ts clear-drafts",
+      "review.ts del-comment",
+      "review.ts send-batch",
+      "review.ts send-batch"
+    ],
+    "events": [
+      "review.ts on nav",
+      "review.ts on outputs",
+      "review.ts on projects",
+      "review.ts on review",
+      "review.ts on rp",
+      "review.ts on thread"
+    ],
+    "requests": [
+      "review.ts POST /api/review/comments/send-batch"
+    ],
+    "endpoints": [
+      "POST /api/review/comments/send-batch -> lib.rs:post_review_comments_send_batch"
+    ]
+  },
+  "verdict": {
+    "title": "Accept a revision or ask for changes",
+    "check": "Change version 2 to 3 between open and confirm, issue two fast requests, reject with no reason and try from a second device. The wrong version must never be approved.",
+    "actions": [
+      "decide"
+    ],
+    "controls": [
+      "outputs.ts decide",
+      "outputs.ts decide",
+      "outputs.ts decide"
+    ],
+    "requests": [
+      "outputs.ts POST /api/artifacts/{}/decision",
+      "review-board.ts POST /api/artifacts/{}/decision"
+    ],
+    "endpoints": [
+      "POST /api/artifacts/{id}/decision -> lib.rs:post_artifact_decision"
+    ]
+  },
+  "git": {
+    "title": "Inspect, keep or discard a changed section",
+    "check": "Change a file between opening and staging, remove a changed block, switch copies during load and reject clipboard access. A stale change cannot become a fresh success.",
+    "actions": [
+      "copy-changes-summary",
+      "hood",
+      "hunk",
+      "show-changes"
+    ],
+    "controls": [
+      "center.ts show-changes",
+      "outputs.ts show-changes",
+      "panels.ts copy-changes-summary",
+      "panels.ts hood",
+      "panels.ts hunk",
+      "panels.ts hunk",
+      "panels.ts hunk"
+    ],
+    "events": [
+      "panels.ts document click",
+      "panels.ts document focusin",
+      "panels.ts document keydown",
+      "panels.ts on changes"
+    ],
+    "commands": [
+      "/diff"
+    ],
+    "requests": [
+      "panels.ts GET /api/projects/{}/diff",
+      "panels.ts POST /api/projects/{}/diff/{}-hunk"
+    ],
+    "endpoints": [
+      "GET /api/projects/{id}/diff -> lib.rs:project_diff",
+      "POST /api/projects/{id}/diff/revert-hunk -> lib.rs:project_revert_hunk",
+      "POST /api/projects/{id}/diff/stage-hunk -> lib.rs:project_stage_hunk",
+      "POST /api/projects/{id}/diff/unstage-hunk -> lib.rs:project_unstage_hunk"
+    ]
+  },
+  "checkpoint": {
+    "title": "Save a checkpoint or restore earlier files",
+    "check": "Restore with staged edits, untracked and ignored files, wrong project, a moved branch and a legacy checkpoint. Confirm a rescue path reconstructs the exact pre-restore state.",
+    "actions": [
+      "git"
+    ],
+    "controls": [
+      "panels.ts git",
+      "panels.ts git",
+      "panels.ts git",
+      "panels.ts git",
+      "panels.ts git",
+      "panels.ts git"
+    ],
+    "fields": [
+      "panels.ts select id=\"ckpt-sel\""
+    ],
+    "commands": [
+      "/rewind"
+    ],
+    "requests": [
+      "panels.ts GET /api/projects/{}/checkpoints",
+      "panels.ts POST /api/projects/{}/checkpoints",
+      "panels.ts POST /api/projects/{}/rewind"
+    ],
+    "endpoints": [
+      "GET /api/projects/{id}/checkpoints -> lib.rs:list_project_checkpoints",
+      "POST /api/projects/{id}/checkpoints -> lib.rs:create_project_checkpoint",
+      "POST /api/projects/{id}/rewind -> lib.rs:project_rewind"
+    ]
+  },
+  "shell": {
+    "title": "Open a terminal or run one direct command",
+    "check": "Open Terminal, resize and switch copies. Try a failed test command, disconnect while it runs and verify the active directory and exit code on return. Check key handling while the terminal has focus.",
+    "actions": [
+      "term-toggle"
+    ],
+    "controls": [
+      "main.ts term-toggle"
+    ],
+    "events": [
+      "panels.ts on project-reset",
+      "panels.ts on worktree-reset"
+    ],
+    "callbacks": [
+      "panels.ts nextWs.onclose",
+      "panels.ts nextWs.onmessage",
+      "panels.ts nextWs.onopen",
+      "panels.ts term.onData"
+    ],
+    "requests": [
+      "panels.ts GET /ws/terminal"
+    ],
+    "endpoints": [
+      "GET /ws/terminal -> lib.rs:ws_terminal"
+    ]
+  },
+  "browser": {
+    "title": "Navigate, interact and stop the built-in browser",
+    "check": "Use a local fixture only. Simulate network loss after clicking, resize and remap the pointer, paste into a test field, return with Escape, then verify a stopped session stays stopped.",
+    "actions": [
+      "brw-back",
+      "brw-forward",
+      "brw-go",
+      "brw-home",
+      "brw-popout",
+      "brw-quick",
+      "brw-reload",
+      "brw-start",
+      "brw-stop"
+    ],
+    "controls": [
+      "browser-pane.ts ${brw.running ? \"brw-stop\" : \"brw-start\"}",
+      "browser-pane.ts brw-back",
+      "browser-pane.ts brw-forward",
+      "browser-pane.ts brw-go",
+      "browser-pane.ts brw-home",
+      "browser-pane.ts brw-popout",
+      "browser-pane.ts brw-quick",
+      "browser-pane.ts brw-reload",
+      "browser-pane.ts brw-start",
+      "browser-pane.ts sets brw.running ? \"brw-stop\" : \"brw-start\""
+    ],
+    "events": [
+      "browser-pane.ts canvas contextmenu",
+      "browser-pane.ts canvas keydown",
+      "browser-pane.ts canvas keyup",
+      "browser-pane.ts canvas paste",
+      "browser-pane.ts canvas pointerdown",
+      "browser-pane.ts canvas pointermove",
+      "browser-pane.ts canvas pointerup",
+      "browser-pane.ts canvas wheel",
+      "browser-pane.ts on nav",
+      "browser-pane.ts on project-reset",
+      "browser-pane.ts on rp",
+      "browser-pane.ts on worktree-reset",
+      "browser-pane.ts urlInput keydown"
+    ],
+    "callbacks": [
+      "browser-pane.ts bws.onclose",
+      "browser-pane.ts bws.onmessage",
+      "browser-pane.ts bws.onopen",
+      "browser-pane.ts img.onerror",
+      "browser-pane.ts img.onload"
+    ],
+    "fields": [
+      "browser-pane.ts input id=\"brw-url\""
+    ],
+    "settings": [
+      "browser.allowlist",
+      "browser.downloadsPath",
+      "browser.linkHandling",
+      "browser.saveHistory"
+    ],
+    "commands": [
+      "/browser"
+    ],
+    "requests": [
+      "browser-pane.ts GET /api/browser/live/status",
+      "browser-pane.ts GET /ws/browser",
+      "browser-pane.ts POST /api/browser/live/action",
+      "browser-pane.ts POST /api/browser/live/action",
+      "browser-pane.ts POST /api/browser/live/action",
+      "browser-pane.ts POST /api/browser/live/navigate",
+      "browser-pane.ts POST /api/browser/live/start",
+      "browser-pane.ts POST /api/browser/live/stop",
+      "native.ts POST /api/system/open-external",
+      "outputs.ts GET /api/browser/sessions",
+      "outputs.ts POST /api/browser/session"
+    ],
+    "endpoints": [
+      "GET /api/browser/live/screenshot -> lib.rs:get_browser_live_screenshot",
+      "GET /api/browser/live/snapshot -> lib.rs:get_browser_live_snapshot",
+      "GET /api/browser/live/status -> lib.rs:get_browser_live_status",
+      "GET /api/browser/sessions -> lib.rs:get_browser_sessions",
+      "GET /ws/browser -> lib.rs:ws_browser",
+      "POST /api/browser/live/action -> lib.rs:post_browser_live_action",
+      "POST /api/browser/live/navigate -> lib.rs:post_browser_live_navigate",
+      "POST /api/browser/live/start -> lib.rs:post_browser_live_start",
+      "POST /api/browser/live/stop -> lib.rs:post_browser_live_stop",
+      "POST /api/browser/session -> lib.rs:post_browser_session",
+      "POST /api/system/open-external -> lib.rs:post_system_open_external"
+    ]
+  },
+  "fill": {
+    "title": "Use a saved login in the built-in browser",
+    "check": "Use synthetic entries. Change the typed address without navigating, redirect before fill, show two accounts, deny a mismatched site and return a failed sign-in. No silent submission or false success.",
+    "actions": [
+      "brw-fill-toggle",
+      "brw-vault-fill"
+    ],
+    "controls": [
+      "browser-pane.ts brw-fill-toggle",
+      "browser-pane.ts brw-vault-fill"
+    ],
+    "events": [
+      "browser-pane.ts document click",
+      "browser-pane.ts document input"
+    ],
+    "requests": [
+      "browser-pane.ts GET /api/passwords/match",
+      "browser-pane.ts POST /api/browser/live/vault-fill"
+    ],
+    "endpoints": [
+      "GET /api/passwords/match -> lib.rs:get_passwords_match",
+      "POST /api/browser/live/vault-fill -> lib.rs:post_browser_live_vault_fill"
+    ]
+  },
+  "inspect": {
+    "title": "Inspect the computer screen",
+    "check": "Test no permission, multiple windows, stale capture, resize and closing while a capture is pending. A late image must never reopen itself.",
+    "actions": [
+      "brw-inspect-close",
+      "brw-inspect-pc",
+      "brw-inspect-refresh"
+    ],
+    "controls": [
+      "browser-pane.ts brw-inspect-close",
+      "browser-pane.ts brw-inspect-pc",
+      "browser-pane.ts brw-inspect-refresh"
+    ],
+    "requests": [
+      "browser-pane.ts GET /api/computer/screenshot",
+      "browser-pane.ts GET /api/computer/windows"
+    ],
+    "endpoints": [
+      "GET /api/computer/screenshot -> lib.rs:get_computer_screenshot",
+      "GET /api/computer/status -> lib.rs:get_computer_status",
+      "GET /api/computer/windows -> lib.rs:get_computer_windows",
+      "POST /api/computer/action -> lib.rs:post_computer_action"
+    ]
+  },
+  "github": {
+    "title": "Connect GitHub and manage access",
+    "check": "Cancel setup, revisit after sign-in, restrict one repository, expire a session and disconnect. Use simulated callbacks. The current draft and folder remain unchanged.",
+    "actions": [
+      "gh-connect",
+      "gh-disconnect",
+      "gh-open-external",
+      "gh-open-settings",
+      "gh-refresh-repos",
+      "gh-refresh-status",
+      "gh-signin"
+    ],
+    "controls": [
+      "github.ts gh-connect",
+      "github.ts gh-disconnect",
+      "github.ts gh-open-external",
+      "github.ts gh-open-external",
+      "github.ts gh-open-settings",
+      "github.ts gh-open-settings",
+      "github.ts gh-refresh-repos",
+      "github.ts gh-refresh-status",
+      "github.ts gh-signin"
+    ],
+    "events": [
+      "github.ts document input"
+    ],
+    "callbacks": [
+      "github.ts window.setInterval"
+    ],
+    "fields": [
+      "github.ts creates form",
+      "github.ts creates input",
+      "github.ts input id=\"gh-repo-search\"",
+      "overlays.ts button data-gh-settings"
+    ],
+    "requests": [
+      "github.ts GET /api/github/status",
+      "github.ts POST /api/github/disconnect",
+      "github.ts POST /api/github/refresh",
+      "github.ts POST /api/github/setup",
+      "github.ts POST /api/github/sign-in",
+      "github.ts POST /api/system/open-external",
+      "github.ts POST /api/system/open-external"
+    ],
+    "endpoints": [
+      "GET /api/github/callback -> lib.rs:get_github_callback",
+      "GET /api/github/created -> lib.rs:get_github_created",
+      "GET /api/github/launch -> lib.rs:get_github_launch",
+      "GET /api/github/status -> lib.rs:get_github_status",
+      "POST /api/github/disconnect -> lib.rs:post_github_disconnect",
+      "POST /api/github/refresh -> lib.rs:post_github_refresh",
+      "POST /api/github/setup -> lib.rs:post_github_setup",
+      "POST /api/github/sign-in -> lib.rs:post_github_sign_in"
+    ]
+  },
+  "clone": {
+    "title": "Copy a GitHub project to this computer",
+    "check": "Try a canceled connection, duplicate repository names under different owners, an occupied destination and a delayed response while the user opens another chat.",
+    "actions": [
+      "gh-clone"
+    ],
+    "controls": [
+      "github.ts gh-clone"
+    ],
+    "events": [
+      "overlays.ts $(\"#gh-clone-q\", bg) input",
+      "overlays.ts $(\"[data-gh-settings]\", bg) click",
+      "overlays.ts b click"
+    ],
+    "fields": [
+      "overlays.ts button data-repo=\"${esc(r.fullName)}\"",
+      "overlays.ts input id=\"gh-clone-q\""
+    ],
+    "requests": [
+      "github.ts GET /api/github/repos",
+      "github.ts POST /api/github/projects"
+    ],
+    "endpoints": [
+      "GET /api/github/repos -> lib.rs:get_github_repos",
+      "POST /api/github/projects -> lib.rs:post_github_project"
+    ]
+  },
+  "publish": {
+    "title": "Update, push or open a pull request",
+    "check": "Use a simulated remote. Test unpublished edits, mismatched root and selected branch, protected destination, diverged history, duplicate submission, an existing pull request and a permission failure.",
+    "actions": [
+      "gh-create-repo",
+      "gh-latest",
+      "gh-pr-open",
+      "gh-proj-refresh",
+      "gh-push"
+    ],
+    "controls": [
+      "github.ts gh-create-repo",
+      "github.ts gh-latest",
+      "github.ts gh-pr-open",
+      "github.ts gh-proj-refresh",
+      "github.ts gh-push"
+    ],
+    "events": [
+      "github.ts b click",
+      "github.ts baseEl input",
+      "github.ts bg mousedown",
+      "github.ts on changes",
+      "github.ts on projects",
+      "github.ts submitBtn click",
+      "panels.ts on github"
+    ],
+    "fields": [
+      "github.ts button data-x",
+      "github.ts button data-x",
+      "github.ts button id=\"gh-pr-submit\"",
+      "github.ts input id=\"gh-pr-base\"",
+      "github.ts input id=\"gh-pr-draft\"",
+      "github.ts input id=\"gh-pr-title\"",
+      "github.ts textarea id=\"gh-pr-body\""
+    ],
+    "settings": [
+      "gitAttribution.commitTrailer",
+      "gitAttribution.enabled",
+      "gitAttribution.prFooter"
+    ],
+    "requests": [
+      "github.ts GET /api/projects/{}/github",
+      "github.ts POST /api/projects/{}/github/create-repo",
+      "github.ts POST /api/projects/{}/github/pr",
+      "github.ts POST /api/projects/{}/github/{}"
+    ],
+    "endpoints": [
+      "GET /api/projects/{id}/github -> lib.rs:get_project_github",
+      "POST /api/projects/{id}/github/create-repo -> lib.rs:post_project_github_create_repo",
+      "POST /api/projects/{id}/github/latest -> lib.rs:post_project_github_latest",
+      "POST /api/projects/{id}/github/pr -> lib.rs:post_project_github_pr",
+      "POST /api/projects/{id}/github/push -> lib.rs:post_project_github_push"
+    ]
+  },
+  "connections": {
+    "title": "Connect, test or remove a service",
+    "check": "Simulate unauthorized access, a failed test after a successful save, a slow refresh during typing, installation of the built-in tools and disconnection with pending work.",
+    "actions": [
+      "conn-close-form",
+      "conn-disconnect",
+      "conn-filter",
+      "conn-open-github",
+      "conn-open-url",
+      "conn-pipe-builtin",
+      "conn-quick-connect",
+      "conn-refresh",
+      "conn-save",
+      "conn-test",
+      "conn-toggle-builtin",
+      "conn-toggle-form"
+    ],
+    "controls": [
+      "connectors-view.ts conn-close-form",
+      "connectors-view.ts conn-disconnect",
+      "connectors-view.ts conn-filter",
+      "connectors-view.ts conn-open-github",
+      "connectors-view.ts conn-open-url",
+      "connectors-view.ts conn-open-url",
+      "connectors-view.ts conn-pipe-builtin",
+      "connectors-view.ts conn-quick-connect",
+      "connectors-view.ts conn-refresh",
+      "connectors-view.ts conn-save",
+      "connectors-view.ts conn-test",
+      "connectors-view.ts conn-test",
+      "connectors-view.ts conn-test",
+      "connectors-view.ts conn-toggle-builtin",
+      "connectors-view.ts conn-toggle-form"
+    ],
+    "events": [
+      "connectors-view.ts document focusout",
+      "connectors-view.ts document input",
+      "connectors-view.ts document keydown"
+    ],
+    "fields": [
+      "connectors-view.ts input id=\"${esc(inputId)}\""
+    ],
+    "requests": [
+      "connectors-view.ts GET /api/connectors",
+      "connectors-view.ts POST /api/connectors/mcp_builtin/disconnect",
+      "connectors-view.ts POST /api/connectors/{}/connect",
+      "connectors-view.ts POST /api/connectors/{}/disconnect",
+      "connectors-view.ts POST /api/connectors/{}/test"
+    ],
+    "endpoints": [
+      "GET /api/connectors -> lib.rs:get_connectors",
+      "POST /api/connectors/{id}/action -> lib.rs:post_connector_action",
+      "POST /api/connectors/{id}/connect -> lib.rs:post_connector_connect",
+      "POST /api/connectors/{id}/disconnect -> lib.rs:post_connector_disconnect",
+      "POST /api/connectors/{id}/test -> lib.rs:post_connector_test",
+      "POST /api/mcp/builtin -> lib.rs:post_mcp_builtin"
+    ]
+  },
+  "passwords": {
+    "title": "Manage website logins",
+    "check": "Use dummy accounts with identical names on two sites. Edit without a new password, fail clipboard access, navigate away after reveal, cancel removal and verify the old secret stays hidden.",
+    "actions": [
+      "vp-add-open",
+      "vp-copy-secret",
+      "vp-copy-user",
+      "vp-edit-open",
+      "vp-form-cancel",
+      "vp-form-save",
+      "vp-form-toggle-pw",
+      "vp-gen-pw",
+      "vp-pw-del",
+      "vp-retry",
+      "vp-tab",
+      "vp-toggle-secret"
+    ],
+    "controls": [
+      "vault-view.ts vp-add-open",
+      "vault-view.ts vp-copy-secret",
+      "vault-view.ts vp-copy-user",
+      "vault-view.ts vp-edit-open",
+      "vault-view.ts vp-form-cancel",
+      "vault-view.ts vp-form-save",
+      "vault-view.ts vp-form-toggle-pw",
+      "vault-view.ts vp-gen-pw",
+      "vault-view.ts vp-pw-del",
+      "vault-view.ts vp-retry",
+      "vault-view.ts vp-retry",
+      "vault-view.ts vp-tab",
+      "vault-view.ts vp-tab",
+      "vault-view.ts vp-toggle-secret"
+    ],
+    "events": [
+      "vault-view.ts document visibilitychange",
+      "vault-view.ts on nav",
+      "vault-view.ts on projects"
+    ],
+    "fields": [
+      "vault-view.ts input id=\"vp-f-name\"",
+      "vault-view.ts input id=\"vp-f-note\"",
+      "vault-view.ts input id=\"vp-f-pw\"",
+      "vault-view.ts input id=\"vp-f-site\"",
+      "vault-view.ts input id=\"vp-f-user\"",
+      "vault-view.ts input id=\"vp-pw-search\""
+    ],
+    "requests": [
+      "vault-view.ts DELETE /api/passwords/{}",
+      "vault-view.ts GET /api/passwords",
+      "vault-view.ts GET /api/passwords/status",
+      "vault-view.ts GET /api/passwords/{}/secret",
+      "vault-view.ts POST /api/passwords",
+      "vault-view.ts PUT /api/passwords/{}"
+    ],
+    "endpoints": [
+      "DELETE /api/passwords/{id} -> lib.rs:delete_password",
+      "GET /api/passwords -> lib.rs:get_passwords",
+      "GET /api/passwords/status -> lib.rs:get_passwords_status",
+      "GET /api/passwords/{id}/secret -> lib.rs:get_password_secret",
+      "POST /api/passwords -> lib.rs:post_password",
+      "PUT /api/passwords/{id} -> lib.rs:put_password"
+    ]
+  },
+  "import": {
+    "title": "Import a list of saved logins",
+    "check": "Use synthetic duplicates, invalid rows, empty input, a large file, canceled import and a dropped response. Confirm no secret appears in a notification or log.",
+    "actions": [
+      "vp-import-cancel",
+      "vp-import-open",
+      "vp-import-submit"
+    ],
+    "controls": [
+      "vault-view.ts vp-import-cancel",
+      "vault-view.ts vp-import-open",
+      "vault-view.ts vp-import-submit"
+    ],
+    "events": [
+      "vault-view.ts document change"
+    ],
+    "callbacks": [
+      "vault-view.ts reader.onerror",
+      "vault-view.ts reader.onload"
+    ],
+    "fields": [
+      "vault-view.ts input id=\"vp-csv-file\"",
+      "vault-view.ts textarea id=\"vp-csv-text\""
+    ],
+    "requests": [
+      "vault-view.ts POST /api/passwords/import"
+    ],
+    "endpoints": [
+      "POST /api/passwords/import -> lib.rs:post_passwords_import"
+    ]
+  },
+  "keys": {
+    "title": "Save, verify, mask or remove an API key",
+    "check": "Use synthetic keys. Switch projects while detection is pending, request an unavailable project scope, fail verification and remove a key used by voice. Never display the key in a result.",
+    "actions": [
+      "vp-mask-check",
+      "vp-open-url",
+      "vp-quick-pick",
+      "vp-sec-add",
+      "vp-sec-del",
+      "vp-sec-verify"
+    ],
+    "controls": [
+      "vault-view.ts vp-mask-check",
+      "vault-view.ts vp-open-url",
+      "vault-view.ts vp-open-url",
+      "vault-view.ts vp-quick-pick",
+      "vault-view.ts vp-sec-add",
+      "vault-view.ts vp-sec-del",
+      "vault-view.ts vp-sec-verify"
+    ],
+    "events": [
+      "vault-view.ts document input",
+      "vault-view.ts document keydown"
+    ],
+    "fields": [
+      "vault-view.ts input id=\"vp-mask-in\"",
+      "vault-view.ts input id=\"vp-sec-name\"",
+      "vault-view.ts input id=\"vp-sec-val\"",
+      "vault-view.ts select id=\"vp-sec-scope\""
+    ],
+    "requests": [
+      "vault-view.ts DELETE /api/vault/secrets/{}",
+      "vault-view.ts GET /api/vault/secrets",
+      "vault-view.ts POST /api/vault/detect",
+      "vault-view.ts POST /api/vault/mask-preview",
+      "vault-view.ts POST /api/vault/secrets",
+      "vault-view.ts POST /api/vault/secrets",
+      "vault-view.ts POST /api/vault/secrets/{}/verify",
+      "vault-view.ts PUT /api/vault/secrets/{}",
+      "voice.ts POST /api/vault/secrets",
+      "voice.ts POST /api/vault/secrets",
+      "voice.ts PUT /api/vault/secrets/{}"
+    ],
+    "endpoints": [
+      "DELETE /api/vault/secrets/{name} -> lib.rs:delete_vault_secret",
+      "GET /api/vault/secrets -> lib.rs:get_vault_secrets",
+      "POST /api/vault/detect -> lib.rs:post_vault_detect",
+      "POST /api/vault/mask-preview -> lib.rs:post_vault_mask_preview",
+      "POST /api/vault/secrets -> lib.rs:post_vault_secret",
+      "POST /api/vault/secrets/{name}/verify -> lib.rs:post_vault_verify_secret",
+      "PUT /api/vault/secrets/{name} -> lib.rs:put_vault_secret"
+    ]
+  },
+  "settings": {
+    "title": "Find a setting and know where it applies",
+    "check": "Change a project-only setting from search, reset the override, fail a save, change language and close with Escape. Check the underlying draft, focus, selection, pane widths and actual effective value.",
+    "actions": [
+      "model-mode",
+      "nav",
+      "open-set-sec",
+      "reload-settings",
+      "reset-setting",
+      "scope",
+      "sec-jump",
+      "set-bool",
+      "set-enum",
+      "set-lang",
+      "settings-close",
+      "toggle-lang"
+    ],
+    "controls": [
+      "center.ts open-set-sec",
+      "center.ts open-set-sec",
+      "main.ts toggle-lang",
+      "settings-view.ts model-mode",
+      "settings-view.ts open-set-sec",
+      "settings-view.ts open-set-sec",
+      "settings-view.ts reload-settings",
+      "settings-view.ts reset-setting",
+      "settings-view.ts scope",
+      "settings-view.ts scope",
+      "settings-view.ts scope",
+      "settings-view.ts sec-jump",
+      "settings-view.ts set-bool",
+      "settings-view.ts set-enum",
+      "settings-view.ts set-lang",
+      "settings-view.ts set-lang",
+      "settings-view.ts settings-close",
+      "sidebar.ts nav",
+      "sidebar.ts nav",
+      "sidebar.ts open-set-sec",
+      "sidebar.ts open-set-sec",
+      "sidebar.ts open-set-sec",
+      "sidebar.ts open-set-sec"
+    ],
+    "events": [
+      "settings-view.ts document change",
+      "settings-view.ts document click",
+      "settings-view.ts document input",
+      "settings-view.ts document keydown",
+      "settings-view.ts on nav",
+      "settings-view.ts on t"
+    ],
+    "fields": [
+      "settings-view.ts input data-sv=\"${key}\"",
+      "settings-view.ts input data-sv=\"${key}\"",
+      "settings-view.ts input data-sv=\"${key}\"",
+      "settings-view.ts input id=\"settings-search\"",
+      "settings-view.ts select data-sv=\"${key}\"",
+      "settings-view.ts textarea data-sv=\"${key}\""
+    ],
+    "settings": [
+      "cleanupPeriodDays",
+      "notifications",
+      "statusLine",
+      "workspaceDensity"
+    ],
+    "commands": [
+      "/settings"
+    ],
+    "requests": [
+      "settings-store.ts GET /api/settings",
+      "settings-store.ts PUT /api/settings/{}"
+    ],
+    "endpoints": [
+      "GET /api/settings -> lib.rs:get_settings",
+      "GET /api/settings/schema -> lib.rs:get_settings_schema",
+      "PUT /api/settings/{scope} -> lib.rs:put_settings_scope"
+    ]
+  },
+  "lists": {
+    "title": "Update permissions, lists and environment values",
+    "check": "Mix global and project values, duplicate entries and protected rules. Remove an override with a pending save and confirm the final effective configuration.",
+    "actions": [
+      "chip-add",
+      "chip-toggle",
+      "kv-add",
+      "kv-del",
+      "safety-chip",
+      "safety-preset",
+      "use-local-tz"
+    ],
+    "controls": [
+      "settings-view.ts chip-add",
+      "settings-view.ts chip-toggle",
+      "settings-view.ts kv-add",
+      "settings-view.ts kv-del",
+      "settings-view.ts kv-del",
+      "settings-view.ts kv-del",
+      "settings-view.ts safety-chip",
+      "settings-view.ts safety-preset",
+      "settings-view.ts use-local-tz"
+    ],
+    "events": [
+      "settings-view.ts document keydown"
+    ],
+    "fields": [
+      "settings-view.ts input data-chip-input=\"${key}\"",
+      "settings-view.ts input data-kv-k",
+      "settings-view.ts input data-kv-k",
+      "settings-view.ts input data-kv-k",
+      "settings-view.ts input data-kv-v",
+      "settings-view.ts input data-kv-v",
+      "settings-view.ts input data-kv-v",
+      "settings-view.ts textarea data-sv=\"${key}\""
+    ],
+    "settings": [
+      "env"
+    ]
+  },
+  "diagnostics": {
+    "title": "Resolve an unavailable provider",
+    "check": "Test missing tools, installed but signed-out models, unreachable local endpoints and one stale quota window. A failed lookup stays unknown, never zero or healthy.",
+    "actions": [
+      "detect-local",
+      "refresh-quota",
+      "run-doctor"
+    ],
+    "controls": [
+      "settings-view.ts detect-local",
+      "settings-view.ts refresh-quota",
+      "settings-view.ts run-doctor"
+    ],
+    "commands": [
+      "/doctor",
+      "/status"
+    ],
+    "requests": [
+      "data.ts GET /api/providers",
+      "data.ts GET /api/system/info",
+      "settings-view.ts GET /api/doctor",
+      "settings-view.ts GET /api/providers",
+      "settings-view.ts GET /api/system/info",
+      "settings-view.ts POST /api/providers/detect-local"
+    ],
+    "endpoints": [
+      "GET /api/doctor -> lib.rs:doctor_handler",
+      "GET /api/providers -> lib.rs:get_providers",
+      "GET /api/system/info -> lib.rs:system_info_handler",
+      "POST /api/providers/detect-local -> lib.rs:post_detect_local_providers"
+    ]
+  },
+  "setup": {
+    "title": "Set up a working copy or test a hook",
+    "check": "Use safe fixtures for an empty list, two hooks, a failing first command, inherited setup and a missing copy. Confirm the working directory and step-specific result.",
+    "actions": [
+      "auto-recipe",
+      "hook-test",
+      "run-setup"
+    ],
+    "controls": [
+      "settings-view.ts auto-recipe",
+      "settings-view.ts hook-test",
+      "settings-view.ts run-setup"
+    ],
+    "fields": [
+      "settings-view.ts textarea data-sv=\"${d.key}\""
+    ],
+    "settings": [
+      "hooks.CwdChanged",
+      "hooks.PostInvocation",
+      "hooks.PostToolUse",
+      "hooks.PreInvocation",
+      "hooks.PreToolUse",
+      "hooks.SessionStart",
+      "hooks.Setup",
+      "hooks.Stop",
+      "hooks.WorktreeCreate",
+      "hooks.WorktreeRemove",
+      "hooks.disableAllHooks"
+    ],
+    "commands": [
+      "/hooks"
+    ],
+    "requests": [
+      "panels.ts POST /api/projects/{}/setup-scripts/run",
+      "settings-view.ts POST /api/hooks/test",
+      "settings-view.ts POST /api/projects/{}/setup-scripts/run"
+    ],
+    "endpoints": [
+      "GET /api/hooks -> lib.rs:get_hooks",
+      "POST /api/hooks/review -> lib.rs:post_hooks_review",
+      "POST /api/hooks/test -> lib.rs:post_hooks_test",
+      "POST /api/projects/{id}/setup-scripts/run -> lib.rs:run_project_setup_scripts",
+      "PUT /api/hooks -> lib.rs:put_hooks"
+    ]
+  },
+  "extensions": {
+    "title": "Inspect inherited tools and add a tool server",
+    "check": "Try the same server in two layers, invalid JSON, an unavailable executable and switching projects during an edit. Removing a project entry cannot silently remove the global one.",
+    "actions": [
+      "ext-close",
+      "ext-retry",
+      "ext-tab",
+      "ext-toggle",
+      "mcp-add-open",
+      "mcp-add-save",
+      "mcp-catalog-toggle",
+      "mcp-remove",
+      "mcp-save",
+      "open-ext",
+      "toggle-ext"
+    ],
+    "controls": [
+      "chat-context.ts open-ext",
+      "extensions-view.ts ext-close",
+      "extensions-view.ts ext-retry",
+      "extensions-view.ts ext-tab",
+      "extensions-view.ts ext-toggle",
+      "extensions-view.ts mcp-add-open",
+      "extensions-view.ts mcp-add-save",
+      "extensions-view.ts mcp-catalog-toggle",
+      "extensions-view.ts mcp-remove",
+      "extensions-view.ts mcp-save",
+      "plugins.ts ext-tab",
+      "sidebar.ts open-ext",
+      "sidebar.ts toggle-ext"
+    ],
+    "events": [
+      "extensions-view.ts document click",
+      "extensions-view.ts document keydown",
+      "extensions-view.ts on nav",
+      "extensions-view.ts on settings"
+    ],
+    "fields": [
+      "extensions-view.ts input id=\"mcp-new-desc-${sc}\"",
+      "extensions-view.ts input id=\"mcp-new-name-${sc}\"",
+      "extensions-view.ts input id=\"mcp-new-target-${sc}\"",
+      "extensions-view.ts textarea id=\"mcp-${sc}\""
+    ],
+    "settings": [
+      "cliInheritance.agy",
+      "cliInheritance.claude",
+      "cliInheritance.codex",
+      "cliInheritance.strictMcpConfig"
+    ],
+    "commands": [
+      "/mcp",
+      "/plugins"
+    ],
+    "requests": [
+      "extensions-view.ts GET /api/extensions/mcp",
+      "extensions-view.ts PUT /api/extensions/mcp",
+      "extensions-view.ts PUT /api/extensions/mcp",
+      "extensions-view.ts PUT /api/extensions/mcp",
+      "extensions-view.ts PUT /api/extensions/mcp"
+    ],
+    "endpoints": [
+      "GET /api/extensions/mcp -> lib.rs:get_ext_mcp",
+      "PUT /api/extensions/mcp -> lib.rs:put_ext_mcp"
+    ]
+  },
+  "playbooks": {
+    "title": "Create instructions, rules and memory",
+    "check": "Create an empty playbook, save in one project, change projects before removal, edit the same rule externally and verify memory does not cross projects.",
+    "actions": [
+      "mem-save",
+      "rule-chip-toggle",
+      "rule-save",
+      "skill-create-cancel",
+      "skill-create-open",
+      "skill-create-save",
+      "skill-remove",
+      "skill-starter-toggle"
+    ],
+    "controls": [
+      "extensions-view.ts mem-save",
+      "extensions-view.ts rule-chip-toggle",
+      "extensions-view.ts rule-save",
+      "extensions-view.ts skill-create-cancel",
+      "extensions-view.ts skill-create-open",
+      "extensions-view.ts skill-create-save",
+      "extensions-view.ts skill-remove",
+      "extensions-view.ts skill-starter-toggle"
+    ],
+    "events": [
+      "extensions-view.ts document input"
+    ],
+    "fields": [
+      "extensions-view.ts input id=\"skill-new-desc\"",
+      "extensions-view.ts input id=\"skill-new-name\"",
+      "extensions-view.ts select id=\"skill-new-scope\"",
+      "extensions-view.ts textarea id=\"mem\"",
+      "extensions-view.ts textarea id=\"rule-${i}\"",
+      "extensions-view.ts textarea id=\"skill-new-body\""
+    ],
+    "settings": [
+      "includeGitInstructions"
+    ],
+    "commands": [
+      "/init",
+      "/learn",
+      "/memory"
+    ],
+    "requests": [
+      "extensions-view.ts DELETE /api/extensions/skills/{}/{}",
+      "extensions-view.ts DELETE /api/extensions/skills/{}/{}",
+      "extensions-view.ts GET /api/extensions/memory",
+      "extensions-view.ts GET /api/extensions/rules",
+      "extensions-view.ts GET /api/extensions/skills",
+      "extensions-view.ts POST /api/extensions/skills",
+      "extensions-view.ts POST /api/extensions/skills",
+      "extensions-view.ts PUT /api/extensions/memory",
+      "extensions-view.ts PUT /api/extensions/rules",
+      "extensions-view.ts PUT /api/extensions/rules"
+    ],
+    "endpoints": [
+      "DELETE /api/extensions/skills/{scope}/{slug} -> lib.rs:delete_ext_skill",
+      "GET /api/extensions/memory -> lib.rs:get_ext_memory",
+      "GET /api/extensions/rules -> lib.rs:get_ext_rules",
+      "GET /api/extensions/skills -> lib.rs:get_ext_skills",
+      "POST /api/extensions/skills -> lib.rs:post_ext_skill",
+      "PUT /api/extensions/memory -> lib.rs:put_ext_memory",
+      "PUT /api/extensions/rules -> lib.rs:put_ext_rules"
+    ]
+  },
+  "schedule": {
+    "title": "Save a schedule or run it once",
+    "check": "Test an invalid zone, malformed time expression, a daylight-saving boundary, paused manual execution, a missing safe copy, failed run creation and deletion while a task is active.",
+    "actions": [
+      "sch-create",
+      "sch-day",
+      "sch-del",
+      "sch-freq",
+      "sch-new",
+      "sch-result",
+      "sch-retry",
+      "sch-run",
+      "sch-toggle",
+      "sch-tpl"
+    ],
+    "controls": [
+      "schedules-view.ts sch-create",
+      "schedules-view.ts sch-day",
+      "schedules-view.ts sch-del",
+      "schedules-view.ts sch-freq",
+      "schedules-view.ts sch-new",
+      "schedules-view.ts sch-result",
+      "schedules-view.ts sch-retry",
+      "schedules-view.ts sch-run",
+      "schedules-view.ts sch-toggle",
+      "schedules-view.ts sch-tpl"
+    ],
+    "events": [
+      "schedules-view.ts document change",
+      "schedules-view.ts document input",
+      "schedules-view.ts on nav",
+      "schedules-view.ts on project-reset",
+      "schedules-view.ts window pagehide"
+    ],
+    "fields": [
+      "schedules-view.ts input id=\"sch-cron\"",
+      "schedules-view.ts input id=\"sch-max\"",
+      "schedules-view.ts input id=\"sch-name\"",
+      "schedules-view.ts input id=\"sch-tz\"",
+      "schedules-view.ts select id=\"sch-hour\"",
+      "schedules-view.ts select id=\"sch-min\"",
+      "schedules-view.ts textarea id=\"sch-prompt\"",
+      "settings-view.ts input data-sv=\"cronTz\""
+    ],
+    "settings": [
+      "cronTz"
+    ],
+    "commands": [
+      "/schedule"
+    ],
+    "requests": [
+      "schedules-view.ts DELETE /api/schedules/{}",
+      "schedules-view.ts GET /api/schedules",
+      "schedules-view.ts PATCH /api/schedules/{}",
+      "schedules-view.ts POST /api/commands/execute",
+      "schedules-view.ts POST /api/schedules",
+      "schedules-view.ts POST /api/schedules/{}/action",
+      "schedules-view.ts POST /api/schedules/{}/action",
+      "schedules-view.ts POST /api/schedules/{}/action"
+    ],
+    "endpoints": [
+      "DELETE /api/schedules/{id} -> lib.rs:delete_schedule_handler",
+      "GET /api/schedules -> lib.rs:get_schedules",
+      "PATCH /api/schedules/{id} -> lib.rs:patch_schedule",
+      "POST /api/schedules -> lib.rs:post_schedule",
+      "POST /api/schedules/{id}/action -> lib.rs:schedule_sessions::handle"
+    ]
+  },
+  "loops": {
+    "title": "Set a short repeating check",
+    "check": "Try bare /loop, a malformed interval and duplicate submission. Restart the engine and verify stored definitions against actual run records. Empty input never starts work.",
+    "actions": [
+      "loop-add",
+      "loop-preset"
+    ],
+    "controls": [
+      "schedules-view.ts loop-add",
+      "schedules-view.ts loop-preset"
+    ],
+    "fields": [
+      "schedules-view.ts input id=\"loop-int\"",
+      "schedules-view.ts input id=\"loop-task\""
+    ],
+    "commands": [
+      "/loop"
+    ]
+  },
+  "color": {
+    "title": "Choose a highlight color for this device",
+    "check": "Preview a color near the background, cancel, then apply an accessible custom choice. Restart and reset. Check keyboard focus, active tab and caret visibility through every step, with no project changes.",
+    "events": [
+      "appearance.ts document click",
+      "appearance.ts document input",
+      "appearance.ts systemLight() change",
+      "appearance.ts window storage"
+    ],
+    "fields": [
+      "appearance.ts button data-vap-action=\"apply\"",
+      "appearance.ts button data-vap-action=\"cancel\"",
+      "appearance.ts button data-vap-action=\"reset\"",
+      "appearance.ts button data-vap-mode=\"${label}\"",
+      "appearance.ts button data-vap-swatch=\"${c}\"",
+      "appearance.ts button data-vap-switch=\"${name}\"",
+      "appearance.ts input data-vap-color=\"${key}\"",
+      "appearance.ts input data-vap-hex=\"${key}\"",
+      "appearance.ts select data-vap-field=\"${key}\""
+    ]
+  },
+  "dictate": {
+    "title": "Dictate words into one field",
+    "check": "Deny permission, switch conversations and close each note editor with recognition pending. Return a delayed transcript. Confirm original text survives and no message is sent.",
+    "actions": [
+      "dictate"
+    ],
+    "controls": [
+      "composer.ts dictate"
+    ],
+    "events": [
+      "composer.ts ta beforeinput"
+    ],
+    "callbacks": [
+      "mic.ts rec.onend",
+      "mic.ts rec.onerror",
+      "mic.ts rec.onresult"
+    ],
+    "requests": [
+      "mic.ts POST /api/voice/transcribe"
+    ],
+    "endpoints": [
+      "POST /api/voice/transcribe -> lib.rs:post_voice_transcribe"
+    ]
+  },
+  "voiceconfig": {
+    "title": "Choose a voice and understand its cost",
+    "check": "Exercise no key, disabled local service, empty speaker search, rejected save and a missing voice pack. Merely visiting Settings must never start listening or incur a live call.",
+    "actions": [
+      "voice-duplex-setting",
+      "voice-inline-key-save",
+      "voice-open-url",
+      "voice-provider",
+      "voice-settings"
+    ],
+    "controls": [
+      "voice.ts voice-duplex-setting",
+      "voice.ts voice-inline-key-save",
+      "voice.ts voice-open-url",
+      "voice.ts voice-provider",
+      "voice.ts voice-settings"
+    ],
+    "events": [
+      "voice.ts document change",
+      "voice.ts document input",
+      "voice.ts document keydown",
+      "voice.ts on vault",
+      "voice.ts window.speechSynthesis voiceschanged"
+    ],
+    "fields": [
+      "voice.ts input id=\"${key}\"",
+      "voice.ts input id=\"sv-speed\"",
+      "voice.ts input id=\"voice-inline-key\"",
+      "voice.ts input id=\"voice-live-speed\"",
+      "voice.ts input id=\"voice-search\"",
+      "voice.ts select id=\"voice-lang-filter\"",
+      "voice.ts select id=\"voice-speaker\""
+    ],
+    "requests": [
+      "voice.ts GET /api/voice/status",
+      "voice.ts GET /api/voice/voices",
+      "voice.ts PUT /api/voice/config"
+    ],
+    "endpoints": [
+      "GET /api/voice/status -> lib.rs:get_voice_status",
+      "GET /api/voice/voices -> lib.rs:get_voice_voices",
+      "PUT /api/voice/config -> lib.rs:put_voice_config"
+    ]
+  },
+  "live": {
+    "title": "Start, mute, interrupt or end Live Voice",
+    "check": "Start with no key, deny capture, disconnect mid-speech, mute both directions independently and end twice. A running coding task must survive ending voice. Capture must not resume silently.",
+    "actions": [
+      "voice-barge",
+      "voice-close",
+      "voice-mute",
+      "voice-mute-mic",
+      "voice-open",
+      "voice-speed-pop",
+      "voice-speed-set",
+      "voice-start",
+      "voice-stop",
+      "voice-toggle"
+    ],
+    "controls": [
+      "center.ts voice-toggle",
+      "center.ts voice-toggle",
+      "composer.ts voice-toggle",
+      "main.ts voice-toggle",
+      "voice.ts voice-barge",
+      "voice.ts voice-close",
+      "voice.ts voice-mute",
+      "voice.ts voice-mute",
+      "voice.ts voice-mute-mic",
+      "voice.ts voice-mute-mic",
+      "voice.ts voice-open",
+      "voice.ts voice-speed-pop",
+      "voice.ts voice-speed-pop",
+      "voice.ts voice-speed-set",
+      "voice.ts voice-start",
+      "voice.ts voice-stop",
+      "voice.ts voice-stop"
+    ],
+    "events": [
+      "voice-visual.ts document vc-appearance-applied",
+      "voice-visual.ts document visibilitychange",
+      "voice-visual.ts motion change",
+      "voice.ts document click",
+      "voice.ts on voice",
+      "voice.ts window pagehide"
+    ],
+    "callbacks": [
+      "audio-pcm.ts capNode.onaudioprocess",
+      "audio-pcm.ts src.onended",
+      "voice.ts sock.onclose",
+      "voice.ts sock.onerror",
+      "voice.ts sock.onmessage",
+      "voice.ts sock.onopen",
+      "voice.ts u.onend",
+      "voice.ts u.onstart",
+      "voice.ts window.setInterval"
+    ],
+    "commands": [
+      "/voice"
+    ],
+    "requests": [
+      "voice.ts GET /ws/voice",
+      "voice.ts POST /api/voice/barge-in",
+      "voice.ts POST /api/voice/session/start",
+      "voice.ts POST /api/voice/session/stop",
+      "voice.ts POST /api/voice/session/stop",
+      "voice.ts POST /api/voice/session/stop"
+    ],
+    "endpoints": [
+      "GET /ws/voice -> lib.rs:ws_voice",
+      "POST /api/voice/barge-in -> lib.rs:post_voice_barge_in",
+      "POST /api/voice/session/start -> lib.rs:post_voice_session_start",
+      "POST /api/voice/session/stop -> lib.rs:post_voice_session_stop"
+    ]
+  },
+  "dock": {
+    "title": "Move the voice dock and return to its owner",
+    "check": "Use only keys to reposition, zoom, shrink the window and return after changing projects. A canceled drag or lost focus must not navigate, unmute or submit.",
+    "actions": [
+      "voice-bubble-expand",
+      "voice-collapse",
+      "voice-reset-dock",
+      "voice-return-origin"
+    ],
+    "controls": [
+      "voice.ts voice-bubble-expand",
+      "voice.ts voice-collapse",
+      "voice.ts voice-collapse",
+      "voice.ts voice-reset-dock",
+      "voice.ts voice-return-origin",
+      "voice.ts voice-return-origin"
+    ],
+    "events": [
+      "voice.ts el keydown",
+      "voice.ts el pointerdown",
+      "voice.ts on nav",
+      "voice.ts on rp",
+      "voice.ts on thread",
+      "voice.ts window blur",
+      "voice.ts window pointercancel",
+      "voice.ts window pointermove",
+      "voice.ts window pointerup",
+      "voice.ts window resize"
+    ]
+  },
+  "spoken": {
+    "title": "Ask for status, navigate or steer by voice",
+    "check": "Give two projects identical titles, switch away from the origin and issue an ambiguous approval, stop request and correction. Reject missing targets. A status question never mutates a task.",
+    "actions": [
+      "voice-refresh",
+      "voice-send"
+    ],
+    "controls": [
+      "voice.ts voice-send"
+    ],
+    "callbacks": [
+      "voice.ts rec.onend",
+      "voice.ts rec.onerror",
+      "voice.ts rec.onresult"
+    ],
+    "fields": [
+      "voice.ts input id=\"voice-in\"",
+      "voice.ts select id=\"voice-request\""
+    ],
+    "requests": [
+      "voice.ts GET /api/voice/snapshot",
+      "voice.ts POST /api/threads/{}/runs",
+      "voice.ts POST /api/voice/dispatch"
+    ],
+    "endpoints": [
+      "GET /api/voice/snapshot -> lib.rs:get_voice_snapshot",
+      "POST /api/voice/dispatch -> lib.rs:post_voice_dispatch"
+    ]
+  },
+  "transcript": {
+    "title": "Inspect or copy the call transcript",
+    "check": "End a session after navigating to a different project, delay the transcript response, deny clipboard access and restore the original preview.",
+    "actions": [
+      "close-transcript",
+      "copy-transcript",
+      "open-transcript"
+    ],
+    "controls": [
+      "center.ts open-transcript",
+      "panels.ts close-transcript",
+      "panels.ts copy-transcript"
+    ],
+    "events": [
+      "center.ts on voice-lines"
+    ],
+    "requests": [
+      "voice.ts GET /api/voice/sessions/{}/transcript"
+    ],
+    "endpoints": [
+      "GET /api/voice/sessions/{id}/transcript -> lib.rs:get_voice_session_transcript"
+    ]
+  },
+  "pair": {
+    "title": "Pair a phone and revoke access",
+    "check": "Pair with a simulated read-only code, expire it, revoke access while a phone is open and confirm the next update requires a fresh connection.",
+    "actions": [
+      "cmp-copy",
+      "cmp-pair",
+      "cmp-revoke"
+    ],
+    "controls": [
+      "companion.ts cmp-copy",
+      "companion.ts cmp-copy",
+      "companion.ts cmp-pair",
+      "companion.ts cmp-revoke"
+    ],
+    "events": [
+      "companion.ts on companion",
+      "companion.ts on nav"
+    ],
+    "fields": [
+      "companion.ts a data-testid=\"companion-open\"",
+      "companion.ts input id=\"cmp-link\"",
+      "companion.ts input id=\"cmp-token\""
+    ],
+    "requests": [
+      "companion.ts GET /api/companion/status",
+      "companion.ts POST /api/companion/pair",
+      "companion.ts POST /api/companion/revoke"
+    ],
+    "endpoints": [
+      "GET /api/companion/status -> lib.rs:get_companion_status",
+      "POST /api/companion/pair -> lib.rs:post_companion_pair",
+      "POST /api/companion/revoke -> lib.rs:post_companion_revoke"
+    ]
+  },
+  "phone": {
+    "title": "Check a task or send a phone correction",
+    "check": "Change the selected thread during a refresh, remove it on desktop, switch applications while dictating, use a read-only code, revoke access and submit a stale artifact decision. No note migrates.",
+    "actions": [
+      "cmp-act",
+      "cmp-connect",
+      "cmp-disconnect",
+      "cmp-mic",
+      "cmp-pick",
+      "cmp-refresh",
+      "cmp-steer"
+    ],
+    "controls": [
+      "companion.ts cmp-act",
+      "companion.ts cmp-act",
+      "companion.ts cmp-act",
+      "companion.ts cmp-connect",
+      "companion.ts cmp-disconnect",
+      "companion.ts cmp-mic",
+      "companion.ts cmp-pick",
+      "companion.ts cmp-refresh",
+      "companion.ts cmp-steer"
+    ],
+    "events": [
+      "companion.ts document change",
+      "companion.ts document input",
+      "companion.ts document visibilitychange"
+    ],
+    "callbacks": [
+      "companion.ts window.setInterval"
+    ],
+    "fields": [
+      "companion.ts input id=\"cmp-code\"",
+      "companion.ts select id=\"cmp-thread\"",
+      "companion.ts textarea id=\"cmp-steer-text\""
+    ],
+    "requests": [
+      "companion.ts GET /api/companion/overview",
+      "companion.ts POST /api/companion/steer",
+      "companion.ts POST /api/companion/triage/{}/action"
+    ],
+    "endpoints": [
+      "GET /api/companion/overview -> lib.rs:get_companion_overview",
+      "POST /api/companion/steer -> lib.rs:post_companion_steer",
+      "POST /api/companion/triage/{id}/action -> lib.rs:post_companion_triage_action"
+    ]
+  },
+  "inherited-tools": {
+    "title": "Inspect inherited tools and connectors",
+    "check": "Load the same tool name from two CLIs. Disable one, restart and verify only the intended source changes.",
+    "actions": [
+      "access-refresh",
+      "access-reuse"
+    ],
+    "controls": [
+      "connector-access.ts access-refresh",
+      "connector-access.ts access-reuse"
+    ],
+    "events": [
+      "connector-access.ts on nav"
+    ]
+  },
+  "custom-mcp": {
+    "title": "Register a custom MCP server such as Blender",
+    "check": "Use a harmless local fixture, a missing executable, a malformed definition and a duplicate name. Restart, inspect the saved scope and verify effective access independently.",
+    "actions": [
+      "access-add",
+      "access-create"
+    ],
+    "controls": [
+      "connector-access.ts access-add",
+      "connector-access.ts access-add",
+      "connector-access.ts access-create"
+    ],
+    "events": [
+      "connector-access.ts on connector-config",
+      "extensions-view.ts on connector-definitions"
+    ],
+    "fields": [
+      "connector-access.ts input id=\"access-command\"",
+      "connector-access.ts input id=\"access-name\"",
+      "connector-access.ts input id=\"access-url\"",
+      "connector-access.ts select id=\"access-type\"",
+      "connector-access.ts textarea id=\"access-args\""
+    ],
+    "requests": [
+      "connector-access.ts POST /api/extensions/access/custom"
+    ],
+    "endpoints": [
+      "POST /api/extensions/access/custom -> lib.rs:connector_access::add_server"
+    ]
+  },
+  "model-grants": {
+    "title": "Give a tool to one, several or all models",
+    "check": "Use two providers with the same model label. Grant A, add B, select all, then remove one. Reopen after a restart and inspect both saved and runtime states.",
+    "actions": [
+      "access-open",
+      "access-save"
+    ],
+    "controls": [
+      "connector-access.ts access-open",
+      "connector-access.ts access-open",
+      "connector-access.ts access-save"
+    ],
+    "events": [
+      "connector-access.ts document change",
+      "connector-access.ts document input"
+    ],
+    "fields": [
+      "connector-access.ts input data-access-model=\"${esc(id)}\"",
+      "connector-access.ts input id=\"access-search\"",
+      "connector-access.ts select id=\"${id}\"",
+      "connector-access.ts select id=\"access-rule\"",
+      "connector-access.ts select id=\"access-target\""
+    ],
+    "requests": [
+      "connector-access.ts GET /api/extensions/access",
+      "connector-access.ts PUT /api/extensions/access"
+    ],
+    "endpoints": [
+      "GET /api/extensions/access -> lib.rs:connector_access::get_access",
+      "PUT /api/extensions/access -> lib.rs:connector_access::put_access"
+    ]
+  },
+  "effective-tools": {
+    "title": "Check the tools a model can actually use",
+    "check": "Delay model A’s response while switching to B. Inspect the delivered tool set for B, then test fallback to a provider lacking support.",
+    "events": [
+      "chat-context.ts on connector-access",
+      "connector-access.ts on settings"
+    ],
+    "fields": [
+      "settings-view.ts button data-sv=\"${key}\""
+    ],
+    "requests": [
+      "chat-context.ts GET /api/extensions/access"
+    ]
+  },
+  "revoke-tools": {
+    "title": "Remove access and verify the next request",
+    "check": "Queue a tool call, revoke permission, then resume and restart. Verify the denied model gets no new access and unrelated models retain their settings.",
+    "actions": [
+      "access-remove"
+    ],
+    "controls": [
+      "connector-access.ts access-remove"
+    ],
+    "requests": [
+      "connector-access.ts DELETE /api/extensions/access/custom"
+    ],
+    "endpoints": [
+      "DELETE /api/extensions/access/custom -> lib.rs:connector_access::remove_server"
+    ]
+  },
+  "chat-budget": {
+    "title": "Read the active chat’s context window",
+    "check": "Switch chats and models during a delayed response. Expect different limits, no inherited stale fill and an accessible unknown state.",
+    "actions": [
+      "open-context",
+      "refresh-context"
+    ],
+    "controls": [
+      "chat-context.ts refresh-context",
+      "composer.ts open-context"
+    ],
+    "events": [
+      "chat-context.ts on context",
+      "chat-context.ts on event",
+      "composer.ts on chat-context",
+      "panels.ts on chat-context"
+    ],
+    "requests": [
+      "chat-context.ts GET /api/threads/{}/context"
+    ],
+    "endpoints": [
+      "GET /api/threads/{id}/context -> lib.rs:get_thread_context"
+    ]
+  },
+  "chat-compact": {
+    "title": "Compact one conversation and verify what remains",
+    "check": "Trigger manual and automatic compaction at the threshold, switch chats, fail the summary and restart. Compare retained instructions, source history, draft and updated totals.",
+    "actions": [
+      "compact-now"
+    ],
+    "controls": [
+      "chat-context.ts compact-now"
+    ],
+    "fields": [
+      "chat-context.ts input id=\"compact-focus\""
+    ],
+    "requests": [
+      "chat-context.ts POST /api/threads/{}/compact"
+    ],
+    "endpoints": [
+      "POST /api/threads/{id}/compact -> lib.rs:post_thread_compact"
+    ]
+  },
+  "plugin-install": {
+    "title": "Create or import a custom plugin",
+    "check": "Import a valid plugin with two entries, a malformed file, an unsupported hook and a duplicate ID. A newly saved plugin must remain unavailable until explicitly enabled.",
+    "actions": [
+      "plugin-cancel",
+      "plugin-create",
+      "plugin-import",
+      "plugin-json",
+      "plugin-review",
+      "plugin-save"
+    ],
+    "controls": [
+      "plugins.ts plugin-cancel",
+      "plugins.ts plugin-create",
+      "plugins.ts plugin-import",
+      "plugins.ts plugin-json",
+      "plugins.ts plugin-review",
+      "plugins.ts plugin-save"
+    ],
+    "events": [
+      "plugins.ts document input"
+    ],
+    "fields": [
+      "plugins.ts creates a",
+      "plugins.ts input id=\"plugin-${key}\"",
+      "plugins.ts input id=\"plugin-file\"",
+      "plugins.ts textarea id=\"plugin-${key}\"",
+      "plugins.ts textarea id=\"plugin-source\""
+    ],
+    "requests": [
+      "plugins.ts POST /api/extensions/plugins"
+    ],
+    "endpoints": [
+      "POST /api/extensions/plugins -> lib.rs:post_plugins"
+    ]
+  },
+  "plugin-scope": {
+    "title": "Decide who can use a workspace plugin",
+    "check": "Use projects A and B, No project and a newly created project. Opt A out, update and re-enable the workspace plugin, verify the exclusion, then restore inheritance and restart.",
+    "actions": [
+      "plugin-override",
+      "plugin-scope"
+    ],
+    "controls": [
+      "plugins.ts plugin-override",
+      "plugins.ts plugin-scope",
+      "plugins.ts plugin-scope"
+    ],
+    "events": [
+      "plugins.ts document change",
+      "plugins.ts on nav"
+    ],
+    "fields": [
+      "plugins.ts select id=\"plugin-scope\""
+    ],
+    "requests": [
+      "plugins.ts GET /api/extensions/plugins"
+    ],
+    "endpoints": [
+      "GET /api/extensions/plugins -> lib.rs:get_plugins"
+    ]
+  },
+  "plugin-use": {
+    "title": "Prepare a chat draft from a plugin",
+    "check": "Prepare a command in two projects, switch while waiting, and supply an argument that would become a shell command. Compare draft text and verify no automatic run.",
+    "actions": [
+      "plugin-use"
+    ],
+    "controls": [
+      "plugins.ts plugin-use"
+    ],
+    "requests": [
+      "plugins.ts POST /api/commands/execute"
+    ]
+  },
+  "plugin-manage": {
+    "title": "Edit, disable, export or remove a plugin",
+    "check": "Export and inspect JSON, edit, switch projects, retry an outdated removal and reload after removal. Confirm a saved replacement stays disabled and the previous conversation is unchanged.",
+    "actions": [
+      "plugin-edit",
+      "plugin-export",
+      "plugin-open",
+      "plugin-refresh",
+      "plugin-remove",
+      "plugin-toggle"
+    ],
+    "controls": [
+      "plugins.ts plugin-edit",
+      "plugins.ts plugin-edit",
+      "plugins.ts plugin-export",
+      "plugins.ts plugin-open",
+      "plugins.ts plugin-refresh",
+      "plugins.ts plugin-refresh",
+      "plugins.ts plugin-remove",
+      "plugins.ts plugin-toggle"
+    ],
+    "events": [
+      "extensions-view.ts on plugins",
+      "plugins.ts on plugins-updated"
+    ]
+  },
+  "workspace-voice": {
+    "title": "Guide work across projects by voice",
+    "check": "Use two projects with the same task title. Ask for status, correct the selected target, then cancel. Retry and explicitly confirm once. Switch projects before acknowledgement and check the original and target conversations separately.",
+    "actions": [
+      "voice-plan-apply",
+      "voice-plan-cancel",
+      "voice-plan-choose",
+      "voice-plan-decision",
+      "voice-plan-edit",
+      "voice-plan-home",
+      "voice-plan-open",
+      "voice-plan-question",
+      "voice-plan-refresh",
+      "voice-plan-show"
+    ],
+    "controls": [
+      "voice-plan.ts voice-plan-apply",
+      "voice-plan.ts voice-plan-cancel",
+      "voice-plan.ts voice-plan-choose",
+      "voice-plan.ts voice-plan-decision",
+      "voice-plan.ts voice-plan-edit",
+      "voice-plan.ts voice-plan-edit",
+      "voice-plan.ts voice-plan-edit",
+      "voice-plan.ts voice-plan-home",
+      "voice-plan.ts voice-plan-open",
+      "voice-plan.ts voice-plan-refresh",
+      "voice-plan.ts voice-plan-refresh",
+      "voice-plan.ts voice-refresh",
+      "voice.ts voice-plan-question",
+      "voice.ts voice-plan-show"
+    ],
+    "fields": [
+      "voice-plan.ts textarea id=\"voice-step-text\""
+    ],
+    "requests": [
+      "voice.ts POST /api/voice/workspace",
+      "voice.ts POST /api/voice/workspace"
+    ],
+    "endpoints": [
+      "POST /api/voice/workspace -> lib.rs:post_voice_workspace"
+    ]
+  },
+  "work-mode": {
+    "title": "Choose Spark, Conduct or Fleet without changing permissions",
+    "check": "Open a saved Quick, VectoFlow, Orchestrator or VectoHive conversation. Compare the new name, underlying route and shield. Change the route, switch chats and return. Review and plan holds must stay limited to their own request.",
+    "actions": [
+      "modes-close",
+      "modes-compose",
+      "pick-gear",
+      "working-modes"
+    ],
+    "controls": [
+      "composer.ts working-modes",
+      "fleet-view.ts modes-close",
+      "fleet-view.ts modes-compose",
+      "fleet-view.ts pick-gear",
+      "fleet-view.ts pick-gear",
+      "fleet-view.ts pick-gear",
+      "fleet-view.ts working-modes",
+      "panels.ts working-modes",
+      "verification.ts modes-close"
+    ],
+    "events": [
+      "fleet.ts document keydown",
+      "fleet.ts on composer",
+      "fleet.ts on nav",
+      "fleet.ts on rp",
+      "panels.ts on work-page"
+    ],
+    "choices": [
+      "MODES Orchestrator -> VectoConduct (VectoFlow · Orchestrator)",
+      "MODES Quick -> VectoSpark (Quick)",
+      "MODES VectoHive -> VectoFleet (VectoHive)"
+    ]
+  },
+  "plan-hold": {
+    "title": "Review a Conduct plan before it builds",
+    "check": "Request a pause after planning. Inspect the exact task and plan, then stop or approve. Repeat with an expired or already used approval, a changed checkout and a different thread. No second build may start.",
+    "actions": [
+      "plan-approve",
+      "run-plan"
+    ],
+    "controls": [
+      "center.ts run-plan",
+      "verification.ts plan-approve"
+    ],
+    "events": [
+      "verification.ts on plan-ready"
+    ],
+    "fields": [
+      "fleet-view.ts input id=\"mode-hold\""
+    ],
+    "endpoints": [
+      "GET /api/threads/{thread}/runs/{id}/plan -> fleet.rs:plan",
+      "POST /api/threads/{thread}/runs/{id}/plan -> fleet.rs:approve"
+    ]
+  },
+  "fleet-team": {
+    "title": "Compose the Fleet assignments",
+    "check": "Start from the composer and from Work. Inspect each role, task, folder, dependency, expected check and read-only constraint. Edit, cancel and retry. Prevent missing folders, duplicate worker IDs, conflicting edits and dependency cycles.",
+    "actions": [
+      "fleet-add",
+      "fleet-cancel-edit",
+      "fleet-edit",
+      "fleet-member",
+      "fleet-preview",
+      "fleet-remove",
+      "fleet-save"
+    ],
+    "controls": [
+      "fleet-map.ts fleet-member",
+      "fleet-map.ts fleet-member",
+      "fleet-view.ts fleet-add",
+      "fleet-view.ts fleet-cancel-edit",
+      "fleet-view.ts fleet-edit",
+      "fleet-view.ts fleet-member",
+      "fleet-view.ts fleet-member",
+      "fleet-view.ts fleet-preview",
+      "fleet-view.ts fleet-remove",
+      "fleet-view.ts fleet-save"
+    ],
+    "events": [
+      "fleet.ts document change",
+      "fleet.ts document input"
+    ],
+    "fields": [
+      "fleet-view.ts input data-assignment=\"dependency\"",
+      "fleet-view.ts input id=\"fleet-${id}\"",
+      "fleet-view.ts input id=\"fleet-read-only\"",
+      "fleet-view.ts textarea id=\"fleet-goal\"",
+      "fleet-view.ts textarea id=\"fleet-task\""
+    ],
+    "requests": [
+      "fleet.ts POST /api/fleet/preview"
+    ],
+    "endpoints": [
+      "POST /api/fleet/preview -> fleet.rs:preview"
+    ]
+  },
+  "fleet-pin": {
+    "title": "Select or pin an eligible model",
+    "check": "Compare automatic routing with a pin. Remove the selected provider, deny a required tool, force a local-only candidate and try a busy account. Explain the block or wait. Never silently replace the pin.",
+    "fields": [
+      "fleet-view.ts input id=\"fleet-local\"",
+      "fleet-view.ts select data-assignment=\"pin\""
+    ]
+  },
+  "fleet-consent": {
+    "title": "Review one Fleet plan and start it once",
+    "check": "Open a preview without starting work, change its goal, limits, team, working files or target and try to reuse it. Recheck, confirm once, double-click and retry after a lost reply. Recover the actual run before another launch.",
+    "actions": [
+      "fleet-recheck",
+      "fleet-start"
+    ],
+    "controls": [
+      "fleet-view.ts fleet-recheck",
+      "fleet-view.ts fleet-recheck",
+      "fleet-view.ts fleet-start"
+    ],
+    "fields": [
+      "fleet-view.ts input id=\"fleet-blocker\"",
+      "fleet-view.ts input id=\"fleet-calls\"",
+      "fleet-view.ts input id=\"fleet-minutes\"",
+      "fleet-view.ts input id=\"fleet-slots\""
+    ],
+    "requests": [
+      "fleet.ts POST /api/fleet/start"
+    ],
+    "endpoints": [
+      "POST /api/fleet/start -> fleet.rs:start"
+    ]
+  },
+  "fleet-queue": {
+    "title": "Trace waiting workers and their results",
+    "check": "Run two assignments with a one-worker limit. Distinguish pending dependencies, resource waits, blocked work, failures and completion. Refresh the run and compare the actual assignments, model, working folders and original task.",
+    "actions": [
+      "fleet-refresh",
+      "fleet-run",
+      "fleet-view"
+    ],
+    "controls": [
+      "center.ts fleet-run",
+      "fleet-view.ts fleet-refresh",
+      "fleet-view.ts fleet-view",
+      "panels.ts fleet-run",
+      "verification.ts fleet-run"
+    ],
+    "requests": [
+      "fleet.ts GET /api/fleet/runs/{}"
+    ],
+    "endpoints": [
+      "GET /api/fleet/runs/{id} -> fleet.rs:detail"
+    ]
+  },
+  "fleet-stop": {
+    "title": "Stop only the intended assignment",
+    "check": "Cancel a queued worker, then an active one. Test a stale worker, wrong thread and repeated stop. Check the disposition of dependents and unrelated work, saved changes and the final run status.",
+    "actions": [
+      "fleet-stop"
+    ],
+    "controls": [
+      "fleet-view.ts fleet-stop",
+      "fleet-view.ts fleet-stop"
+    ],
+    "requests": [
+      "fleet.ts POST /api/fleet/runs/{}/workers/{}/stop"
+    ],
+    "endpoints": [
+      "POST /api/fleet/runs/{id}/workers/{worker}/stop -> fleet.rs:stop"
+    ]
+  },
+  "run-checks": {
+    "title": "Inspect and approve checks on the exact revision",
+    "check": "Open verification for one request and for a Fleet result. Compare worker and combined scopes, missing recipes, refused execution, failed or stale results and the approved command. No unchecked or older version may display a pass.",
+    "actions": [
+      "check-decision",
+      "check-refresh",
+      "run-checks"
+    ],
+    "controls": [
+      "center.ts run-checks",
+      "fleet-view.ts run-checks",
+      "fleet-view.ts run-checks",
+      "verification.ts check-decision",
+      "verification.ts check-refresh"
+    ],
+    "events": [
+      "verification.ts on nav",
+      "verification.ts on rp"
+    ],
+    "requests": [
+      "verification.ts GET /api/runs/{}/verification|/api/threads/{}/runs/{}/plan",
+      "verification.ts GET /api/runs/{}/verification|/api/threads/{}/runs/{}/plan",
+      "verification.ts POST /api/runs/{}/verification|/api/threads/{}/runs/{}/plan",
+      "verification.ts POST /api/runs/{}/verification|/api/threads/{}/runs/{}/plan"
+    ],
+    "endpoints": [
+      "GET /api/runs/{id}/verification -> verification.rs:inspect",
+      "POST /api/runs/{id}/verification -> verification.rs:decide"
+    ]
+  },
+  "independent-review": {
+    "title": "Ask another eligible model to review the result",
+    "check": "Use a single eligible model, a denied reviewer and a valid second model. Check consent before a new model call, report scope, a changed revision and failure recovery. Keep review separate from applying or publishing work.",
+    "events": [
+      "verification.ts document change"
+    ],
+    "fields": [
+      "fleet-view.ts input id=\"${id}\"",
+      "verification.ts select id=\"verification-reviewer\""
+    ]
+  },
+  "voice-mode": {
+    "title": "Choose a working mode by voice",
+    "check": "Name a project and task, choose a mode, correct the target and recheck. A Fleet instruction opens a reviewable team proposal. A transcript alone must never start workers, authorize checks or widen access.",
+    "actions": [
+      "voice-plan-fleet"
+    ],
+    "controls": [
+      "voice-plan.ts voice-plan-fleet"
+    ]
+  },
+  "voice-device": {
+    "title": "Check audio readiness and approve transcription fallback",
+    "check": "Open readiness on a supported desktop and with no input or denied permission. Microphone and playback tests require a click and must stop on dismissal. An unavailable speech engine must ask before switching transcription service.",
+    "actions": [
+      "voice-device-stop",
+      "voice-device-test",
+      "voice-device-tone",
+      "voice-fallback-consent"
+    ],
+    "controls": [
+      "voice-readiness.ts voice-device-stop",
+      "voice-readiness.ts voice-device-test",
+      "voice-readiness.ts voice-device-tone",
+      "voice.ts voice-fallback-consent"
+    ],
+    "events": [
+      "mic.ts window pagehide",
+      "voice-readiness.ts document visibilitychange",
+      "voice-readiness.ts window pagehide",
+      "voice.ts on nav",
+      "voice.ts on nav"
+    ],
+    "callbacks": [
+      "voice-readiness.ts d.ontoggle",
+      "voice-readiness.ts source.onended",
+      "voice-readiness.ts window.setInterval"
+    ]
+  },
+  "voice-pack": {
+    "title": "Set up private dictation and playback",
+    "check": "Check available local speech packs, choose install, verify and remove, and retry an incomplete installation. No automatic cloud transcription, no ambient capture and no hidden provider switch.",
+    "actions": [
+      "voice-local-dictation",
+      "voice-pack",
+      "voice-read-dictation"
+    ],
+    "controls": [
+      "local-voice.ts voice-local-dictation",
+      "local-voice.ts voice-pack",
+      "local-voice.ts voice-read-dictation"
+    ],
+    "fields": [
+      "local-voice.ts input data-vcfg=\"${field}\"",
+      "local-voice.ts input data-vcfg=\"${key}\"",
+      "local-voice.ts select data-vcfg=\"${field}\"",
+      "local-voice.ts select data-vcfg=\"localTtsEngine\"",
+      "local-voice.ts select data-vcfg=\"localVoiceSource\""
+    ],
+    "requests": [
+      "local-voice.ts GET /api/voice/packs",
+      "local-voice.ts POST /api/voice/packs"
+    ],
+    "endpoints": [
+      "GET /api/voice/packs -> lib.rs:voice_packs::status",
+      "POST /api/voice/packs -> lib.rs:voice_packs::manage"
+    ]
+  },
+  "voice-duet": {
+    "title": "Read dictation aloud and stop playback",
+    "check": "Start a local reading, interrupt it, switch devices and change tasks. Late audio must not start after a stop or route change.",
+    "actions": [
+      "duet-stop"
+    ],
+    "controls": [
+      "composer.ts duet-stop"
+    ],
+    "events": [
+      "duet.ts document visibilitychange",
+      "duet.ts on event",
+      "duet.ts window pagehide"
+    ],
+    "callbacks": [
+      "duet.ts audio.onended",
+      "duet.ts audio.onerror"
+    ],
+    "requests": [
+      "duet.ts POST /api/voice/synthesize"
+    ],
+    "endpoints": [
+      "POST /api/voice/synthesize -> lib.rs:post_voice_synthesize"
+    ]
+  },
+  "review-copy": {
+    "title": "Prepare a local review copy",
+    "check": "Choose text, an assistant message, a document, a presentation, an image, a single window frame or a media clip. Check project, chat, working copy, size, unsupported formats, capture cancellation and private notes before proceeding.",
+    "actions": [
+      "board-cancel",
+      "board-capture",
+      "board-close",
+      "board-import",
+      "board-new",
+      "board-open",
+      "board-snapshot"
+    ],
+    "controls": [
+      "outputs.ts board-new",
+      "review-board.ts board-cancel",
+      "review-board.ts board-capture",
+      "review-board.ts board-close",
+      "review-board.ts board-import",
+      "review-board.ts board-open",
+      "review-board.ts board-snapshot"
+    ],
+    "events": [
+      "review-board.ts d cancel",
+      "review-board.ts d error",
+      "review-board.ts on nav",
+      "review-board.ts on worktree-reset"
+    ],
+    "callbacks": [
+      "review-board.ts reader.onerror",
+      "review-board.ts reader.onload"
+    ],
+    "fields": [
+      "review-board.ts creates dialog",
+      "review-board.ts input id=\"rb-file\"",
+      "review-board.ts input id=\"rb-title-input\"",
+      "review-board.ts select id=\"rb-agent\"",
+      "review-board.ts select id=\"rb-kind\"",
+      "review-board.ts select id=\"rb-source\"",
+      "review-board.ts textarea id=\"rb-text\""
+    ],
+    "requests": [
+      "review-board.ts POST /api/review/assets"
+    ],
+    "endpoints": [
+      "POST /api/review/assets -> review_board.rs:save"
+    ]
+  },
+  "review-anchor": {
+    "title": "Identify the exact point in the deliverable",
+    "check": "Use mouse and keyboard to target a page, slide, quoted paragraph, screenshot region, playback instant or range. Reopen on the same version. Check coordinate bounds, keyboard escape, denied microphone and edited words.",
+    "actions": [
+      "board-dismiss-float",
+      "board-end",
+      "board-jump",
+      "board-mic",
+      "board-page",
+      "board-pin",
+      "board-quote",
+      "board-region",
+      "board-reset",
+      "board-time"
+    ],
+    "controls": [
+      "review-board.ts board-dismiss-float",
+      "review-board.ts board-end",
+      "review-board.ts board-jump",
+      "review-board.ts board-mic",
+      "review-board.ts board-page",
+      "review-board.ts board-page",
+      "review-board.ts board-pin",
+      "review-board.ts board-pin",
+      "review-board.ts board-quote",
+      "review-board.ts board-region",
+      "review-board.ts board-reset",
+      "review-board.ts board-time"
+    ],
+    "events": [
+      "review-board.ts d keydown",
+      "review-board.ts d keyup",
+      "review-board.ts d loadedmetadata",
+      "review-board.ts d pointerdown",
+      "review-board.ts d pointerup",
+      "review-board.ts d scroll",
+      "review-board.ts hit pointercancel",
+      "review-board.ts hit pointermove",
+      "review-board.ts hit pointerup",
+      "review-board.ts window resize"
+    ],
+    "fields": [
+      "review-board.ts input data-rb-pos=\"${i}\"",
+      "review-board.ts input id=\"rb-page\""
+    ],
+    "requests": [
+      "review-board.ts GET /api/artifacts/{}/versions/{}/media/{}",
+      "review-board.ts GET /api/artifacts/{}/versions/{}/pages/{}"
+    ],
+    "endpoints": [
+      "GET /api/artifacts/{id}/versions/{version}/media/{page} -> review_board.rs:media",
+      "GET /api/artifacts/{id}/versions/{version}/pages/{page} -> review_board.rs:page"
+    ]
+  },
+  "review-reply": {
+    "title": "Reply, resolve and reopen a note",
+    "check": "Keep replies bound to the original comment on the same version and working copy. Save, retry after a lost acknowledgement, post a selected group to the owning chat and confirm it once. No raw transcript or unrelated notes may travel.",
+    "actions": [
+      "board-all-comments",
+      "board-back-comments",
+      "board-change",
+      "board-comments",
+      "board-delete",
+      "board-draft",
+      "board-hide-comments",
+      "board-reply",
+      "board-resolve",
+      "board-save",
+      "board-select",
+      "board-send"
+    ],
+    "controls": [
+      "review-board.ts ${action}",
+      "review-board.ts board-all-comments",
+      "review-board.ts board-back-comments",
+      "review-board.ts board-comments",
+      "review-board.ts board-draft",
+      "review-board.ts board-hide-comments",
+      "review-board.ts board-resolve",
+      "review-board.ts board-save",
+      "review-board.ts board-select",
+      "review-board.ts board-send"
+    ],
+    "events": [
+      "review-board.ts b.dialog change",
+      "review-board.ts b.dialog click",
+      "review-board.ts b.dialog keydown",
+      "review-board.ts d input"
+    ],
+    "fields": [
+      "review-board.ts input data-rb-send=\"${key}\"",
+      "review-board.ts input id=\"rb-send-agent\"",
+      "review-board.ts select id=\"rb-filter\"",
+      "review-board.ts textarea id=\"rb-body\""
+    ]
+  },
+  "review-compare": {
+    "title": "Compare work and return to the right version",
+    "check": "Save a later copy, switch versions, compare content and page identity, then return. Prevent sending or approving against the older copy. Reopen an approved version without affecting the file, branch or external services.",
+    "actions": [
+      "board-back",
+      "board-confirm",
+      "board-decide",
+      "board-edit",
+      "board-refresh",
+      "board-revise"
+    ],
+    "controls": [
+      "review-board.ts board-back",
+      "review-board.ts board-confirm",
+      "review-board.ts board-decide",
+      "review-board.ts board-decide",
+      "review-board.ts board-decide",
+      "review-board.ts board-edit",
+      "review-board.ts board-refresh",
+      "review-board.ts board-refresh",
+      "review-board.ts board-revise"
+    ],
+    "events": [
+      "review-board.ts d change"
+    ],
+    "fields": [
+      "review-board.ts select id=\"rb-compare\"",
+      "review-board.ts textarea id=\"rb-reason\""
+    ],
+    "requests": [
+      "review-board.ts GET /api/artifacts/{}/versions"
+    ],
+    "endpoints": [
+      "GET /api/artifacts/{id}/versions -> review_board.rs:versions"
+    ]
+  },
+  "review-live": {
+    "title": "Revise a displayed mockup during a call",
+    "check": "Use a locally transcribed active call to request a mockup, mark its edge and ask for one change. Require the exact conversation, copy, version and selection to stay current. A correction, interrupted capture, closed session or late answer must not run a workspace command or approve anything.",
+    "actions": [
+      "board-cancel-note",
+      "board-finish-note",
+      "board-replace",
+      "board-voice-pause"
+    ],
+    "controls": [
+      "review-board.ts board-cancel-note",
+      "review-board.ts board-finish-note",
+      "review-board.ts board-replace",
+      "review-board.ts board-voice-pause"
+    ],
+    "events": [
+      "review-voice.ts document visibilitychange"
+    ],
+    "callbacks": [
+      "review-voice.ts window.setInterval"
+    ],
+    "requests": [
+      "review-board.ts POST /api/review/revise",
+      "review-board.ts POST /api/review/revise"
+    ],
+    "endpoints": [
+      "POST /api/review/revise -> lib.rs:post_voice_revision"
+    ]
+  },
+  "media-window": {
+    "title": "Choose a small excerpt from a long recording",
+    "check": "Open the intended local file and isolate a timeline window. Review the timestamps, frame count, transcript and limits. Seek and retry an unavailable segment. Stale or replaced media must not carry into a request.",
+    "actions": [
+      "media-reset",
+      "media-seek",
+      "media-window"
+    ],
+    "controls": [
+      "media-review.ts media-reset",
+      "media-review.ts media-seek",
+      "media-review.ts media-window",
+      "media-review.ts media-window",
+      "media-review.ts media-window"
+    ],
+    "fields": [
+      "media-review.ts input id=\"media-start\"",
+      "media-review.ts input id=\"media-transcribe\"",
+      "media-review.ts select id=\"media-samples\"",
+      "media-review.ts select id=\"media-span\""
+    ]
+  },
+  "media-share": {
+    "title": "Share only approved evidence",
+    "check": "Select specific frames and words in Files. Check the model’s image capability, scope, approval and final payload. Cancel, change mode or switch chats and confirm an older selection cannot travel.",
+    "actions": [
+      "media-clear",
+      "media-drop",
+      "media-stage",
+      "media-toggle"
+    ],
+    "controls": [
+      "media-review.ts media-clear",
+      "media-review.ts media-drop",
+      "media-review.ts media-stage",
+      "media-review.ts media-toggle",
+      "media-review.ts media-toggle"
+    ],
+    "requests": [
+      "media-share.ts GET /api/threads/{}/media-capability"
+    ],
+    "endpoints": [
+      "GET /api/threads/{id}/media-capability -> lib.rs:frame_input::inspect"
+    ]
+  }
+}

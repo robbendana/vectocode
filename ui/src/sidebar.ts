@@ -1,10 +1,13 @@
 import { esc, icon, timeAgo, lsGet, lsSet } from "./dom";
+import { modeLabel } from "./modes";
 import { state, emit, persist, on, activeThread, toast, type SbGroup, type SbSort } from "./state";
 import type { Thread, PlanQuota } from "./types";
-import { openThread, newChat, patchThread, deleteThread, selectProject } from "./data";
+import { openThread, newChat, patchThread, deleteThread, selectProject, loadProjects, loadWorktrees } from "./data";
 import { acts } from "./actions";
 import { openAddProject, askText, confirmBox } from "./overlays";
 import { githubConnected } from "./github";
+import { attentionItems } from "./attention";
+import { translated } from "./i18n";
 
 const root = () => document.getElementById("sidebar")!;
 let navCollapsed = lsGet<boolean>("vc.sb.navCollapsed", false);
@@ -31,18 +34,18 @@ function sortThreads(list: Thread[]): Thread[] {
 const dotFor = (t: Thread) => (t.status === "waiting" ? "amber" : t.status === "running" ? "blue" : "dim");
 const baseName = (p?: string) => (p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
 
-function threadRow(t: Thread, nested: boolean): string {
+function threadRow(t: Thread, nested: boolean, pinned = false): string {
   const proj = state.projects.find((p) => p.id === t.projectId);
   const copyLabel = t.worktree && t.worktree !== "main" ? `Safe copy: ${t.worktree}` : "Main folder";
   const sub = state.sb.subtitles
-    ? `<span class="proj-sub sb-sub"><span>${esc(t.worktree && t.worktree !== "main" ? "Safe copy" : "main")}</span><span>${esc(t.gear)}</span>${t.status === "waiting" ? '<span class="sb-needs-ok">needs OK</span>' : ""}</span>`
+    ? `<span class="proj-sub sb-sub"><span>${esc(t.worktree && t.worktree !== "main" ? "Safe copy" : "main")}</span><span>${esc(modeLabel(t.gear))}</span>${t.status === "waiting" ? '<span class="sb-needs-ok">needs OK</span>' : ""}</span>`
     : "";
-  const active = t.id === state.threadId && state.view === "chat";
-  const tip = `${t.title}${proj ? " · " + proj.name : ""} · ${copyLabel} · ${t.gear}`;
+  const active = t.id === state.threadId && (state.view === "chat" || state.view === "settings" || state.view === "extensions");
+  const tip = `${t.title}${proj ? " · " + proj.name : ""} · ${copyLabel} · ${modeLabel(t.gear)}`;
   const inlineOk = !state.sb.subtitles && t.status === "waiting" ? '<span class="sb-needs-ok">OK</span>' : "";
   return `<div class="sb-item${nested ? " is-child" : ""}${active ? " active" : ""}" data-thread-item="${esc(t.id)}">
     <button class="${nested ? "proj-child" : "sb-row"}${state.sb.subtitles ? " has-sub" : ""}${active ? " active" : ""}" data-act="open-thread" data-id="${esc(t.id)}" title="${esc(tip)}">
-      <span class="sb-row-l"><span class="dot6 ${dotFor(t)}"></span><span class="proj-stack"><span class="ell">${esc(t.title)}</span>${sub}</span></span>
+      <span class="sb-row-l">${pinned ? icon("pin", 16, "sb-pin") : `<span class="dot6 ${dotFor(t)}"></span>`}<span class="proj-stack"><span class="ell">${esc(t.title)}</span>${sub}</span></span>
       <span class="sb-row-r mono">${inlineOk}${esc(timeAgo(t.updatedAt))}</span>
     </button>
     <button type="button" class="sb-more" data-act="thread-menu" data-id="${esc(t.id)}" aria-label="Chat options" title="Rename, pin, archive, or delete">${icon("more", 12)}</button>
@@ -52,7 +55,7 @@ function threadRow(t: Thread, nested: boolean): string {
 function group(key: string, label: string, count: number, body: string, open: boolean): string {
   const collapsed = state.sb.collapsed[key] === true || (!open && state.sb.collapsed[key] === undefined);
   return `<div class="proj-grp ${collapsed ? "collapsed" : ""}"><button class="proj-head ${collapsed ? "" : "open-proj"}" data-act="toggle-group" data-key="${esc(key)}" aria-expanded="${!collapsed}">
-    <span class="proj-head-l"><svg class="proj-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><span class="ell">${esc(label)}</span></span><span class="sb-row-r mono">${count || ""}</span></button>
+    <span class="proj-head-l"><svg class="proj-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>${key.startsWith("p:") ? icon("folder", 16) : ""}<span class="ell">${esc(label)}</span></span><span class="sb-row-r mono">${count || ""}</span></button>
     <div class="proj-children">${body || '<div class="sb-empty">No chats here yet.</div>'}</div></div>`;
 }
 
@@ -75,7 +78,7 @@ function tree(threads: Thread[]): string {
       const label = g === "Repo" ? baseName(p.path) || p.name : p.name;
       out.push(group(`p:${p.id}`, label, items.length, items.map((t) => threadRow(t, true)).join(""), true));
     }
-    return out.join("") || `<div class="sb-empty">No project folders yet. Click + to pick one from your PC.</div>`;
+    return out.join("") || `<div class="sb-empty">Open a project folder to start.</div>`;
   }
   const keyOf = (t: Thread) => (g === "Environment" ? (t.worktree && t.worktree !== "main" ? `Safe copy · ${t.worktree}` : "Main folder") : t.status === "waiting" ? "Needs your OK" : t.status === "running" ? "Active" : "Idle");
   const map = new Map<string, Thread[]>();
@@ -138,11 +141,13 @@ function quotaRow(p: PlanQuota | undefined, label: string, win: "week" | "5h", p
   const rem = remainingPct(p, win);
   const ok = rem !== null;
   const cls = !ok ? "na" : rem <= 15 ? "hi" : rem <= 40 ? "mid" : "";
-  const tip = quotaTip(p, label, providerId);
-  return `<button type="button" class="quota-row" data-act="open-set-sec" data-sec="providers" title="${esc(tip)}" aria-label="${esc(tip)}"><b>${esc(label)}</b><div class="qbar ${cls}"><i style="width:${ok ? Math.min(100, Math.max(0, rem)) : 100}%"></i></div><span class="pct">${ok ? Math.round(rem) + "%" : "–"}</span></button>`;
+  const tip = `${translated("View inference and plan usage")} · ${quotaTip(p, label, providerId)}`;
+  return `<button type="button" class="quota-row" data-act="open-set-sec" data-sec="providers" title="${esc(tip)}" aria-label="${esc(tip)}"><b>${esc(label)}</b><div class="qbar ${cls}"><i style="width:${ok ? Math.min(100, Math.max(0, rem)) : 0}%"></i></div><span class="pct">${ok ? Math.round(rem) + "%" : "–"}</span></button>`;
 }
 
 export function renderSidebar(): void {
+  const focused = root().contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+  const scroll = root().querySelector(".sb-scroll")?.scrollTop ?? 0;
   const threads = visibleThreads();
   const autoPinned = (t: Thread) => (state.sb.autoPinNeedsOk && t.status === "waiting") || (state.sb.autoPinRunning && t.status === "running");
   const pinned = sortThreads(threads.filter((t) => t.pinned || autoPinned(t)));
@@ -153,12 +158,34 @@ export function renderSidebar(): void {
   const paceSummary = pl.find((x) => x.paceNote)?.paceNote ?? "";
   const extOpen = state.sb.extOpen || state.view === "extensions";
   const ghOn = githubConnected();
+  const attentionCount = attentionItems().length;
   const nav = (view: string, label: string, ic: string) =>
     `<button class="sb-link ${state.view === view ? "on" : ""}" data-act="nav" data-view="${view}">${icon(ic, 14)}<span>${label}</span></button>`;
   const ext = (tab: string, label: string) =>
     `<button class="sb-link ${state.view === "extensions" && state.extTab === tab ? "on" : ""}" data-act="open-ext" data-tab="${tab}"><span>${label}</span></button>`;
   root().innerHTML = `
-    <div class="sb-top"><button class="new-conv-btn" data-act="new-chat">${icon("plus", 14)}<span>New Chat</span></button></div>
+    <div class="sb-top">
+      <button class="new-conv-btn" data-act="new-chat" aria-keyshortcuts="Control+Alt+n">${icon("compose", 18)}<span>New Chat</span><kbd>Ctrl+Alt+N</kbd></button>
+      <button class="new-conv-btn" data-act="open-palette" aria-keyshortcuts="Control+k" title="Search and commands (Ctrl+K)" aria-label="Search and commands">${icon("search", 18)}<span>Search</span><kbd>Ctrl+K</kbd></button>
+    </div>
+    <button type="button" class="sb-attention ${attentionCount ? "has-items" : ""}" data-act="open-attention" aria-haspopup="dialog" aria-label="Needs attention, ${attentionCount} pending across all projects">${icon("inbox", 18)}<span class="sb-attention-label"><span>Needs attention</span><small>All projects</small></span>${attentionCount ? `<span class="attention-count mono">${attentionCount}</span>` : ""}</button>
+    <div class="sb-scroll">
+      <div>
+        <div class="sb-sec"><span>Pinned</span></div>
+        ${pinned.map((t) => threadRow(t, false, true)).join("") || '<div class="sb-empty">Pin a chat to keep it at the top.</div>'}
+      </div>
+      <div>
+        <div class="sb-sec"><span>Projects${state.sb.archivedOnly ? " · archived" : ""}</span><span class="acts"><button data-act="open-sb-filter" title="Group, sort, archive, and display options" aria-label="Group, sort, and filter options" class="${state.sb.archivedOnly || state.sb.filterStatus.length ? "on" : ""}">${icon("filter", 17)}</button><button data-act="add-project" title="Open a project folder" aria-label="Add a project folder">${icon("plus", 17)}</button></span></div>
+        ${state.projectList === "loading" ? '<div class="sb-empty">Loading projects...</div>' :
+          state.projectList === "unavailable" || (state.projectId && !state.projects.some((p) => p.id === state.projectId)) ?
+          '<button class="sb-link" data-act="retry-projects">Project unavailable · Retry</button>' : ""}
+        ${state.projects.length || state.projectList === "ready" ? tree(treeThreads) : ""}
+      </div>
+      <div class="sb-sec-fold ${convsCollapsed ? "collapsed" : ""}">
+        <div class="sb-sec"><button type="button" class="sb-fold-btn" data-act="toggle-sb-convs" aria-expanded="${!convsCollapsed}" title="${convsCollapsed ? "Show conversations" : "Collapse conversations"}">${icon("chev", 11, "sb-fold-chev")}<span>Conversations</span></button><span class="acts"><button data-act="new-chat" title="Start a new chat" aria-label="New conversation">${icon("plus", 12)}</button></span></div>
+        ${convsCollapsed ? "" : (convs.map((t) => threadRow(t, false)).join("") || '<div class="sb-empty">Chats without a project appear here.</div>')}
+      </div>
+    </div>
     <div class="sb-nav-fold ${navCollapsed ? "collapsed" : ""}">
       <button type="button" class="sb-fold-head" data-act="toggle-sb-nav" aria-expanded="${!navCollapsed}" title="${navCollapsed ? "Show workspace tools" : "Collapse workspace tools"}">
         <span>Workspace</span>${icon("chev", 11, "sb-fold-chev")}
@@ -166,23 +193,10 @@ export function renderSidebar(): void {
       <div class="sb-nav" aria-label="Workspace views">
         ${nav("schedules", "Schedules", "clock")}
         <button class="sb-link ${state.view === "extensions" ? "on" : ""}" data-act="toggle-ext" aria-expanded="${extOpen}">${icon("grid", 14)}<span>Extensions</span><span class="sub">${icon("chev", 11, "sb-ext-chev")}</span></button>
-        <div class="sb-ext ${extOpen ? "open" : ""}">${ext("mcp", "Extra Tools")}${ext("plugins", "Bundles")}${ext("skills", "Playbooks")}${ext("rules", "House Rules")}</div>
+        <div class="sb-ext ${extOpen ? "open" : ""}">${ext("access", "Model access")}${ext("mcp", "Extra Tools")}${ext("plugins", "Plugins")}${ext("skills", "Playbooks")}${ext("rules", "House Rules")}</div>
+        <button class="sb-link" data-act="open-set-sec" data-sec="providers" title="${esc(translated("View inference and plan usage"))}">${icon("chart", 16)}<span>Usage</span></button>
         <button class="sb-link ${state.view === "settings" && state.settingsSection === "connectors" ? "on" : ""}" data-act="open-set-sec" data-sec="connectors">${icon("plug", 14)}<span>Connectors</span></button>
         <button class="sb-link ${state.view === "settings" && state.settingsSection === "github" ? "on" : ""}" data-act="open-set-sec" data-sec="github" title="${ghOn ? "GitHub connected" : "Connect GitHub"}">${icon("github", 14)}<span>GitHub</span><span class="dot6 ${ghOn ? "green" : "dim"}" style="margin-left:auto" aria-hidden="true"></span></button>
-      </div>
-    </div>
-    <div class="sb-scroll">
-      <div>
-        <div class="sb-sec"><span>Pinned</span><span class="acts"><button data-act="open-sb-filter" title="Group, sort, archive, and display options" aria-label="Group, sort, and filter options" class="${state.sb.archivedOnly || state.sb.filterStatus.length ? "on" : ""}">${icon("filter", 12)}</button></span></div>
-        ${pinned.map((t) => threadRow(t, false)).join("") || '<div class="sb-empty">Pin a chat to keep it at the top.</div>'}
-      </div>
-      <div>
-        <div class="sb-sec"><span>Projects${state.sb.archivedOnly ? " · archived" : ""}</span><span class="acts"><button data-act="add-project" title="Pick a project folder on your PC" aria-label="Add a project folder">${icon("plus", 12)}</button></span></div>
-        ${tree(treeThreads)}
-      </div>
-      <div class="sb-sec-fold ${convsCollapsed ? "collapsed" : ""}">
-        <div class="sb-sec"><button type="button" class="sb-fold-btn" data-act="toggle-sb-convs" aria-expanded="${!convsCollapsed}" title="${convsCollapsed ? "Show conversations" : "Collapse conversations"}">${icon("chev", 11, "sb-fold-chev")}<span>Conversations</span></button><span class="acts"><button data-act="new-chat" title="Start a new chat" aria-label="New conversation">${icon("plus", 12)}</button></span></div>
-        ${convsCollapsed ? "" : (convs.map((t) => threadRow(t, false)).join("") || '<div class="sb-empty">Chats without a project appear here.</div>')}
       </div>
     </div>
     ${(() => {
@@ -199,6 +213,12 @@ export function renderSidebar(): void {
       </div>`;
     })()}
     <div class="sb-foot"><button class="set-btn ${state.view === "settings" ? "on" : ""}" data-act="nav" data-view="settings">${icon("gear", 14)}<span>Settings</span></button></div>`;
+  root().querySelector(".sb-scroll")?.scrollTo({ top: scroll });
+  if (focused?.dataset.act) {
+    const replacement = Array.from(root().querySelectorAll("button")).find((button) =>
+      Object.entries(focused.dataset).every(([name, value]) => button.dataset[name] === value));
+    replacement?.focus({ preventScroll: true });
+  }
 }
 
 export function openSbPopover(anchor: HTMLElement): void {
@@ -216,6 +236,7 @@ export function openSbPopover(anchor: HTMLElement): void {
     <div><div class="pop-sec-t">Display</div>${row("Archived only", "archivedOnly", s.archivedOnly)}${row("Show safe copy & mode", "subtitles", s.subtitles)}</div>
     <div><div class="pop-sec-t">Auto-pinning</div>${row("Pin chats that need your OK", "autoPinNeedsOk", s.autoPinNeedsOk)}${row("Pin chats that are running", "autoPinRunning", s.autoPinRunning)}</div>`;
   document.getElementById("pop-host")!.appendChild(el);
+  el.querySelector("button")?.focus();
 }
 export function closePopover(): void {
   document.getElementById("sb-pop")?.remove();
@@ -240,6 +261,7 @@ function openThreadMenu(threadId: string, anchorX: number, anchorY: number): voi
     <button type="button" class="ctx-mi" role="menuitem" data-act="ctx-archive" data-id="${esc(t.id)}">${icon("archive", 13)}<span>${t.archived ? "Restore from archive" : "Archive"}</span></button>
     <button type="button" class="ctx-mi danger" role="menuitem" data-act="ctx-delete" data-id="${esc(t.id)}">${icon("trash", 13)}<span>Delete conversation</span></button>`;
   document.getElementById("pop-host")!.appendChild(menu);
+  menu.querySelector("button")?.focus();
 }
 
 function rerenderPop(): void { const b = document.querySelector<HTMLElement>('[data-act="open-sb-filter"]'); if (document.getElementById("sb-pop") && b) openSbPopover(b); }
@@ -280,6 +302,24 @@ async function toggleArchiveThread(t: Thread): Promise<void> {
 }
 
 export function initSidebar(): void {
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || document.querySelector(".overlay-bg, dialog[open], #settings-layer:not([hidden])")) return;
+    if (event.ctrlKey && event.altKey && !event.shiftKey && event.key.toLowerCase() === "n" && !event.getModifierState("AltGraph")) {
+      event.preventDefault();
+      closePopover();
+      document.body.classList.remove("m-sb", "m-rp");
+      void newChat();
+      return;
+    }
+    if (event.key !== "Escape") return;
+    const pop = document.querySelector("#sb-pop, #thread-ctx-menu");
+    if (!pop) return;
+    const thread = pop.querySelector<HTMLElement>("[data-id]")?.dataset.id;
+    const selector = thread ? `[data-act="thread-menu"][data-id="${CSS.escape(thread)}"]` : '[data-act="open-sb-filter"]';
+    closePopover();
+    root().querySelector<HTMLElement>(selector)?.focus();
+    event.preventDefault();
+  });
   for (const t of ["threads", "projects", "nav", "quota", "github"]) on(t, renderSidebar);
   acts["new-chat"] = () => { document.body.classList.remove("m-sb"); void newChat(); };
   acts["nav"] = (el) => { state.view = el.dataset.view as any; document.body.classList.remove("m-sb"); emit("nav"); };
@@ -339,6 +379,7 @@ export function initSidebar(): void {
   });
   acts["toggle-group"] = (el) => { const k = el.dataset.key!; const cur = el.parentElement!.classList.contains("collapsed"); state.sb.collapsed[k] = !cur; persist(); renderSidebar(); };
   acts["add-project"] = () => openAddProject();
+  acts["retry-projects"] = async () => { await loadProjects(); await loadWorktrees(); };
   acts["open-sb-filter"] = (el) => { if (document.getElementById("sb-pop")) closePopover(); else openSbPopover(el); };
   acts["sb-set"] = (el) => { (state.sb as any)[el.dataset.key!] = el.dataset.val; persist(); renderSidebar(); rerenderPop(); };
   acts["sb-toggle"] = (el) => { const k = el.dataset.key as "archivedOnly" | "subtitles" | "autoPinNeedsOk" | "autoPinRunning"; state.sb[k] = !state.sb[k]; persist(); renderSidebar(); rerenderPop(); };

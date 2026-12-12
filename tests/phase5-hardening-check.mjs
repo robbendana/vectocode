@@ -161,6 +161,7 @@ function startMockWhisperPiperServer() {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ text: "Check local build status" }));
       } else if (req.url && (req.url.includes("/synthesize") || req.url.includes("/tts"))) {
+        requests.at(-1).synthesis = JSON.parse(body.toString("utf8"));
         const wav = makeWav16k(1600);
         res.writeHead(200, { "Content-Type": "audio/wav" });
         res.end(wav);
@@ -259,6 +260,10 @@ function startMockUpstreamWsServer() {
             if (msg.type === "input_audio_buffer.commit") {
               const pcmSample = Buffer.alloc(480);
               for (let i = 0; i < 240; i++) pcmSample.writeInt16LE(Math.round(Math.sin(i * 0.15) * 6000), i * 2);
+              for (const frame of [
+                {type: "conversation.item.input_audio_transcription.delta", delta: "Tell task Missing to fail"},
+                {type: "conversation.item.input_audio_transcription.completed", transcript: "What’s blocked?"},
+              ]) socket.write(encodeWsText(JSON.stringify(frame)));
               socket.write(
                 encodeWsText(
                   JSON.stringify({
@@ -402,18 +407,19 @@ async function testLiveStreamingAndCancel(baseUrl, projectId, threadId) {
     assert.ok(hiveRes.status === 202 || hiveRes.status === 201, `Hive run failed: ${hiveRes.text}`);
     const hiveRunId = hiveRes.json.run.id;
 
-    // Wait for @verifier promotion to Ready to Ship
+    // Wait for the worker slices to pass their tracked Git diff checks.
     let readyFound = false;
     const hDeadline = Date.now() + 10000;
     while (Date.now() < hDeadline) {
       const triRes = await apiJson(baseUrl, "GET", `/api/work/triage?project_id=${projectId}`);
-      if ((triRes.json.items || []).some((i) => i.bucket === "Ready to Ship")) {
+      const slices = (triRes.json.items || []).filter((i) => i.threadId === threadId && i.summary.includes("2 of 2 worker slices"));
+      if (slices.length === 2 && slices.every((i) => i.bucket === "Active")) {
         readyFound = true;
         break;
       }
       await new Promise((r) => setTimeout(r, 150));
     }
-    assert.ok(readyFound, "VectoHive run did not promote triage item to Ready to Ship via @verifier");
+    assert.ok(readyFound, "VectoHive run did not record its completed slices as ready for review");
 
     const postsRes = await apiJson(baseUrl, "GET", `/api/hive/posts?project_id=${projectId}`);
     assert.ok((postsRes.json.posts || []).length >= 2, "VectoHive workers should post updates to hive_posts");
@@ -426,12 +432,13 @@ async function testLiveStreamingAndCancel(baseUrl, projectId, threadId) {
   }
 }
 
-async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApiKey, threadId) {
+async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApiKey, projectId, threadId) {
   logStep("3/5 Testing raw PCM audio piping over WS /ws/voice (Whisper+Piper HTTP & Upstream Realtime WS)...");
   // Part A: Local Whisper + Piper HTTP
   const cfgLocal = await apiJson(baseUrl, "PUT", "/api/voice/config", {
     enabled: true,
     provider: "local_whisper_piper",
+    speaker: "en_US-amy-medium",
     duplex: true,
     localWhisperUrl: `http://127.0.0.1:${mockHttp.port}`,
     localPiperUrl: `http://127.0.0.1:${mockHttp.port}`,
@@ -439,7 +446,18 @@ async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApi
   assert.equal(cfgLocal.status, 200, `Config local_whisper_piper failed: ${cfgLocal.text}`);
   assert.equal(cfgLocal.json.bridge.transport, "local_whisper_piper_http");
 
-  await apiJson(baseUrl, "POST", "/api/voice/session/start", { provider: "local_whisper_piper", threadId });
+  const localCall = await apiJson(baseUrl, "POST", "/api/voice/session/start", {
+    provider: "local_whisper_piper", projectId, threadId,
+  });
+  assert.equal(localCall.status, 200, localCall.text);
+  assert.equal(localCall.json.state.activeSpeaker, "en_US-amy-medium");
+  const settings = await apiJson(baseUrl, "PUT", "/api/voice/config", {
+    sessionId: localCall.json.state.sessionId, expectedProvider: "local_whisper_piper",
+    speaker: "en_US-ryan-medium", speed: 1.5,
+  });
+  assert.equal(settings.status, 200, settings.text);
+  assert.equal(settings.json.state.sessionId, localCall.json.state.sessionId);
+  assert.equal(settings.json.state.activeSpeaker, "en_US-ryan-medium");
 
   const localMsgs = [];
   let localBinBytes = 0;
@@ -454,7 +472,7 @@ async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApi
       const pcm = Buffer.alloc(3200);
       for (let i = 0; i < 1600; i++) pcm.writeInt16LE(Math.round(Math.sin(i * 0.1) * 5000), i * 2);
       ws.send(pcm);
-      setTimeout(() => ws.send(JSON.stringify({ type: "audio_commit" })), 100);
+      setTimeout(() => ws.send(JSON.stringify({ type: "audio_commit", projectId, threadId })), 100);
     });
     ws.addEventListener("message", (ev) => {
       if (typeof ev.data === "string") {
@@ -485,7 +503,15 @@ async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApi
     `Missing Whisper STT transcript: ${JSON.stringify(localMsgs)}`
   );
   assert.ok(localBinBytes >= 3200, `Expected resampled 24kHz PCM bytes from Piper, got ${localBinBytes}`);
-  const localStop = await apiJson(baseUrl, "POST", "/api/voice/session/stop", { threadId });
+  const synthesis = mockHttp.requests.filter(r => r.synthesis).map(r => r.synthesis);
+  assert.equal(synthesis.length, 1, "Exactly one local synthesis per voice turn");
+  assert.equal(synthesis[0].voice, "en_US-ryan-medium");
+  assert.equal(synthesis[0].speed, 1, "Playback applies the requested speed once");
+  assert.ok(!localMsgs.some(m => m.type === "voice.tts_audio" && m.mode === "browser"),
+    "Piper audio must not play on top of browser speech");
+  const localStop = await apiJson(baseUrl, "POST", "/api/voice/session/stop", {
+    threadId, sessionId: localCall.json.state.sessionId,
+  });
   assert.equal(localStop.status, 200, `Voice stop with threadId failed: ${localStop.text}`);
   assert.ok(localStop.json.transcriptCard && localStop.json.transcriptCard.sessionId, "Missing transcriptCard on session/stop");
   assert.ok(Array.isArray(localStop.json.transcriptCard.bullets), "transcriptCard.bullets must be an array");
@@ -516,32 +542,48 @@ async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApi
   const cfgRt = await apiJson(baseUrl, "PUT", "/api/voice/config", {
     enabled: true,
     provider: "openai_realtime",
+    speaker: "alloy",
     duplex: true,
   });
   assert.equal(cfgRt.status, 200);
   assert.equal(cfgRt.json.bridge.transport, "openai_realtime_ws");
 
-  await apiJson(baseUrl, "POST", "/api/voice/session/start", { provider: "openai_realtime" });
+  const realtimeCall = await apiJson(baseUrl, "POST", "/api/voice/session/start", { provider: "openai_realtime" });
+  assert.equal(realtimeCall.status, 200, realtimeCall.text);
+  const deferred = await apiJson(baseUrl, "PUT", "/api/voice/config", {
+    sessionId: realtimeCall.json.state.sessionId,
+    expectedProvider: "openai_realtime", speaker: "cedar", speed: 1.25,
+  });
+  assert.equal(deferred.status, 200, deferred.text);
+  assert.equal(deferred.json.state.activeSpeaker, "alloy");
+  assert.equal(deferred.json.config.speaker, "cedar");
+  assert.equal(deferred.json.config.speed, 1.25);
 
   const rtMsgs = [];
   let rtAudioBytes = 0;
   await new Promise((resolve, reject) => {
     const ws = new WebSocket(baseUrl.replace(/^http/, "ws") + "/ws/voice");
     ws.binaryType = "arraybuffer";
-    const t = setTimeout(() => {
+    let deadline, retry, commit, interrupt;
+    function finish(error) {
+      for (const timer of [deadline, retry, commit, interrupt]) clearTimeout(timer);
       try { ws.close(); } catch {}
-      reject(new Error(`Upstream WS voice timed out; msgs=${JSON.stringify(rtMsgs)} upstream=${JSON.stringify(mockWs.receivedFrames)}`));
-    }, 6000);
+      if (error) reject(error);
+      else resolve();
+    }
+    function waitForBridge() {
+      if (rtAudioBytes > 0 && rtMsgs.some(m => m.type === "voice.dispatch") &&
+          mockWs.receivedFrames.some(f => f.type === "response.cancel")) return finish();
+      retry = setTimeout(waitForBridge, 50);
+    }
+    deadline = setTimeout(() => finish(new Error(
+      `Upstream WS voice timed out; events=${rtMsgs.map(m => m.type)} upstream=${mockWs.receivedFrames.map(m => m.type)}`
+    )), 10000);
     ws.addEventListener("open", () => {
-      const pcm = Buffer.alloc(1600);
-      ws.send(pcm);
-      setTimeout(() => ws.send(JSON.stringify({ type: "audio_commit" })), 150);
-      setTimeout(() => ws.send(JSON.stringify({ type: "barge_in" })), 450);
-      setTimeout(() => {
-        clearTimeout(t);
-        try { ws.close(); } catch {}
-        resolve();
-      }, 850);
+      ws.send(Buffer.alloc(1600));
+      commit = setTimeout(() => ws.send(JSON.stringify({ type: "audio_commit" })), 150);
+      interrupt = setTimeout(() => ws.send(JSON.stringify({ type: "barge_in" })), 450);
+      waitForBridge();
     });
     ws.addEventListener("message", (ev) => {
       if (typeof ev.data === "string") {
@@ -555,8 +597,7 @@ async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApi
       }
     });
     ws.addEventListener("error", (err) => {
-      clearTimeout(t);
-      reject(new Error(`WS /ws/voice upstream error: ${err.message || "unknown"}`));
+      finish(new Error(`WS /ws/voice upstream error: ${err.message || "unknown"}`));
     });
   });
 
@@ -573,13 +614,28 @@ async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApi
     `Mock upstream WS did not receive response.cancel on barge_in: ${JSON.stringify(mockWs.receivedFrames)}`
   );
   assert.ok(rtAudioBytes > 0, "Client did not receive audio bytes forwarded from upstream WS");
-  await apiJson(baseUrl, "POST", "/api/voice/session/stop", {});
+  const dispatches = rtMsgs.filter(m => m.type === "voice.dispatch");
+  assert.equal(dispatches.length, 1, "Only a final user transcription can dispatch workspace actions");
+  assert.equal(dispatches[0].action, "workspace");
+  assert.equal(dispatches[0].clientAction?.type, "voice_workspace");
+  assert.equal(dispatches[0].clientAction.workspace.sessionId, realtimeCall.json.state.sessionId);
+  assert.equal(dispatches[0].clientAction.workspace.phase, "briefing");
+  assert.ok(!rtMsgs.some(m => m.type === "voice.transcript" && m.text?.includes("Missing")));
+  assert.ok(!mockWs.receivedFrames.some(frame =>
+    JSON.stringify(frame).includes(dispatches[0].clientAction.workspace.summary)),
+    "A workspace briefing must not be forwarded to the upstream voice service");
+  assert.equal(mockWs.receivedFrames.find(f => f.type === "session.update")?.session.voice, "alloy");
+  await apiJson(baseUrl, "POST", "/api/voice/session/stop", { sessionId: realtimeCall.json.state.sessionId });
+  const nextCall = await apiJson(baseUrl, "POST", "/api/voice/session/start", { provider: "openai_realtime" });
+  assert.equal(nextCall.status, 200, nextCall.text);
+  assert.equal(nextCall.json.state.activeSpeaker, "cedar");
+  await apiJson(baseUrl, "POST", "/api/voice/session/stop", { sessionId: nextCall.json.state.sessionId });
 }
 
 function checkReleaseBinaries() {
   logStep("4/5 Verifying slim --release binaries...");
-  const srvPath = path.join(ROOT, "target", "release", process.platform === "win32" ? "vectocode-server.exe" : "vectocode-server");
-  const deskPath = path.join(ROOT, "target", "release", process.platform === "win32" ? "vectocode-desktop.exe" : "vectocode-desktop");
+  const srvPath = process.env.VECTOCODE_SERVER_BIN || path.join(ROOT, "target", "release", process.platform === "win32" ? "vectocode-server.exe" : "vectocode-server");
+  const deskPath = process.env.VECTOCODE_DESKTOP_BIN || path.join(ROOT, "target", "release", process.platform === "win32" ? "vectocode-desktop.exe" : "vectocode-desktop");
   assert.ok(fs.existsSync(srvPath), `Missing release server binary: ${srvPath}`);
   assert.ok(fs.existsSync(deskPath), `Missing release desktop binary: ${deskPath}`);
   const srvSize = fs.statSync(srvPath).size;
@@ -726,7 +782,7 @@ async function main() {
     ).json.thread;
 
     await testLiveStreamingAndCancel(baseUrl, proj.id, thr.id);
-    await testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, "sk-test-phase5-openai-key", thr.id);
+    await testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, "sk-test-phase5-openai-key", proj.id, thr.id);
   } finally {
     await stopServer(srv);
     await mockHttp.close();
@@ -734,6 +790,10 @@ async function main() {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 
+  if (process.argv.includes("--local-only")) {
+    logStep("Four local checks passed. Skipped the live provider call.");
+    return;
+  }
   await runRealLiveFireCliTest(srvPath);
   logStep("ALL 5 PHASE 5 HARDENING CHECKS PASSED.");
 }

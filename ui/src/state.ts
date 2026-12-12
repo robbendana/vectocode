@@ -1,12 +1,12 @@
 import { lsGet, lsSet } from "./dom";
 import type {
-  Project, Thread, Message, TriageItem, Quota, Artifact, Schedule, Gear, Shield, CommandItem, Steer, SysInfo, Provider, Worktree, ThreadRun, VoiceTranscriptCard,
+  Project, Thread, Message, TriageItem, Quota, Artifact, Gear, Shield, CommandItem, Steer, SysInfo, Provider, Worktree, ThreadRun, VoiceTranscriptCard,
 } from "./types";
 import type { SettingDef } from "./generated/parity";
 import { PARITY_SETTINGS } from "./generated/parity";
 
 export type View = "chat" | "settings" | "extensions" | "schedules";
-export type RpTab = "work" | "files" | "changes" | "browser" | "context" | "outputs";
+export type RpTab = "work" | "files" | "changes" | "browser" | "context" | "outputs" | "voice";
 export type SbGroup = "Project" | "Repo" | "Environment" | "Status" | "None";
 export type SbSort = "Last updated" | "Last prompt" | "Manual";
 
@@ -22,6 +22,7 @@ export interface State {
   live: boolean;
   demo: boolean;
   projects: Project[];
+  projectList: "loading" | "ready" | "unavailable";
   projectId: string | null;
   worktree: string;
   worktrees: Worktree[];
@@ -46,6 +47,7 @@ export interface State {
   effort: string;
   chips: { kind: string; label: string; value: string; text?: string }[];
   rpTab: RpTab;
+  workPage: "modes" | "fleet" | "plan" | "checks" | null;
   rpOpen: boolean;
   rpExpanded: boolean;
   rpWidth: number;
@@ -76,22 +78,43 @@ function loadSbPrefs(): SbPrefs {
   return merged;
 }
 
+export const defaultPanelWidth = () => Math.round(Math.min(560, Math.max(335, window.innerWidth * .2965)));
+const initialPanelWidth = lsGet<number>("vc.rpWidth", defaultPanelWidth());
+
 export const state: State = {
   view: "chat", settingsSection: "general", extTab: "inherit",
   live: false, demo: false,
-  projects: [], projectId: lsGet<string | null>("vc.project", null), worktree: lsGet("vc.worktree", "main"), worktrees: [], busy: false,
+  projects: [], projectList: "loading", projectId: lsGet<string | null>("vc.project", null), worktree: lsGet("vc.worktree", "main"), worktrees: [], busy: false,
   threads: [], threadId: null, messages: [], notes: [], steers: [], runs: [], runExpanded: {}, transcriptViewer: null, triage: [], quota: null, sys: null, providers: [], artifacts: [], commands: [],
-  gear: lsGet<Gear>("vc.gear", "Quick"), shield: lsGet<Shield>("vc.shield", "Balanced"),
-  model: lsGet("vc.model", "claude-sonnet-4-6"), effort: lsGet("vc.effort", "medium"),
+  gear: "Quick", shield: "Balanced",
+  model: "claude-sonnet-4-6", effort: "medium",
   chips: [],
-  rpTab: lsGet<RpTab>("vc.rpTab", "work"), rpOpen: lsGet("vc.rpOpen", true), rpExpanded: false,
-  rpWidth: Math.min(900, Math.max(340, lsGet("vc.rpWidth", 400))),
+  rpTab: lsGet<RpTab>("vc.rpTab", "work"), workPage: null, rpOpen: lsGet("vc.rpOpen", true), rpExpanded: false,
+  rpWidth: Number.isFinite(initialPanelWidth) ? Math.max(300, initialPanelWidth) : defaultPanelWidth(),
   sbOpen: lsGet("vc.sbOpen", true), termOpen: false,
   underHood: lsGet("vc.underHood", false),
   sb: loadSbPrefs(),
   lastPrompt: lsGet("vc.lastPrompt", {}), manualOrder: lsGet("vc.manualOrder", []),
   settingsScope: "global", draft: "",
 };
+
+export function inProject(id?: string | null): boolean {
+  return (!id || id === "default" ? null : id) === state.projectId;
+}
+
+export function visibleTriage(): TriageItem[] {
+  return state.triage.filter((item) =>
+    !state.projects.some((project) => project.id === item.projectId && project.archived)
+    && !state.threads.some((thread) => thread.id === item.threadId && thread.archived));
+}
+
+export function projectTriage(): TriageItem[] {
+  return visibleTriage().filter((item) => !state.projectId || inProject(item.projectId));
+}
+
+export function needsAttention(item: TriageItem): boolean {
+  return (!item.status || item.status === "pending") && (item.bucket === "Needs OK" || item.bucket === "Ready to Ship");
+}
 
 type Fn = () => void;
 const subs = new Map<string, Set<Fn>>();
@@ -103,15 +126,20 @@ export function emit(...topics: string[]): void {
   for (const t of topics) subs.get(t)?.forEach((f) => f());
 }
 export function persist(): void {
-  lsSet("vc.project", state.projectId); lsSet("vc.worktree", state.worktree); lsSet("vc.gear", state.gear);
-  lsSet("vc.shield", state.shield); lsSet("vc.model", state.model); lsSet("vc.effort", state.effort);
-  lsSet("vc.rpTab", state.rpTab); lsSet("vc.rpOpen", state.rpOpen); lsSet("vc.rpWidth", state.rpWidth);
+  // A thread's permissions and model are never defaults for another chat.
+  lsSet("vc.project", state.projectId); lsSet("vc.worktree", state.worktree);
+  if (state.rpTab !== "voice") {
+    lsSet("vc.rpTab", state.rpTab); lsSet("vc.rpOpen", state.rpOpen);
+  }
+  lsSet("vc.rpWidth", state.rpWidth);
   lsSet("vc.sbOpen", state.sbOpen); lsSet("vc.underHood", state.underHood); lsSet("vc.sb", state.sb);
   lsSet("vc.lastPrompt", state.lastPrompt); lsSet("vc.manualOrder", state.manualOrder);
 }
 
 export const activeThread = (): Thread | undefined => state.threads.find((t) => t.id === state.threadId);
 export const activeProject = (): Project | undefined => state.projects.find((p) => p.id === state.projectId);
+export const selectedWorktree = () => state.worktrees.find((w) => [w.name, w.id, w.branch].includes(state.worktree));
+export const missingWorktree = () => state.worktree !== "main" && !selectedWorktree();
 export const defOf = (key: string): SettingDef | undefined => PARITY_SETTINGS.find((s) => s.key === key);
 
 export function toast(msg: string, warn = false): void {

@@ -303,7 +303,10 @@ pub async fn handle_rpc(req: Value, ctx: McpBuiltinCtx<'_>) -> Value {
             if name.is_empty() {
                 return rpc_err(id, -32602, "Invalid params: empty tool 'name'.");
             }
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             match dispatch_tool(name, &args, &ctx).await {
                 Ok(res) => rpc_ok(id, res),
                 Err((code, msg)) => rpc_err(id, code, &msg),
@@ -396,7 +399,9 @@ async fn dispatch_tool(
             let x = args.get("x").and_then(Value::as_f64);
             let y = args.get("y").and_then(Value::as_f64);
             if ref_id.is_none() && (x.is_none() || y.is_none()) {
-                return Ok(tool_err("browser_click requires 'ref' or both 'x' and 'y'."));
+                return Ok(tool_err(
+                    "browser_click requires 'ref' or both 'x' and 'y'.",
+                ));
             }
             let action = if ref_id.is_some() {
                 "click_ref"
@@ -406,11 +411,17 @@ async fn dispatch_tool(
             let req = BrowserActionReq {
                 action: action.into(),
                 source: "agent".into(),
-                approved: args.get("approved").and_then(Value::as_bool).unwrap_or(false),
+                approved: args
+                    .get("approved")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 ref_id,
                 x,
                 y,
-                button: args.get("button").and_then(Value::as_str).map(str::to_string),
+                button: args
+                    .get("button")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 click_count: args
                     .get("clickCount")
                     .or_else(|| args.get("click_count"))
@@ -437,7 +448,10 @@ async fn dispatch_tool(
             let req = BrowserActionReq {
                 action: action.into(),
                 source: "agent".into(),
-                approved: args.get("approved").and_then(Value::as_bool).unwrap_or(false),
+                approved: args
+                    .get("approved")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 ref_id,
                 text: Some(text.to_string()),
                 ..Default::default()
@@ -459,7 +473,10 @@ async fn dispatch_tool(
             let req = BrowserActionReq {
                 action: "press".into(),
                 source: "agent".into(),
-                approved: args.get("approved").and_then(Value::as_bool).unwrap_or(false),
+                approved: args
+                    .get("approved")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 key: Some(key.to_string()),
                 code: args.get("code").and_then(Value::as_str).map(str::to_string),
                 modifiers: args
@@ -569,7 +586,10 @@ async fn dispatch_tool(
                 } else {
                     "click".into()
                 },
-                approved: args.get("approved").and_then(Value::as_bool).unwrap_or(false),
+                approved: args
+                    .get("approved")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 shield_mode: args
                     .get("shieldMode")
                     .or_else(|| args.get("shield_mode"))
@@ -587,7 +607,10 @@ async fn dispatch_tool(
         "computer_type" => {
             let req = ComputerActionReq {
                 action: "type".into(),
-                approved: args.get("approved").and_then(Value::as_bool).unwrap_or(false),
+                approved: args
+                    .get("approved")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 shield_mode: args
                     .get("shieldMode")
                     .or_else(|| args.get("shield_mode"))
@@ -604,7 +627,10 @@ async fn dispatch_tool(
         "computer_press" => {
             let req = ComputerActionReq {
                 action: "press".into(),
-                approved: args.get("approved").and_then(Value::as_bool).unwrap_or(false),
+                approved: args
+                    .get("approved")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 shield_mode: args
                     .get("shieldMode")
                     .or_else(|| args.get("shield_mode"))
@@ -636,7 +662,8 @@ async fn dispatch_tool(
             }
         }
         "connectors_list" => {
-            let items = connectors::list_connectors(ctx.db, ctx.vault, ctx.data_dir, None, &resolved);
+            let items =
+                connectors::list_connectors(ctx.db, ctx.vault, ctx.data_dir, None, &resolved);
             Ok(tool_ok_json(json!({ "connectors": items })))
         }
         "connector_action" => {
@@ -739,7 +766,11 @@ mod tests {
         };
 
         // initialize
-        let init = handle_rpc(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }), make_ctx()).await;
+        let init = handle_rpc(
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }),
+            make_ctx(),
+        )
+        .await;
         assert_eq!(init["id"], 1);
         assert_eq!(init["result"]["serverInfo"]["name"], "vectocode-tools");
         assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
@@ -753,7 +784,11 @@ mod tests {
         assert!(notif["error"].is_null());
 
         // tools/list
-        let list_resp = handle_rpc(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), make_ctx()).await;
+        let list_resp = handle_rpc(
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            make_ctx(),
+        )
+        .await;
         assert_eq!(list_resp["result"]["tools"].as_array().unwrap().len(), 18);
 
         // vault_list_logins NEVER leaks plaintext password
@@ -771,7 +806,10 @@ mod tests {
         let dump = serde_json::to_string(&logins_resp).unwrap();
         assert!(dump.contains(&added.id));
         assert!(dump.contains("octo"));
-        assert!(!dump.contains(secret_pw), "vault_list_logins leaked plaintext password!");
+        assert!(
+            !dump.contains(secret_pw),
+            "vault_list_logins leaked plaintext password!"
+        );
 
         // browser_vault_login fails cleanly when browser is stopped (and never exposes password)
         let vfill_resp = handle_rpc(
@@ -785,7 +823,11 @@ mod tests {
         )
         .await;
         assert_eq!(vfill_resp["result"]["isError"], true);
-        assert!(!serde_json::to_string(&vfill_resp).unwrap().contains(secret_pw));
+        assert!(
+            !serde_json::to_string(&vfill_resp)
+                .unwrap()
+                .contains(secret_pw)
+        );
 
         // computer_click enforces Shield gating under default Balanced mode
         let click_resp = handle_rpc(

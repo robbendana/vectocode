@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>VectoCode · Windows voice check</title>
+<style>
+:root{color-scheme:dark;background:#141516;color:#f3f4f6;font:15px/1.48 "Segoe UI",system-ui,sans-serif;--line:#393b3e;--dim:#c3c6cc}
+*{box-sizing:border-box}body{max-width:920px;margin:0 auto;padding:52px 32px 95px}header{display:flex;align-items:center;gap:10px;font-weight:620;color:#dadde0}svg{width:27px;height:27px}h1{font-size:clamp(30px,4.7vw,46px);font-weight:550;letter-spacing:-.042em;line-height:1.12;margin:28px 0 15px}
+p{margin:6px 0 0;color:var(--dim);max-width:78ch}h2{font-size:20px;font-weight:580;letter-spacing:-.017em;margin:36px 0 9px}
+small{color:var(--dim);font-weight:400}label,aside,footer{display:flex;align-items:center;justify-content:space-between;gap:16px}
+aside{margin:22px 0 0;border:1px solid var(--line);padding:16px;border-radius:12px;background:#1c1d1f}
+label{border-top:1px solid var(--line);padding:14px 0}label span{min-width:0}b{font-weight:570}label small{display:block;font-size:14px;margin-top:4px}
+select,button{font:inherit;color:inherit;padding:8px 12px;background:#242528;border:1px solid #505256;border-radius:8px;cursor:pointer}button{background:#f0f2f4;color:#141516;font-weight:590}
+select{flex:none;width:148px}#basis{width:230px}select:focus-visible,button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+select[data-value="failed"]{border-color:#ffaaa4}select[data-value="passed"]{border-color:#8ccbad}
+footer{position:sticky;bottom:8px;background:#232528;border:1px solid #505256;border-radius:12px;padding:14px 18px;margin-top:26px;box-shadow:0 5px 25px #0005}
+footer output small{display:block}footer button{flex:none}
+@media(max-width:650px){body{padding:24px 18px 88px}aside,label,footer{align-items:stretch;flex-direction:column;gap:9px}select,#basis{width:100%}footer{position:static}}
+@media print{*{background:white!important;color:black!important;box-shadow:none!important}body{padding:0;font-size:12px}label{break-inside:avoid}footer{position:static}button{display:none}}
+</style>
+<header><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 14v4m5-9v14m5-19v24m6-19v14m5-12v10m5-7v4"/></svg>VectoCode <small>Desktop acceptance</small></header>
+<h1>Windows voice check</h1>
+<p>Use this checklist next to the installed VectoCode app. Only VectoCode should ask for microphone access. This page cannot use the microphone, call a service, or see your chat.</p>
+<aside><div><b><label for="basis" style="border:0;padding:0">What are you testing?</label></b><p>Choose before marking results. For a separate run, reopen the page. Export before closing. Nothing is saved automatically.</p></div>
+<select id="basis"><option value="rehearsal">Rehearsal only</option><option value="windows">Windows desktop app</option></select></aside>
+<p>Use a scratch project, a benign sample and a local chat model. Leave private projects, paid providers and real credentials out of this run. Mark anything you cannot verify as skipped.</p>
+<main id="steps"></main>
+<footer><output id="totals" aria-live="polite"></output><button type="button" id="save">Save results</button></footer>
+<p><small>The JSON file includes only the evidence type, date, check IDs and selected outcomes. The results are self-reported. A rehearsal cannot validate Windows hardware or a provider account.</small></p>
+<script>
+const groups=[
+["Setup and permissions",[
+["idle","Open Settings → Voice","Start with live voice and dictation off. Open Check microphone and speakers. Confirm there is no Windows microphone prompt or new capture indicator."],
+["tone","Check the selected output","Choose Play tone. Confirm you hear one short sound in your chosen speaker or headset. If silent, check Windows Sound → Output and the volume mixer."],
+["deny","Check a denied request","Choose Test microphone and deny the prompt if available. Look for a blocked message and verify no listening continues. If permission is already granted, skip this case. Avoid changing a shared device’s policy."],
+["cancel","Cancel during approval","On a new permission prompt, choose Stop test if accessible, then return to VectoCode. Check that a late permission grant cannot keep the input open. Skip if Windows blocks interaction until permission is resolved."],
+["input","Confirm sound and automatic stop","Choose Test microphone and allow only if ready. Say “one two three”. The meter should move and stop within eight seconds of access. Close the panel mid-test on a second attempt. Verify the microphone stops and no chat entry appears."],
+["account","Check the missing-key path","On an unconfigured cloud provider, look for Needs key and a masked field. Leave the field empty. Select Whisper + Kokoro to continue locally. A detected key alone does not prove account access."]
+]],
+["Local speech without a key",[
+["pack","Verify both packs","In Local speech choose Local packs. If missing, Install shows size and requirements. Cancel first. Only continue if the one-time download is approved. Run Verify for Whisper and Kokoro. Both should show Ready on this computer."],
+["whisper","Dictate into a normal chat","Choose Dictate into message and say “Please count to four.” Choose it again. Check the words appear in the draft before any message is sent. Keep dictation local should stay on."],
+["off","Check quiet replies","With Read replies aloud after dictation off, send a dictated sample to the local model. The answer stays silent. Enable the switch in Settings → Voice."],
+["once","Listen for exactly one final reply","Dictate again, edit “four” to “three” and send. Only the final answer should play once. Look for Stop reading. No partial response, tool log or previously loaded reply should play."],
+["replace","Check typed and replaced drafts","Send typed text, then dictate and replace the entire draft with a typed message. Neither answer should play. Dictation added to an already typed note should also stay quiet."],
+["stop","Stop and leave the chat","Start a longer dictated reply. Choose Stop reading. Then switch chats while a second answer is pending and return. Neither answer should restart."],
+["late","Keep edits during transcription","Stop recording, then edit the note before transcription returns. Confirm the pending transcript cannot overwrite your edit or appear in another chat."]
+]],
+["Live voice and routing",[
+["start","Check start and cancel","Choose Open voice from Settings. Confirm the microphone stays off before Start. Cancel a pending start if possible. Confirm the device stops. For a normal call, start again using local speech."],
+["mute","Check independent controls","Mute the live microphone, then mute spoken replies. Verify each control affects only its own direction. End voice, dictate in normal chat and confirm the separate read-aloud setting still works."],
+["speaker","Change voice and speed","Choose another Kokoro speaker and 1.25×. Save. Listen to the next local reply. Check speed changes at the next playback and the local voice changes on the next reply."],
+["transcript","Check the home chat","Start from a chat containing an unsent draft. Request a progress update. Visit another chat and return via the voice bubble. End voice. Verify one saved transcript in the starting chat and an unchanged draft."],
+["model","Check the model and its tools","In Context check the selected local model, permission and connector access. Confirm unavailable integrations are labeled clearly. Grant nothing. Verify the local speech provider has not changed the chat model."],
+["permissions","Review all four permission choices","Inspect Careful, Balanced, Full Auto and Plan only. Keep the original permission. Do not approve Full Auto. Check that a mode change cannot lift the selected permission."],
+["team","Review a proposed team safely","In a throwaway chat named Checkout, say “Fleet with independent review, tell task Checkout to review the draft.” Confirm VectoFleet, destination and review request. Discard the plan. No team should start without a separate confirmation."],
+["end","End and verify release","End voice. Check the Windows microphone indicator clears and no more speech is played. Reopen VectoCode. Confirm voice remains idle and the selected local speech settings persist."]
+]],
+["Hands-free wireframe review",[
+["wireframe","Start with a blank local chat","With local Whisper ready and a compatible local model, start live voice. Say “Create a wireframe for my landing page with a photo above its headline.” Look for a pending version in Review. No extra microphone request should appear."],
+["revise","Revise the selected version","Wait for Listening locally. Say “Move the headline above the photo.” Compare the next version with the original. Place a pin on a visible edge and say “Make this edge thinner.” Check that the same design updates. No approval should be recorded."],
+["pause","Keep notes and approvals separate","Say “Pause review.” Check that the microphone stops. Reopen Review with voice off and confirm it stays off. Use the note microphone only if you choose to dictate. Edit that draft before saving and check no revision was sent automatically."]
+]],
+["Optional cloud check",[
+["cloud","Verify a real cloud call only with separate authorization","Skip by default. A live provider may process audio and charge fees. If independently authorized, check an already configured account with a harmless sample. Change speaker mid-call. Confirm the old voice remains for this call and the next call uses the new voice. End and restore local speech."]
+]]];
+const $=id=>document.getElementById(id), selection=$("basis"), controls=[];
+for(const [title,rows] of groups){
+  const heading=document.createElement("h2");heading.textContent=title;$("steps").append(heading);
+  for(const [id,name,detail] of rows){
+    const label=document.createElement("label"),select=document.createElement("select"),text=document.createElement("span");
+    const strong=document.createElement("b"),note=document.createElement("small");strong.textContent=name;note.textContent=detail;text.append(strong,note);
+    select.id=id;select.setAttribute("aria-label",name);
+    for(const [value,copy] of [["pending","Not checked"],["passed","Passed"],["failed","Failed"],["skipped","Skipped"]])select.add(new Option(copy,value));
+    label.append(text,select);$("steps").append(label);controls.push(select);
+  }
+}
+function report(){
+  const results=Object.fromEntries(controls.map(s=>[s.id,s.value]));
+  const scope=selection.value==="windows"?"windows-operator-report":"rehearsal";
+  return {schema:"vectocode.windows-voice.v1",scope,recordedAt:new Date().toISOString(),results};
+}
+function update(){
+  const r=report();
+  for(const s of controls)s.dataset.value=s.value;
+  selection.disabled=controls.some(s=>s.value!=="pending");
+  const count=v=>controls.filter(s=>s.value===v).length;
+  const note=document.createElement("small");note.textContent=count("passed")+" passed · "+count("failed")+" failed · "+count("skipped")+" skipped · "+count("pending")+" open";
+  $("totals").textContent=r.scope==="rehearsal"?"Rehearsal · hardware unverified":"Windows · operator observations";
+  $("totals").append(note);
+}
+document.addEventListener("change",update);update();
+$("save").addEventListener("click",()=>{
+  const r=report(),file=new Blob([JSON.stringify(r,null,2)],{type:"application/json"});
+  const url=URL.createObjectURL(file),link=document.createElement("a");
+  link.href=url;link.download="VectoCode-voice-"+r.scope+".json";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),3000);
+});
+</script>
+</html>

@@ -8,7 +8,7 @@ Mapping every requirement from `private/START-HERE.md`, `private/vectocode-slash
 - [x] 5-tab Right Inspector (`Work`, `Files`, `Changes`, `Context`, `Outputs`) + `30px` expandable bottom `Terminal` (`@xterm/xterm` -> ConPTY `portable-pty` WS)
 - [x] 5-tier layered Settings (`managed > cli > local > project > global > default`), 50/50 schema parity (`docs/PARITY-SCHEMA.json`), `.worktreeinclude`, shared cache junctions/copies, 10 lifecycle hooks + `disableAllHooks`
 - [x] OS Keychain Vault + isolated test encrypted fallback + dynamic `SecretMasker` scrubbing logs/diffs/terminal/streams
-- [x] All 35 slash commands + aliases + custom `.vectocode/commands/*.md` + `!cmd` + `@file` gitignore + `?` shortcuts + mid-run steering + real `/autocompact`
+- [x] All 36 slash commands + aliases + custom `.vectocode/commands/*.md` + `!cmd` + `@file` gitignore + `?` shortcuts + mid-run steering + real `/autocompact`
 - [x] Live 3-plan Quota Meter (`Claude`, `Antigravity`, `Codex`) + RAM-scaled `ramHeavyBuildCap` + local OpenAI-compat probe + SSRF guard
 - [x] Automated parity (`tests/parity-check.mjs`) + headless Edge CDP visual QA (`tests/visual-check.mjs`)
 

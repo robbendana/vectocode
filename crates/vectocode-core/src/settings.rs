@@ -369,16 +369,16 @@ impl SettingsStore {
                 }
             }
         }
-        map.into_iter()
-            .map(|(k, (v, l))| (k, v, l))
-            .collect()
+        map.into_iter().map(|(k, (v, l))| (k, v, l)).collect()
     }
 }
 
 pub fn parse_autocompact_spec(spec: &str) -> Result<AutoCompactSpec, String> {
     let s = spec.trim().to_ascii_lowercase();
     if s.is_empty() {
-        return Err("Provide a percent (e.g. 80%), token count (e.g. 120000 or 1M), or off.".into());
+        return Err(
+            "Provide a percent (e.g. 80%), token count (e.g. 120000 or 1M), or off.".into(),
+        );
     }
     if s == "off" || s == "false" || s == "disabled" {
         return Ok(AutoCompactSpec::Off);
@@ -444,9 +444,11 @@ fn apply_autocompact_override(
     source: &str,
 ) {
     if let Ok(parsed) = parse_autocompact_spec(raw) {
-        let ac = effective
-            .as_object_mut()
-            .and_then(|o| o.entry("autoCompact").or_insert_with(|| json!({})).as_object_mut());
+        let ac = effective.as_object_mut().and_then(|o| {
+            o.entry("autoCompact")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+        });
         if let Some(ac) = ac {
             match parsed {
                 AutoCompactSpec::Off => {
@@ -566,7 +568,10 @@ fn deep_patch(dst: &mut Value, src: &Value) {
                 if let Some(target) = d.get_mut(k) {
                     deep_patch(target, v);
                 }
-                if d.get(k).and_then(Value::as_object).is_some_and(|m| m.is_empty()) {
+                if d.get(k)
+                    .and_then(Value::as_object)
+                    .is_some_and(|m| m.is_empty())
+                {
                     d.remove(k);
                 }
             } else {
@@ -764,14 +769,7 @@ fn apply_layer_rec(
 
         if v.is_object() && eff_obj.get(k).is_some_and(Value::is_object) {
             if let Some(target) = eff_obj.get_mut(k) {
-                apply_layer_rec(
-                    target,
-                    v,
-                    &full_key,
-                    layer_name,
-                    concat_keys,
-                    provenance,
-                );
+                apply_layer_rec(target, v, &full_key, layer_name, concat_keys, provenance);
             }
         } else {
             eff_obj.insert(k.clone(), v.clone());
@@ -810,12 +808,7 @@ mod tests {
 
         // Reject cleanupPeriodDays = 0
         let err = store
-            .update_scope(
-                "global",
-                None,
-                None,
-                &json!({ "cleanupPeriodDays": 0 }),
-            )
+            .update_scope("global", None, None, &json!({ "cleanupPeriodDays": 0 }))
             .unwrap_err();
         assert!(err.to_string().contains("0"));
 
@@ -869,9 +862,15 @@ mod tests {
 
         let res = store.resolve(Some("proj_1"), Some(&project_dir));
         assert_eq!(res.effective["model"], "claude-sonnet-4-6");
-        assert_eq!(res.provenance.get("model").map(String::as_str), Some("project"));
+        assert_eq!(
+            res.provenance.get("model").map(String::as_str),
+            Some("project")
+        );
         assert_eq!(res.effective["effort"], "high");
-        assert_eq!(res.provenance.get("effort").map(String::as_str), Some("cli"));
+        assert_eq!(
+            res.provenance.get("effort").map(String::as_str),
+            Some("cli")
+        );
         assert_eq!(res.effective["shieldMode"], "Guarded");
         assert_eq!(
             res.provenance.get("shieldMode").map(String::as_str),

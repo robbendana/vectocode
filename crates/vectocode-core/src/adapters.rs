@@ -1,10 +1,12 @@
-use crate::git::{git_version, is_git_repo, link_or_copy_dir};
+mod connections;
+pub mod images;
+use crate::git::{git_version, is_git_repo};
 use crate::settings::{ResolvedSettings, detect_system_ram};
 use crate::vault::{SecretMasker, SecretVault};
+pub use connections::{launch_access, prepare_agy_home};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -57,11 +59,27 @@ pub fn vectocode_api_url() -> String {
 }
 
 fn configure_tokio_cli_env(cmd: &mut tokio::process::Command, env_vars: &[(String, String)]) {
-    strip_env(cmd);
-    cmd.env("VECTOCODE_API_URL", vectocode_api_url());
     for (k, v) in env_vars {
+        // Connector approvals refer to the signed-in CLI's real home. A
+        // project environment must not redirect discovery to another account.
+        if matches!(
+            k.to_ascii_uppercase().as_str(),
+            "HOME"
+                | "USERPROFILE"
+                | "CODEX_HOME"
+                | "CLAUDE_CONFIG_DIR"
+                | "GEMINI_CLI_HOME"
+                | "AGY_HOME"
+                | "XDG_CONFIG_HOME"
+                | "ENABLE_CLAUDEAI_MCP_SERVERS"
+        ) {
+            continue;
+        }
         cmd.env(k, v);
     }
+    // Project and vault variables must not switch a native CLI onto API billing.
+    strip_env(cmd);
+    cmd.env("VECTOCODE_API_URL", vectocode_api_url());
 }
 
 /// Suppresses extra Windows console windows (`conhost.exe`) when a GUI app spawns CLI subprocesses.
@@ -137,7 +155,36 @@ pub async fn kill_process_tree_by_pid_async(pid: u32) {
 }
 
 pub fn is_test_adapter_mode() -> bool {
+    #[cfg(test)]
+    if let Some(enabled) = TEST_ADAPTER_OVERRIDE.get() {
+        return enabled;
+    }
     std::env::var("VECTOCODE_TEST_ADAPTER").ok().as_deref() == Some("1")
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ADAPTER_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Override the adapter mode for a unit test and its current-thread Tokio runtime.
+#[cfg(test)]
+pub(crate) fn override_test_adapter_mode(enabled: bool) -> impl Drop {
+    struct Restore {
+        previous: Option<bool>,
+        same_thread: std::marker::PhantomData<std::rc::Rc<()>>,
+    }
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_ADAPTER_OVERRIDE.set(self.previous);
+        }
+    }
+
+    Restore {
+        previous: TEST_ADAPTER_OVERRIDE.replace(Some(enabled)),
+        same_thread: std::marker::PhantomData,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -201,8 +248,7 @@ pub struct AdapterRunRequest {
     pub shield_mode: String,
     pub prompt: String,
     pub cwd: PathBuf,
-    pub strict_mcp: bool,
-    pub inherit_cli: bool,
+    pub connections: Result<crate::connector_grants::Access, String>,
     pub env_vars: Vec<(String, String)>,
 }
 
@@ -216,6 +262,7 @@ pub struct StreamRunRequest {
 
 #[derive(Debug, Clone)]
 pub enum StreamEvent {
+    ProcessStarted(u32),
     Delta(String),
     Tool {
         name: String,
@@ -251,16 +298,12 @@ pub fn is_safe_local_endpoint_url(raw_url: &str) -> bool {
     if !matches!(parsed.scheme(), "http" | "https") {
         return false;
     }
-    let Some(host) = parsed.host_str() else {
-        return false;
-    };
-    if host.eq_ignore_ascii_case("localhost") {
-        return true;
+    match parsed.host(){
+      Some(url::Host::Domain(name))=>name.eq_ignore_ascii_case("localhost"),
+      Some(url::Host::Ipv4(ip))=>ip.is_loopback(),
+      Some(url::Host::Ipv6(ip))=>ip.is_loopback(),
+      None=>false,
     }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return ip.is_loopback();
-    }
-    false
 }
 
 /// Computes plain-English local model RAM fit recommendation from detected host RAM.
@@ -301,10 +344,7 @@ pub fn resolve_bin_path(bin: &str) -> Option<PathBuf> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if let Ok(meta) = std::fs::metadata(p) {
-                return (meta.permissions().mode() & 0o111) != 0;
-            }
-            return false;
+            std::fs::metadata(p).is_ok_and(|meta| (meta.permissions().mode() & 0o111) != 0)
         }
         #[cfg(not(unix))]
         {
@@ -433,7 +473,10 @@ pub fn strip_provider_prefix(model: &str) -> &str {
         "local:",
         "ollama:",
     ] {
-        if m.len() > prefix.len() && m[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        if m.len() > prefix.len()
+            && m.get(..prefix.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+        {
             return m[prefix.len()..].trim();
         }
     }
@@ -479,10 +522,8 @@ fn apply_tokio_model_and_effort(
                 cmd.args(["--effort", &eff]);
             }
         }
-        "codex" => {
-            if is_safe_model_arg(clean_model) {
-                cmd.args(["-m", clean_model]);
-            }
+        "codex" if is_safe_model_arg(clean_model) => {
+            cmd.args(["-m", clean_model]);
         }
         _ => {}
     }
@@ -605,37 +646,118 @@ pub fn parse_codex_models_cache(raw: &str, preferred: Option<&str>) -> Vec<Provi
     out
 }
 
-/// Resolves the model's context window size in tokens.
+/// A local compaction budget is available even when a provider has not
+/// published the selected model's limit. Keep those two facts separate.
+#[derive(Debug, Clone, Copy)]
+pub struct ModelBudget {
+    pub tokens: i64,
+    pub source: &'static str,
+    pub provider_window: Option<i64>,
+}
+
 pub fn model_context_window(model: &str) -> i64 {
+    model_budget(model).tokens
+}
+
+/// Account for an explicit transport override (e.g. a local endpoint serving
+/// a model whose name also appears in Codex's cache).
+pub fn model_budget_for(provider: &str, model: &str) -> ModelBudget {
+    if provider.trim().is_empty() {
+        return model_budget(model);
+    }
+    model_budget(&format!(
+        "{}:{}",
+        provider.trim(),
+        strip_provider_prefix(model)
+    ))
+}
+
+pub fn model_budget(model: &str) -> ModelBudget {
+    let cache = crate::db::home_dir()
+        .join(".codex")
+        .join("models_cache.json");
+    resolve_budget(model, &cache)
+}
+
+fn resolve_budget(model: &str, cache: &std::path::Path) -> ModelBudget {
     let low = model.trim().to_ascii_lowercase();
-    let bare = strip_provider_prefix(&low).to_string();
-
-    if low.contains("[1m]") || bare.contains("gemini") {
-        return 1_000_000;
-    }
-
-    let codex_cache = crate::db::home_dir().join(".codex").join("models_cache.json");
-    if let Ok(raw) = std::fs::read_to_string(codex_cache)
+    let bare = strip_provider_prefix(&low);
+    let explicit = low.split_once(':').map(|(prefix, _)| prefix);
+    if (explicit == Some("codex") || explicit.is_none())
+        && let Ok(raw) = std::fs::read_to_string(cache)
         && let Ok(v) = serde_json::from_str::<Value>(&raw)
-        && let Some(entries) = v["models"].as_array()
-        && let Some(found) = entries
-            .iter()
-            .find(|e| e["slug"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&bare)))
-        && let Some(cw) = found["context_window"].as_i64().filter(|&n| n >= 8_000)
+        && let Some(found) = v["models"].as_array().and_then(|models| {
+            models.iter().find(|entry| {
+                entry["slug"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(bare))
+            })
+        })
+        && let Some(tokens) = found["context_window"].as_i64().filter(|&n| n > 0)
     {
-        return cw;
+        return ModelBudget {
+            tokens,
+            source: "codex_cache",
+            provider_window: Some(tokens),
+        };
+    }
+    if bare.starts_with("claude-")
+        && bare.ends_with("[1m]")
+        && matches!(explicit, None | Some("claude"))
+    {
+        return ModelBudget {
+            tokens: 1_000_000,
+            source: "model_option",
+            provider_window: None,
+        };
     }
 
-    if bare.contains("gpt-6.2-sol")
-        || bare.contains("gpt-6.1-sol")
-        || bare.contains("gpt-6.1-terra")
+    // Existing application planning defaults are not measured provider limits.
+    // Unknown local deployments get the generic budget regardless of their name.
+    let tokens = if matches!(explicit, Some("local" | "ollama")) {
+        200_000
+    } else if bare.starts_with("gemini") {
+        1_000_000
+    } else if ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"].contains(&bare) {
+        500_000
+    } else if ["gpt-6", "gpt-5", "o3", "o4"]
+        .iter()
+        .any(|prefix| bare.starts_with(prefix))
     {
-        return 500_000;
+        272_000
+    } else {
+        200_000
+    };
+    ModelBudget {
+        tokens,
+        source: "app_default",
+        provider_window: None,
     }
-    if bare.starts_with("gpt-6") || bare.starts_with("gpt-5") || bare.starts_with("o3") || bare.starts_with("o4") {
-        return 272_000;
+}
+
+#[test]
+fn context_budget_distinguishes_a_matching_cache_from_local_planning_defaults() {
+    let path = std::env::temp_dir().join(format!("vc-budget-{}.json", uuid::Uuid::new_v4()));
+    std::fs::write(&path, r#"{"models":[{"slug":"gpt-5-demo","context_window":123456},{"slug":"bad","context_window":0}]}"#).unwrap();
+    let cached = resolve_budget("codex:GPT-5-Demo", &path);
+    assert_eq!(
+        (cached.source, cached.provider_window, cached.tokens),
+        ("codex_cache", Some(123456), 123456)
+    );
+    for model in ["local:gpt-5-demo", "ollama:gemini", "bad", "other"] {
+        let fallback = resolve_budget(model, &path);
+        assert_eq!(
+            (fallback.source, fallback.provider_window, fallback.tokens),
+            ("app_default", None, 200000)
+        );
     }
-    200_000
+    assert_eq!(model_budget_for("local", "gpt-5-demo").tokens, 200_000);
+    let option = resolve_budget("claude:claude-sonnet-4-6[1m]", &path);
+    assert_eq!(
+        (option.source, option.tokens, option.provider_window),
+        ("model_option", 1_000_000, None)
+    );
+    let _ = std::fs::remove_file(path);
 }
 
 fn format_claude_model_label(slug: &str) -> String {
@@ -646,7 +768,11 @@ fn format_claude_model_label(slug: &str) -> String {
         let family = parts[1];
         let fam_cap = format!(
             "{}{}",
-            family.chars().next().map(|c| c.to_ascii_uppercase()).unwrap_or('C'),
+            family
+                .chars()
+                .next()
+                .map(|c| c.to_ascii_uppercase())
+                .unwrap_or('C'),
             &family[family.chars().next().map(|c| c.len_utf8()).unwrap_or(0)..]
         );
         let nums: Vec<&str> = parts[2..]
@@ -665,20 +791,24 @@ fn format_claude_model_label(slug: &str) -> String {
 }
 
 fn discover_agy_models() -> (Vec<ProviderModel>, bool) {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<Option<(std::time::Instant, Vec<ProviderModel>, bool)>>,
-    > = std::sync::OnceLock::new();
+    struct Discovery {
+        fetched_at: std::time::Instant,
+        models: Vec<ProviderModel>,
+        available: bool,
+    }
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Discovery>>> =
+        std::sync::OnceLock::new();
     let cell = CACHE.get_or_init(|| std::sync::Mutex::new(None));
     if let Ok(g) = cell.lock()
-        && let Some((ts, items, ok)) = g.as_ref()
+        && let Some(cached) = g.as_ref()
     {
-        let ttl = if *ok {
+        let ttl = if cached.available {
             Duration::from_secs(300)
         } else {
             Duration::from_secs(15)
         };
-        if ts.elapsed() < ttl {
-            return (items.clone(), *ok);
+        if cached.fetched_at.elapsed() < ttl {
+            return (cached.models.clone(), cached.available);
         }
     }
 
@@ -725,7 +855,11 @@ fn discover_agy_models() -> (Vec<ProviderModel>, bool) {
     }
 
     if let Ok(mut g) = cell.lock() {
-        *g = Some((std::time::Instant::now(), result.0.clone(), result.1));
+        *g = Some(Discovery {
+            fetched_at: std::time::Instant::now(),
+            models: result.0.clone(),
+            available: result.1,
+        });
     }
     result
 }
@@ -807,7 +941,7 @@ fn discover_claude_models() -> (Vec<ProviderModel>, bool) {
     if projects_dir.is_dir() {
         let mut logs = Vec::new();
         collect_recent_claude_logs(&projects_dir, &mut logs, 0);
-        logs.sort_by(|a, b| b.0.cmp(&a.0));
+        logs.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
         for (_, path) in logs.into_iter().take(5) {
             if let Ok(text) = std::fs::read_to_string(&path) {
                 for line in text.lines().rev().take(80) {
@@ -836,6 +970,25 @@ fn discover_claude_models() -> (Vec<ProviderModel>, bool) {
 
     let signed_in = base.exists() || base.join(".credentials.json").exists();
     (items, signed_in)
+}
+
+/// Quota groups are provider facts. Unknown aliases have no inferred limit.
+pub fn subscription_pool(provider: &str, model: &str) -> Option<&'static str> {
+    let model = strip_provider_prefix(model).to_ascii_lowercase();
+    match provider {
+        "claude" => Some("claude"),
+        "codex" => Some("codex"),
+        "agy" | "antigravity" if model.starts_with("gemini-") => Some("antigravity"),
+        "agy" | "antigravity" if model.starts_with("claude-") || model.starts_with("gpt-") => {
+            Some("antigravity_claude")
+        }
+        _ => None,
+    }
+}
+
+/// Supports an explicit planning constraint in the native command line.
+pub fn can_request_plan(provider: &str) -> bool {
+    matches!(provider, "claude" | "codex")
 }
 
 pub fn default_model_for_provider(provider: &str) -> String {
@@ -1001,10 +1154,10 @@ pub async fn detect_local_endpoints() -> Vec<LocalEndpointInfo> {
             .collect();
     }
 
-    let client = reqwest::Client::builder()
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy().redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_millis(600))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+        .build() else {return Vec::new();};
 
     let mut out = Vec::new();
     for (name, base_url, path) in targets {
@@ -1045,46 +1198,8 @@ pub async fn detect_local_endpoints() -> Vec<LocalEndpointInfo> {
     out
 }
 
-/// Prepares an isolated `agy-home` directory with Windows NTFS junction / copy fallback
-/// so Antigravity CLI plugins/auth sync cleanly on Windows as well as macOS/Linux.
-pub fn prepare_agy_home(
-    state_dir: &Path,
-    real_home: Option<&Path>,
-    inherit_plugins: bool,
-) -> Result<PathBuf, String> {
-    let agy_home = state_dir.join("agy-home");
-    let gemini = agy_home.join(".gemini");
-    let cfg = gemini.join("config");
-    std::fs::create_dir_all(&cfg).map_err(|e| format!("create agy-home failed: {e}"))?;
-
-    if let Some(rh) = real_home {
-        let src_cfg = rh.join(".gemini").join("config");
-        if src_cfg.exists() {
-            for name in ["config.json", "settings.json"] {
-                let s = src_cfg.join(name);
-                let d = cfg.join(name);
-                if s.is_file() && !d.exists() {
-                    let _ = std::fs::copy(&s, &d);
-                }
-            }
-            if inherit_plugins {
-                let src_plugins = src_cfg.join("plugins");
-                let dst_plugins = cfg.join("plugins");
-                if src_plugins.is_dir() && !dst_plugins.exists() {
-                    let _ = link_or_copy_dir(&src_plugins, &dst_plugins);
-                }
-            }
-        }
-    }
-    Ok(agy_home)
-}
-
 /// Parses one Claude Code `stream-json` NDJSON line into zero or more `StreamEvent`s.
-pub fn parse_claude_ndjson_line(
-    v: &Value,
-    emitted_delta: &mut bool,
-    out: &mut Vec<StreamEvent>,
-) {
+pub fn parse_claude_ndjson_line(v: &Value, emitted_delta: &mut bool, out: &mut Vec<StreamEvent>) {
     match v["type"].as_str().unwrap_or("") {
         "system" if v["subtype"].as_str() == Some("init") => {
             if let Some(sid) = v["session_id"].as_str().filter(|s| !s.is_empty()) {
@@ -1242,7 +1357,12 @@ pub fn parse_codex_ndjson_line(v: &Value, emitted_delta: &mut bool, out: &mut Ve
             }
         }
         "item.started" if kind == "command_execution" => {
-            let detail = item["command"].as_str().unwrap_or("").chars().take(120).collect();
+            let detail = item["command"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(120)
+                .collect();
             out.push(StreamEvent::Tool {
                 name: "shell".to_string(),
                 detail,
@@ -1279,20 +1399,49 @@ pub fn parse_codex_ndjson_line(v: &Value, emitted_delta: &mut bool, out: &mut Ve
 
 /// Parses one OpenAI-compatible SSE `data: {...}` line for local Ollama / LM Studio / llama.cpp streaming.
 pub fn parse_openai_sse_line(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    let payload = trimmed.strip_prefix("data:")?.trim();
-    if payload.is_empty() || payload == "[DONE]" {
-        return None;
+    parse_local_event(line).ok()?.0
+}
+
+// EOF after a partial reply is ambiguous. Require a terminal marker from the
+// local server and keep its diagnostics out of the conversation.
+fn parse_local_event(line: &str) -> Result<(Option<String>, bool), &'static str> {
+    let Some(payload) = line.trim().strip_prefix("data:").map(str::trim) else {
+        return Ok((None, false));
+    };
+    if payload == "[DONE]" {
+        return Ok((None, true));
     }
-    let v: Value = serde_json::from_str(payload).ok()?;
-    v["choices"][0]["delta"]["content"]
+    if payload.is_empty() {
+        return Ok((None, false));
+    }
+    let v: Value = serde_json::from_str(payload)
+        .map_err(|_| "The local model sent an unreadable response.")?;
+    if !v["error"].is_null() {
+        return Err("The local model reported an error.");
+    }
+    let first = &v["choices"][0];
+    let complete = match first["finish_reason"].as_str() {
+        Some("stop") => true,
+        Some("") | None => false,
+        Some(_) => return Err("The local model stopped before finishing its reply."),
+    };
+    let delta = first["delta"]["content"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .map(str::to_string);
+    Ok((delta, complete))
 }
 
 fn compact_tool_detail(v: &Value) -> String {
-    for k in ["CommandLine", "command", "Path", "path", "file_path", "query", "Uri"] {
+    for k in [
+        "CommandLine",
+        "command",
+        "Path",
+        "path",
+        "file_path",
+        "query",
+        "Uri",
+    ] {
         if let Some(s) = v[k].as_str().filter(|s| !s.trim().is_empty()) {
             return s.chars().take(120).collect();
         }
@@ -1312,9 +1461,33 @@ pub async fn run_prompt_stream(
     req: StreamRunRequest,
     masker: SecretMasker,
     tx: mpsc::Sender<StreamEvent>,
-    mut cancel_rx: watch::Receiver<bool>,
+    cancel_rx: watch::Receiver<bool>,
 ) {
+    run_prompt_stream_with_images(req,masker,tx,cancel_rx,None).await;
+}
+
+pub(crate) async fn run_prompt_stream_with_images(
+    mut req: StreamRunRequest,
+    masker: SecretMasker,
+    tx: mpsc::Sender<StreamEvent>,
+    mut cancel_rx: watch::Receiver<bool>,
+    frames:Option<images::ApprovedFrames>,
+) {
+    if *cancel_rx.borrow(){return;}
+    if let Some(f)=&frames {
+        if let Err(error)=f.recheck(&req).await{
+            let _=tx.send(StreamEvent::Error(error)).await;
+            return;
+        }
+        if *cancel_rx.borrow(){return;}
+        req.base.prompt.push_str("\n\n");
+        req.base.prompt.push_str(&f.description());
+    }
     let base = &req.base;
+    if let Err(error) = &base.connections {
+        let _ = tx.send(StreamEvent::Error(masker.mask(error))).await;
+        return;
+    }
     if is_test_adapter_mode() {
         let masked_prompt = masker.mask(&base.prompt);
         let _ = tx
@@ -1405,21 +1578,32 @@ pub async fn run_prompt_stream(
             .trim_start_matches("ollama:")
             .trim_start_matches("local:")
             .to_string();
-        let url = format!("{}/v1/chat/completions", endpoint.trim_end_matches('/'));
-        let client = reqwest::Client::builder()
+        let url = format!("{}/v1/chat/completions", endpoint.trim_end_matches('/').trim_end_matches("/v1"));
+        let content=frames.as_ref().map(|f|f.local_content(&base.prompt)).unwrap_or_else(||json!(base.prompt));
+        let Ok(client) = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(90))
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        let resp = match client
-            .post(&url)
-            .json(&json!({
+        else {
+            let _ = tx
+                .send(StreamEvent::Error(
+                    "Could not open a local model connection.".into(),
+                ))
+                .await;
+            return;
+        };
+        let send=client.post(&url).json(&json!({
                 "model": model_name,
                 "stream": true,
-                "messages": [{ "role": "user", "content": base.prompt }]
-            }))
-            .send()
-            .await
-        {
+                "messages": [{ "role": "user", "content": content }]
+            })).send();
+        let result=tokio::select! {
+            biased;
+            _=cancel_rx.changed()=>return,
+            result=send=>result,
+        };
+        let resp = match result {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 let _ = tx
@@ -1441,35 +1625,61 @@ pub async fn run_prompt_stream(
         };
 
         let mut stream = resp.bytes_stream();
-        let mut buf = String::new();
+        // Keep bytes across reads because HTTP chunks can split a UTF-8 character.
+        let mut buf = Vec::new();
         let mut full = String::new();
-        loop {
-            tokio::select! {
-                _ = cancel_rx.changed() => {
-                    if *cancel_rx.borrow() { return; }
+        let mut complete = false;
+        while !complete {
+            let bytes = tokio::select! {
+                _ = cancel_rx.changed() => return,
+                next = stream.next() => next,
+            };
+            let eof = bytes.is_none();
+            match bytes {
+                Some(Ok(chunk)) => buf.extend_from_slice(&chunk),
+                Some(Err(e)) => {
+                    let _ = tx
+                        .send(StreamEvent::Error(masker.mask(&e.to_string())))
+                        .await;
+                    return;
                 }
-                next = stream.next() => {
-                    match next {
-                        Some(Ok(bytes)) => {
-                            buf.push_str(&String::from_utf8_lossy(&bytes));
-                            while let Some(pos) = buf.find('\n') {
-                                let line = buf[..pos].to_string();
-                                buf.drain(..=pos);
-                                if let Some(delta) = parse_openai_sse_line(&line) {
-                                    let safe = masker.mask(&delta);
-                                    full.push_str(&safe);
-                                    let _ = tx.send(StreamEvent::Delta(safe)).await;
-                                }
-                            }
+                None => buf.push(b'\n'),
+            }
+            let mut offset = 0;
+            while let Some(n) = buf[offset..].iter().position(|&b| b == b'\n') {
+                let line = std::str::from_utf8(&buf[offset..offset + n])
+                    .map_err(|_| "The local model sent invalid text.");
+                offset += n + 1;
+                match line.and_then(parse_local_event) {
+                    Ok((delta, done)) => {
+                        if let Some(text) = delta {
+                            let safe = masker.mask(&text);
+                            full.push_str(&safe);
+                            let _ = tx.send(StreamEvent::Delta(safe)).await;
                         }
-                        Some(Err(e)) => {
-                            let _ = tx.send(StreamEvent::Error(masker.mask(&e.to_string()))).await;
-                            return;
+                        if done {
+                            complete = true;
+                            break;
                         }
-                        None => break,
+                    }
+                    Err(message) => {
+                        let _ = tx.send(StreamEvent::Error(message.into())).await;
+                        return;
                     }
                 }
             }
+            buf.drain(..offset);
+            if eof {
+                break;
+            }
+        }
+        if !complete || full.trim().is_empty() {
+            let _ = tx
+                .send(StreamEvent::Error(
+                    "The local model returned an empty or incomplete reply.".into(),
+                ))
+                .await;
+            return;
         }
         let tokens = ((base.prompt.len() + full.len()) / 4).max(24) as i64;
         let _ = tx
@@ -1485,101 +1695,34 @@ pub async fn run_prompt_stream(
     let bin = match base.provider.as_str() {
         "agy" | "antigravity" => "agy",
         "codex" => "codex",
-        _ => "claude",
+        "claude" => "claude",
+        _ => {
+            let _ = tx
+                .send(StreamEvent::Error("Unsupported coding provider.".into()))
+                .await;
+            return;
+        }
     };
 
     let Some(mut cmd) = build_tokio_cli_command(bin) else {
-        let fallback = masker.mask(&format!(
-            "[{} | {} | {}] CLI '{}' is not installed on PATH. Sign in with `claude login`, `agy login`, or `codex login` (or select a local Ollama model).\n\nPrompt: {}",
-            base.gear, base.model, base.shield_mode, bin, base.prompt
-        ));
-        let _ = tx.send(StreamEvent::Delta(fallback.clone())).await;
         let _ = tx
-            .send(StreamEvent::Done {
-                final_text: fallback,
-                tokens_estimate: 32,
-            })
+            .send(StreamEvent::Error(format!(
+                "VectoCode could not find the '{bin}' CLI. Install it or choose another provider."
+            )))
             .await;
         return;
     };
 
-    configure_tokio_cli_env(&mut cmd, &base.env_vars);
-    cmd.current_dir(&base.cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    match bin {
-        "claude" => {
-            cmd.args([
-                "-p",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--include-partial-messages",
-            ]);
-            if base.strict_mcp {
-                cmd.arg("--strict-mcp-config");
-            }
-            if !base.inherit_cli {
-                cmd.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
-            }
-            if let Some(ref sid) = req.session_id
-                && !sid.trim().is_empty()
-            {
-                cmd.args(["--resume", sid.trim()]);
-            }
-            apply_tokio_model_and_effort(&mut cmd, "claude", &base.model, &base.effort);
-            cmd.args(["--", &base.prompt]);
+    // Keep the private configuration alive until the child exits. It is
+    // removed on normal completion, spawn failure, cancellation or task drop.
+    let _files = match connections::configure_with_images(&mut cmd, bin, &req, &crate::db::home_dir(),frames.as_ref()) {
+        Ok(files) => files,
+        Err(error) => {
+            let _ = tx.send(StreamEvent::Error(masker.mask(&error))).await;
+            return;
         }
-        "agy" => {
-            if let Ok(agy_home) = prepare_agy_home(
-                &req.state_dir,
-                Some(&crate::db::home_dir()),
-                base.inherit_cli,
-            ) {
-                // Only set isolated HOME on Unix; on Windows agy reads USERPROFILE natively
-                #[cfg(unix)]
-                cmd.env("HOME", agy_home);
-                #[cfg(not(unix))]
-                let _ = agy_home;
-            }
-            cmd.args([
-                format!("--print={}", base.prompt),
-                "--output-format".into(),
-                "stream-json".into(),
-                "--disable-slash-commands".into(),
-            ]);
-            apply_tokio_model_and_effort(&mut cmd, "agy", &base.model, &base.effort);
-            if let Some(ref cid) = req.session_id
-                && !cid.trim().is_empty()
-                && !cid.starts_with('-')
-            {
-                cmd.args(["--conversation", cid.trim()]);
-            }
-        }
-        "codex" => {
-            cmd.arg("exec");
-            if req.session_id.as_deref().is_some_and(|s| !s.trim().is_empty()) {
-                cmd.arg("resume");
-            }
-            cmd.args(["--json", "--skip-git-repo-check"]);
-            if !base.inherit_cli {
-                cmd.args(["-c", "features.apps=false"]);
-            }
-            apply_tokio_model_and_effort(&mut cmd, "codex", &base.model, &base.effort);
-            cmd.arg("--");
-            if let Some(ref cid) = req.session_id
-                && !cid.trim().is_empty()
-            {
-                cmd.arg(cid.trim());
-            }
-            cmd.arg(&base.prompt);
-        }
-        _ => {}
-    }
-
+    };
+    if *cancel_rx.borrow(){return;}
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -1593,6 +1736,26 @@ pub async fn run_prompt_stream(
     };
 
     let child_pid = child.id().unwrap_or(0);
+    if child_pid != 0 {
+        let _ = tx.send(StreamEvent::ProcessStarted(child_pid)).await;
+    }
+    if bin=="claude" && let Some(f)=&frames{
+        use tokio::io::AsyncWriteExt;
+        let input=f.claude_stdin(&base.prompt);
+        let written=if let Some(mut stdin)=child.stdin.take(){
+            tokio::select!{
+                biased;
+                _=cancel_rx.changed()=>false,
+                result=tokio::time::timeout(Duration::from_secs(15),stdin.write_all(&input))=>matches!(result,Ok(Ok(()))),
+            }
+        }else{false};
+        if !written{
+            if child_pid!=0 {kill_process_tree_by_pid_async(child_pid).await;}
+            let _=child.kill().await;
+            let _=tx.send(StreamEvent::Error("Claude could not receive the selected images. No text-only retry was made.".into())).await;
+            return;
+        }
+    }
     let Some(stdout) = child.stdout.take() else {
         if child_pid != 0 {
             kill_process_tree_by_pid_async(child_pid).await;
@@ -1676,44 +1839,60 @@ pub async fn run_prompt_stream(
                         }
                     }
                     Ok(None) => break,
-                    Err(_) => break,
+                    Err(_) => {
+                        let _ = child.kill().await;
+                        let _ = tx.send(StreamEvent::Error(format!(
+                            "Could not read the complete response from the '{bin}' CLI."
+                        ))).await;
+                        return;
+                    }
                 }
             }
         }
     }
 
     let status = child.wait().await;
-    if !saw_error && full_text.trim().is_empty() {
-        let code_note = status
-            .ok()
-            .and_then(|s| s.code())
-            .map(|c| format!("exit code {c}"))
-            .unwrap_or_else(|| "no output".into());
+    if saw_error {
+        return;
+    }
+    if !status.as_ref().is_ok_and(|status| status.success()) {
         let _ = tx
-            .send(StreamEvent::Error(format!(
-                "CLI '{bin}' exited with {code_note} and produced no text output."
+            .send(StreamEvent::Error(connections::unsuccessful_exit(
+                bin,
+                base.connections.as_ref().ok(),
             )))
             .await;
         return;
     }
-
-    if !saw_error {
-        if tokens_est == 0 {
-            tokens_est = ((base.prompt.len() + full_text.len()) / 4).max(24) as i64;
-        }
+    if full_text.trim().is_empty() {
         let _ = tx
-            .send(StreamEvent::Done {
-                final_text: full_text,
-                tokens_estimate: tokens_est,
-            })
+            .send(StreamEvent::Error(format!(
+                "The '{bin}' CLI returned no response."
+            )))
             .await;
+        return;
     }
+    if tokens_est == 0 {
+        tokens_est = ((base.prompt.len() + full_text.len()) / 4).max(24) as i64;
+    }
+    let _ = tx
+        .send(StreamEvent::Done {
+            final_text: full_text,
+            tokens_estimate: tokens_est,
+        })
+        .await;
 }
 
-/// Executes a prompt via the selected provider adapter.
-/// In `VECTOCODE_TEST_ADAPTER=1` mode (or when CLI is unavailable in local dev),
-/// returns a clean deterministic response without touching external APIs.
-pub async fn run_prompt(req: &AdapterRunRequest) -> AdapterRunResponse {
+/// Collect the same adapter events for a non-streaming HTTP client. Preserve
+/// the deterministic test adapter and never manufacture a production reply.
+pub async fn run_prompt(
+    request: StreamRunRequest,
+    masker: SecretMasker,
+) -> Result<AdapterRunResponse, String> {
+    let req = &request.base;
+    if let Err(error) = &req.connections {
+        return Err(masker.mask(error));
+    }
     if is_test_adapter_mode() {
         let text = match req.gear.as_str() {
             "VectoFlow" => format!(
@@ -1721,7 +1900,7 @@ pub async fn run_prompt(req: &AdapterRunRequest) -> AdapterRunResponse {
                 req.model, req.shield_mode, req.prompt
             ),
             "VectoHive" => format!(
-                "[VectoHive | {} | {}] Coordinator posted brief to team board with disjoint folder leases and @verifier review gate.\n\nPrompt received: {}",
+                "[VectoHive | {} | {}] Simulated worker response.\n\nPrompt received: {}",
                 req.model, req.shield_mode, req.prompt
             ),
             _ => format!(
@@ -1730,115 +1909,53 @@ pub async fn run_prompt(req: &AdapterRunRequest) -> AdapterRunResponse {
             ),
         };
         let tokens = ((req.prompt.len() + text.len()) / 4).max(32) as i64;
-        return AdapterRunResponse {
+        return Ok(AdapterRunResponse {
             text,
             tokens_estimate: tokens,
             provider: req.provider.clone(),
             model: req.model.clone(),
-        };
+        });
     }
 
-    // Attempt real unmodified BYOA CLI invocation with stripped conflicting API env vars
-    let bin = match req.provider.as_str() {
-        "agy" | "antigravity" => "agy",
-        "codex" => "codex",
-        _ => "claude",
+    let (tx, mut rx) = mpsc::channel(64);
+    let (cancel, cancel_rx) = watch::channel(false);
+    let provider = req.provider.clone();
+    let model = req.model.clone();
+    let collect = async {
+        let mut reply = None;
+        let mut error = None;
+        while let Some(event) = rx.recv().await {
+            match event {
+                StreamEvent::Done {
+                    final_text,
+                    tokens_estimate,
+                } => {
+                    reply = Some(AdapterRunResponse {
+                        text: final_text,
+                        tokens_estimate,
+                        provider: provider.clone(),
+                        model: model.clone(),
+                    });
+                }
+                StreamEvent::Error(reason) => error = Some(reason),
+                _ => {}
+            }
+        }
+        if let Some(reason) = error {
+            return Err(reason);
+        }
+        reply.ok_or_else(|| "The provider stopped without completing its reply.".into())
     };
-
-    if let Some(mut cmd) = build_tokio_cli_command(bin) {
-        configure_tokio_cli_env(&mut cmd, &req.env_vars);
-        cmd.current_dir(&req.cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        match bin {
-            "claude" => {
-                cmd.args(["-p", "--output-format", "text"]);
-                if req.strict_mcp {
-                    cmd.arg("--strict-mcp-config");
-                }
-                if !req.inherit_cli {
-                    cmd.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
-                }
-                apply_tokio_model_and_effort(&mut cmd, "claude", &req.model, &req.effort);
-                cmd.args(["--", &req.prompt]);
-            }
-            "agy" => {
-                cmd.args([
-                    format!("--print={}", req.prompt),
-                    "--output-format".into(),
-                    "text".into(),
-                ]);
-                apply_tokio_model_and_effort(&mut cmd, "agy", &req.model, &req.effort);
-            }
-            "codex" => {
-                cmd.args(["exec", "--skip-git-repo-check"]);
-                if !req.inherit_cli {
-                    cmd.args(["-c", "features.apps=false"]);
-                }
-                apply_tokio_model_and_effort(&mut cmd, "codex", &req.model, &req.effort);
-                cmd.args(["--", &req.prompt]);
-            }
-            _ => {}
+    let execute = run_prompt_stream(request, masker, tx, cancel_rx);
+    let work = async { tokio::join!(execute, collect).1 };
+    tokio::pin!(work);
+    match tokio::time::timeout(Duration::from_secs(60), &mut work).await {
+        Ok(result) => result,
+        Err(_) => {
+            let _ = cancel.send(true);
+            let _ = tokio::time::timeout(Duration::from_secs(3), &mut work).await;
+            Err("The provider did not complete the request within 60 seconds.".into())
         }
-
-        if let Ok(mut child) = cmd.spawn() {
-            let child_pid = child.id().unwrap_or(0);
-            let stdout = child.stdout.take();
-            let read_fut = async move {
-                if let Some(mut out) = stdout {
-                    use tokio::io::AsyncReadExt;
-                    let mut buf = Vec::new();
-                    let _ = out.read_to_end(&mut buf).await;
-                    buf
-                } else {
-                    Vec::new()
-                }
-            };
-            let wait_fut = async {
-                let (buf, st) = tokio::join!(read_fut, child.wait());
-                (buf, st)
-            };
-            match tokio::time::timeout(Duration::from_secs(60), wait_fut).await {
-                Ok((buf, Ok(status))) if status.success() => {
-                    let text = String::from_utf8_lossy(&buf).trim().to_string();
-                    if !text.is_empty() {
-                        let tokens = ((req.prompt.len() + text.len()) / 4).max(32) as i64;
-                        return AdapterRunResponse {
-                            text,
-                            tokens_estimate: tokens,
-                            provider: req.provider.clone(),
-                            model: req.model.clone(),
-                        };
-                    }
-                }
-                Ok(_) => {}
-                Err(_) => {
-                    if child_pid != 0 {
-                        kill_process_tree_by_pid_async(child_pid).await;
-                    }
-                    let _ = child.kill().await;
-                    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-                }
-            }
-        }
-    }
-
-    // Graceful local workbench response when CLI isn't signed in or offline
-    let fallback = format!(
-        "[{} | {} | {}] Ready in {}. Sign in with `claude login`, `agy login`, or `codex login` (or configure a local Ollama endpoint in Settings -> Providers) to run live model inference.\n\nCaptured prompt: {}",
-        req.gear,
-        req.model,
-        req.shield_mode,
-        req.cwd.file_name().and_then(|s| s.to_str()).unwrap_or("workspace"),
-        req.prompt
-    );
-    let tokens = ((req.prompt.len() + fallback.len()) / 4).max(32) as i64;
-    AdapterRunResponse {
-        text: fallback,
-        tokens_estimate: tokens,
-        provider: req.provider.clone(),
-        model: req.model.clone(),
     }
 }
 
@@ -1962,6 +2079,69 @@ pub fn run_doctor(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn local_stream_requires_text_and_a_successful_end_marker() {
+        let _mode = override_test_adapter_mode(false);
+        let delta = "data: {\"choices\":[{\"delta\":{\"content\":\"café\"}}]}\n";
+        for (body, succeeds) in [
+            (format!("{delta}data: [DONE]"), true),
+            (
+                format!("{delta}data: {{\"choices\":[{{\"finish_reason\":\"stop\"}}]}}\n"),
+                true,
+            ),
+            ("data: [DONE]\n".into(), false),
+            (delta.to_string(), false),
+            (
+                format!("{delta}data: {{\"choices\":[{{\"finish_reason\":\"length\"}}]}}\n"),
+                false,
+            ),
+            (format!("{delta}data: invalid\ndata: [DONE]\n"), false),
+            (
+                format!("{delta}data: {{\"error\":\"private\"}}\ndata: [DONE]\n"),
+                false,
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let app = axum::Router::new().route(
+                "/v1/chat/completions",
+                axum::routing::post(move || async move { body }),
+            );
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let (tx, mut rx) = mpsc::channel(8);
+            let (_cancel, cancel_rx) = watch::channel(false);
+            let req = StreamRunRequest {
+                base: AdapterRunRequest {
+                    provider: "local".into(),
+                    model: "local:fixture".into(),
+                    effort: "medium".into(),
+                    gear: "Quick".into(),
+                    shield_mode: "Balanced".into(),
+                    prompt: "Reply".into(),
+                    cwd: std::env::temp_dir(),
+                    connections: Ok(Default::default()),
+                    env_vars: vec![],
+                },
+                session_id: None,
+                state_dir: std::env::temp_dir(),
+                local_endpoint_url: Some(endpoint),
+            };
+            run_prompt_stream(req, SecretMasker::new(), tx, cancel_rx).await;
+            server.abort();
+            let mut last = None;
+            while let Some(event) = rx.recv().await {
+                last = Some(event);
+            }
+            match last {
+                Some(StreamEvent::Done { final_text, .. }) if succeeds => {
+                    assert_eq!(final_text, "café")
+                }
+                Some(StreamEvent::Error(error)) if !succeeds => assert!(!error.contains("private")),
+                event => panic!("Unexpected local stream result {event:?}"),
+            }
+        }
+    }
+
     #[test]
     fn resolve_bin_path_works_without_spawning() {
         assert!(resolve_bin_path("git").is_some());
@@ -1972,7 +2152,9 @@ mod tests {
     fn ssrf_guard_allows_only_loopback_and_agy_home_copies_safely() {
         assert!(is_safe_local_endpoint_url("http://127.0.0.1:11434"));
         assert!(is_safe_local_endpoint_url("http://localhost:1234"));
-        assert!(!is_safe_local_endpoint_url("http://169.254.169.254/latest/meta-data"));
+        assert!(!is_safe_local_endpoint_url(
+            "http://169.254.169.254/latest/meta-data"
+        ));
         assert!(!is_safe_local_endpoint_url("https://example.com"));
         assert!(!is_safe_local_endpoint_url("file:///etc/passwd"));
 
@@ -1989,7 +2171,11 @@ mod tests {
 
         let prepared = prepare_agy_home(&state, Some(&fake_home), true).unwrap();
         assert!(prepared.join(".gemini/config/settings.json").exists());
-        assert!(prepared.join(".gemini/config/plugins/demo/plugin.json").exists());
+        assert!(
+            prepared
+                .join(".gemini/config/plugins/demo/plugin.json")
+                .exists()
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -2023,7 +2209,11 @@ mod tests {
             &mut agy_evs,
         );
         assert!(agy_emitted);
-        assert!(agy_evs.iter().any(|e| matches!(e, StreamEvent::Delta(s) if s == "VECTOCODE_LIVE_OK")));
+        assert!(
+            agy_evs
+                .iter()
+                .any(|e| matches!(e, StreamEvent::Delta(s) if s == "VECTOCODE_LIVE_OK"))
+        );
 
         // Codex item.completed agent_message
         let mut cdx_emitted = false;
@@ -2067,9 +2257,15 @@ mod tests {
 
     #[test]
     fn parses_live_cli_models_and_strips_prefixes() {
-        assert_eq!(strip_provider_prefix("agy:claude-opus-5-5-high"), "claude-opus-5-5-high");
+        assert_eq!(
+            strip_provider_prefix("agy:claude-opus-5-5-high"),
+            "claude-opus-5-5-high"
+        );
         assert_eq!(strip_provider_prefix("codex:gpt-6.1-sol"), "gpt-6.1-sol");
-        assert_eq!(strip_provider_prefix("ollama:qwen2.5-coder:7b"), "qwen2.5-coder:7b");
+        assert_eq!(
+            strip_provider_prefix("ollama:qwen2.5-coder:7b"),
+            "qwen2.5-coder:7b"
+        );
         assert_eq!(strip_provider_prefix("claude-opus-5-5"), "claude-opus-5-5");
 
         let agy_raw = "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n";
@@ -2100,20 +2296,32 @@ mod tests {
     #[test]
     fn cli_env_injects_vectocode_api_url_and_strips_vendor_keys() {
         let mut cmd = tokio::process::Command::new("git");
-        configure_tokio_cli_env(&mut cmd, &[("CUSTOM_VAR".into(), "ok".into())]);
+        configure_tokio_cli_env(
+            &mut cmd,
+            &[
+                ("CUSTOM_VAR".into(), "ok".into()),
+                ("ANTHROPIC_API_KEY".into(), "fixture".into()),
+                ("OPENAI_API_KEY".into(), "fixture".into()),
+            ],
+        );
         let envs: std::collections::HashMap<String, Option<String>> = cmd
             .as_std()
             .get_envs()
-            .map(|(k, v)| (
-                k.to_string_lossy().into_owned(),
-                v.map(|val| val.to_string_lossy().into_owned()),
-            ))
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|val| val.to_string_lossy().into_owned()),
+                )
+            })
             .collect();
         assert_eq!(
             envs.get("VECTOCODE_API_URL").and_then(|v| v.as_deref()),
             Some(vectocode_api_url().as_str())
         );
-        assert_eq!(envs.get("CUSTOM_VAR").and_then(|v| v.as_deref()), Some("ok"));
+        assert_eq!(
+            envs.get("CUSTOM_VAR").and_then(|v| v.as_deref()),
+            Some("ok")
+        );
         assert_eq!(envs.get("ANTHROPIC_API_KEY"), Some(&None));
     }
 }

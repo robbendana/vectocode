@@ -1,10 +1,10 @@
 import { esc, icon, $ } from "./dom";
-import { state, emit, on, persist, toast } from "./state";
-import { get, post, patch, del, q, tryGet, ApiError } from "./api";
+import { state, on, toast, activeProject, inProject, missingWorktree } from "./state";
+import { get, post, patch, del, q, ApiError } from "./api";
 import { acts } from "./actions";
 import { effectiveByKey } from "./settings-store";
-import { createThread, registerRun, refreshMessages, loadThreads, loadWork, selectProject } from "./data";
-import { confirmBox } from "./overlays";
+import { loadThreads, openThread } from "./data";
+import { askText, confirmBox } from "./overlays";
 import type { Schedule } from "./types";
 
 type Freq = "hourly" | "daily" | "weekdays" | "weekly";
@@ -89,8 +89,17 @@ const LOOP_PRESETS = [
   { val: "1h", label: "Every hour" },
 ];
 
-let items: Schedule[] = [];
-let loops: { id?: string; interval: string; task: string; at: number }[] = [];
+type SavedTask = Schedule & { projectId: string; kind: string; intervalSecs: number };
+type Timer = { nextRunAt: string; remaining: number; model: string };
+type Activity = { timer?: Timer; history: { id: string; threadId: string; startedAt: number; status: string; model: string }[] };
+type ActionReply = { timer?: Timer; owner?: string; run?: { id: string; threadId: string } };
+let items: SavedTask[] = [];
+let activity: Record<string, Activity> = {};
+let loadError = "";
+let loadEpoch = 0;
+let focusOnLoad = "";
+const owners = new Map<string, string>();
+const pending = new Set<string>();
 let showForm = true;
 let loopInterval = "5m";
 let loopTaskDraft = "";
@@ -205,7 +214,38 @@ function minuteOptionsHtml(selected: number): string {
   return opts.map((m) => `<option value="${m}" ${selected === m ? "selected" : ""}>:${String(m).padStart(2, "0")}</option>`).join("");
 }
 
+function frequency(task: SavedTask): string {
+  if (task.kind !== "loop") return cronWords(task.cron) + " · " + task.cronTz;
+  const n = task.intervalSecs;
+  return n % 3600 === 0 ? `Every ${n / 3600} h` : n % 60 === 0 ? `Every ${n / 60} min` : `Every ${n} s`;
+}
+
+function savedRow(task: SavedTask): string {
+  const id = esc(task.id);
+  const { timer, history } = activity[task.id] ?? { history: [] };
+  const running = history[0]?.status === "running";
+  const status = timer ? (running ? "Working" : "Timer on") : (running ? "Working" : "Paused");
+  const next = timer && timer.remaining > 0 ? `Next ${new Date(timer.nextRunAt).toLocaleString()} · ${timer.remaining} left · ${timer.model}` : "";
+  const disabled = state.demo || pending.has(task.id);
+  return `<div class="sched-row" data-schedule="${id}" style="flex-wrap:wrap">
+    <div class="sched-main" style="flex:1 1 220px">
+      <div class="sched-title-row"><span class="dot6 ${timer || running ? "green" : "dim"}" aria-hidden="true"></span>
+        <span class="ell" style="font-weight:500">${esc(task.name)}</span><span class="badge ${timer || running ? "green" : "dim"}">${status}</span></div>
+      <div class="sched-meta">${esc(frequency(task))} · ${esc(task.worktree || "main")} · ${id}</div>
+      ${next ? `<div class="sched-meta">${esc(next)}</div>` : ""}
+      <div class="wc-s" style="overflow-wrap:anywhere">${esc(task.prompt)}</div>
+      ${history.length ? `<details class="sch-history" data-id="${id}"><summary>History · ${task.runCount ?? history.length} runs · ${esc(history[0].status)}</summary>
+        ${history.map((entry) => `<button class="btn-ghost btn-sm" data-act="sch-result" data-id="${esc(entry.threadId)}">${esc(new Date(entry.startedAt).toLocaleString())} · ${esc(entry.model)} · ${esc(entry.status)}</button>`).join("")}</details>` : ""}
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn-sec btn-sm" data-act="sch-run" data-id="${id}" ${disabled || timer || running ? "disabled" : ""}>Run now</button>
+      <button type="button" class="btn-sec btn-sm" data-act="sch-toggle" data-id="${id}" aria-pressed="${!!timer}" ${disabled || (running && !timer) ? "disabled" : ""}>${timer ? "Pause" : "Start timer"}</button>
+      <button type="button" class="x-btn" data-act="sch-del" data-id="${id}" aria-label="Delete ${esc(task.name)}" title="Delete" ${disabled ? "disabled" : ""}>${icon("trash", 13)}</button>
+    </div></div>`;
+}
+
 export function renderSchedules(page: HTMLElement): void {
+  const openHistory = new Set(Array.from(page.querySelectorAll<HTMLDetailsElement>("details.sch-history[open]"), (f) => f.dataset.id));
   const defaultTz = (effectiveByKey("cronTz") as string) || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const tz = draft.tz || defaultTz;
   const activeDays = new Set(activeDaysForUi());
@@ -258,7 +298,7 @@ export function renderSchedules(page: HTMLElement): void {
   page.innerHTML = `<div class="page-col">
     <div class="view-sticky-head">
       <div class="view-head-row">
-        <div class="page-h"><h1>Schedules</h1><p>Pick a ready-made routine or build your own timer. Every task runs in a safe copy and starts paused.</p></div>
+        <div class="page-h"><h1>Schedules</h1><p>${esc(activeProject()?.name ?? "General chat")} · ${esc(state.worktree || "main")}. Saved tasks start paused. Timers use a local model while this window stays open.${state.demo ? " Runs are unavailable in the demo." : ""}</p></div>
         <div class="btn-row"><span class="sched-meta">${esc(tz)}</span><button class="btn-cta btn-sm" data-act="sch-new">${showForm ? "Hide builder" : "New schedule"}</button></div>
       </div>
     </div>
@@ -291,7 +331,7 @@ export function renderSchedules(page: HTMLElement): void {
             <div class="btn-row" style="gap:8px;align-items:center">
               ${draft.freq !== "hourly" ? `<select class="field" id="sch-hour" aria-label="Hour" style="width:104px">${hourOptionsHtml(draft.hour)}</select>` : ""}
               <select class="field" id="sch-min" aria-label="Minute" style="width:84px">${minuteOptionsHtml(draft.minute)}</select>
-              <span class="s" id="sch-preview" data-testid="schedule-preview">Runs <strong>${esc(cronWords(draft.cron))}</strong> (${esc(tz)})</span>
+              <span class="s" id="sch-preview" data-testid="schedule-preview">Schedule · <strong>${esc(cronWords(draft.cron))}</strong> (${esc(tz)})</span>
             </div>
           </div>
 
@@ -300,7 +340,7 @@ export function renderSchedules(page: HTMLElement): void {
             <div class="form-grid" style="margin-top:8px">
               <div class="field-grp"><label class="field-lbl" for="sch-cron">Cron expression</label><input class="field mono" id="sch-cron" placeholder="0 9 * * 1-5" aria-label="Cron expression" value="${esc(draft.cron)}"></div>
               <div class="field-grp"><label class="field-lbl" for="sch-tz">Time zone</label><input class="field mono" id="sch-tz" aria-label="Time zone" value="${esc(tz)}"></div>
-              <div class="field-grp"><label class="field-lbl" for="sch-max">Run limit</label><input class="field" id="sch-max" type="number" min="1" value="${esc(draft.maxIterations)}" aria-label="Run limit" title="Run limit"></div>
+              <div class="field-grp"><label class="field-lbl" for="sch-max">Run limit</label><input class="field" id="sch-max" type="number" min="1" max="100" value="${esc(draft.maxIterations)}" aria-label="Run limit" title="Run limit"></div>
             </div>
           </details>
 
@@ -311,35 +351,28 @@ export function renderSchedules(page: HTMLElement): void {
 
     <div>
       <div class="set-group-title"><span>Saved schedules</span>${items.length ? `<span class="mono" style="opacity:.7"> · ${items.length}</span>` : ""}</div>
-      <div class="hline-card">${items.map((s) => `<div class="sched-row">
-        <div class="sched-main">
-          <div class="sched-title-row"><span class="dot6 ${s.enabled ? "green" : "dim"}" aria-hidden="true"></span><span class="ell" style="font-weight:500">${esc(s.name)}</span><span class="badge ${s.enabled ? "green" : "dim"}">${s.enabled ? "Active" : "Paused"}</span></div>
-          <div class="sched-meta" title="Schedule expression: ${esc(s.cron)}">${esc(cronWords(s.cron))} · ${esc(s.cronTz)}</div>
-          <div class="wc-s ell">${esc(s.prompt)}</div>
-        </div>
-        <div class="btn-row">
-          <button type="button" class="btn-sec btn-sm" data-act="sch-run" data-id="${esc(s.id)}">Run now</button>
-          <button type="button" class="btn-sec btn-sm" data-act="sch-toggle" data-id="${esc(s.id)}" aria-pressed="${s.enabled}">${s.enabled ? "Pause" : "Resume"}</button>
-          <button type="button" class="x-btn" data-act="sch-del" data-id="${esc(s.id)}" aria-label="Delete ${esc(s.name)}" title="Delete">${icon("trash", 13)}</button>
-        </div></div>`).join("") || '<div class="sched-row"><div class="wc-s">No saved schedules yet. Pick a starter template above to create one in seconds.</div></div>'}</div>
+      <div class="hline-card">${loadError
+        ? `<div class="sched-row" role="alert">${esc(loadError)}<button class="btn-sec btn-sm" data-act="sch-retry">Retry</button></div>`
+        : items.filter((t) => inProject(t.projectId)).map(savedRow).join("") || '<div class="sched-row"><div class="wc-s">No schedules saved for this project.</div></div>'}</div>
     </div>
 
     <div>
-      <div class="set-group-title">Quick repeaters (while VectoCode is open)</div>
+      <div class="set-group-title">Repeating tasks · up to 20 runs per timer</div>
       <div class="hline-card"><div class="hrow stack">
         <div class="chip-row">${loopChips}</div>
         <div class="btn-row" style="width:100%">
           <input class="field mono" id="loop-int" placeholder="5m" aria-label="Interval" value="${esc(loopInterval)}" style="width:84px">
           <input class="field" id="loop-task" placeholder="What should it check each time?" aria-label="Loop task" value="${esc(loopTaskDraft)}" style="flex:1;min-width:160px">
-          <button class="btn-sec btn-sm" data-act="loop-add">Start repeater</button>
+          <button class="btn-sec btn-sm" data-act="loop-add">Save paused task</button>
         </div>
       </div>
-      ${loops.map((l) => `<div class="sched-row"><div class="sched-title-row">${icon("clock", 13)}<span class="mono">Every ${esc(l.interval)}</span><span class="ell">${esc(l.task)}</span></div><span class="badge blue">Running</span></div>`).join("")}</div>
+      </div>
     </div>
   </div>`;
   Array.from(page.querySelectorAll<HTMLDetailsElement>("details.adv-fold")).forEach((f, idx) => {
     if (openFolds[idx]) f.open = true;
   });
+  page.querySelectorAll<HTMLDetailsElement>("details.sch-history").forEach((d) => { d.open = openHistory.has(d.dataset.id); });
   page.scrollTop = st;
   if (focusSel) {
     const el = page.querySelector<HTMLElement>(focusSel);
@@ -357,60 +390,129 @@ export function renderSchedules(page: HTMLElement): void {
   }
 }
 
+function rerender(): void {
+  const p = document.getElementById("page");
+  if (p && state.view === "schedules") renderSchedules(p);
+}
+
 async function load(): Promise<void> {
-  const r = await tryGet<{ schedules: Schedule[] }>(`/api/schedules${q({ project_id: state.projectId })}`, { schedules: [] });
-  items = r.schedules; rerender();
-}
-function rerender(): void { const p = document.getElementById("page"); if (p && state.view === "schedules") renderSchedules(p); }
-
-function scheduleProjectId(s: Schedule): string | null {
-  const raw = ((s as Schedule & { projectId?: string | null }).projectId ?? "").trim();
-  if (!raw || raw === "default" || (raw === "global" && !state.projects.some((p) => p.id === raw))) {
-    return null;
-  }
-  return raw;
-}
-
-async function runScheduleNow(s: Schedule): Promise<void> {
+  const epoch = ++loadEpoch;
+  const project = state.projectId ?? "default";
   try {
-    const targetProjectId = scheduleProjectId(s);
-    const targetWorktree = (s.worktree || "").trim() || "main";
-    if (state.projectId !== targetProjectId) {
-      await selectProject(targetProjectId);
-    }
-    state.worktree = targetWorktree;
-    persist();
-    const thr = await createThread(s.name);
-    if (!thr) return;
-    state.threadId = thr.id;
-    state.messages = [{ id: "local-" + Date.now(), role: "user", kind: "chat", content: s.prompt, createdAt: new Date().toISOString() }];
-    state.notes = [];
-    state.steers = [];
-    state.runs = [];
-    state.view = "chat";
-    state.busy = true;
-    emit("nav", "threads", "thread", "composer");
-    toast(`Running "${s.name}" now...`);
-    const r = await post<any>(`/api/threads/${thr.id}/runs`, { content: s.prompt, gear: state.gear, model: state.model });
-    if (r?.run) {
-      state.runExpanded[r.run.id] = r.run.status === "running";
-      registerRun({ ...r.run, toolEvents: r.run.toolEvents ?? [], workerEvents: r.run.workerEvents ?? [], outputText: r.run.outputText ?? "" });
-    }
-    if (!r?.run || r.run.status !== "running") {
-      state.busy = false;
-      await refreshMessages();
-      await loadThreads();
-      void loadWork();
-    }
-  } catch (e) {
-    state.busy = false;
-    emit("thread", "composer");
-    toast(e instanceof ApiError && e.status === 0 ? "Starting a task needs the local engine." : (e as Error).message, true);
+    const r = await get<{ schedules: SavedTask[]; activity?: Record<string, Activity> }>(`/api/schedules${q({ project_id: project })}`);
+    if (epoch !== loadEpoch || !inProject(project)) return;
+    items = r.schedules.filter((t) => inProject(t.projectId));
+    activity = r.activity ?? {};
+    loadError = "";
+  } catch {
+    if (epoch !== loadEpoch || !inProject(project)) return;
+    items = []; activity = {}; loadError = "Could not load schedules. Check your connection.";
   }
+  rerender();
+  if (focusOnLoad && state.view === "schedules") {
+    document.querySelector<HTMLElement>(focusOnLoad)?.focus();
+    focusOnLoad = "";
+  }
+}
+
+const actionPath = (id: string) => `/api/schedules/${encodeURIComponent(id)}/action`;
+
+async function pollTimer(task: SavedTask, owner: string): Promise<void> {
+  if (owners.get(task.id) !== owner) return;
+  try {
+    const r = await post<ActionReply>(actionPath(task.id), { action: "poll", owner });
+    if (owners.get(task.id) !== owner) return;
+    if (r.run) {
+      toast(`Started “${task.name}” in ${task.worktree || "main"}. Open History for the result.`);
+      void loadThreads();
+    }
+    if (r.timer) {
+      const untilNext = new Date(r.timer.nextRunAt).getTime() - Date.now();
+      window.setTimeout(() => void pollTimer(task, owner), Math.min(15000, Math.max(1000, untilNext)));
+    } else {
+      owners.delete(task.id);
+      toast(`“${task.name}” reached its run limit. The timer stopped.`);
+    }
+    if (state.view === "schedules" && inProject(task.projectId)) void load();
+  } catch (error) {
+    if (owners.get(task.id) !== owner) return;
+    owners.delete(task.id);
+    toast(`Timer stopped for “${task.name}”. ${(error as Error).message}`, true);
+    if (state.view === "schedules") void load();
+  }
+}
+
+async function launch(task: SavedTask, timer: boolean): Promise<void> {
+  const { projectId, worktree, model, shield } = state;
+  if (!inProject(task.projectId) || state.demo || pending.has(task.id)) return;
+  const current = () => state.view === "schedules" && state.projectId === projectId && state.worktree === worktree;
+  const selected = timer && !/^(local|ollama):.+/i.test(model)
+    ? await askText("Local model for this timer", "local:model or ollama:model", { okLabel: "Review timer" })
+    : model;
+  if (!selected || !current()) return;
+  if (timer && !/^(local|ollama):.+/i.test(selected)) { toast("Use a local model such as local:model.", true); return; }
+  const scope = `${activeProject()?.name ?? "General chat"} · ${task.worktree || "main"} · ${selected} · ${timer ? "Plan" : shield}`;
+  const detail = timer
+    ? `${frequency(task)}, up to ${task.maxIterations} times. Closing or reloading this window stops future runs. A run already started can finish.`
+    : "Runs once in a new chat. Your selected provider may charge for usage.";
+  if (!await confirmBox(`${timer ? "Start timer for" : "Run"} “${task.name}”?`, `${scope}. ${task.prompt} ${detail}`, timer ? "Start timer" : "Run now") || !current()) return;
+  pending.add(task.id); rerender();
+  try {
+    const r = await post<ActionReply>(actionPath(task.id), {
+      action: timer ? "start" : "run", expected: task, model: selected, shield, confirmed: true,
+    });
+    if (timer && r.owner && r.timer) {
+      owners.set(task.id, r.owner);
+      const owner = r.owner;
+      window.setTimeout(() => void pollTimer(task, owner), 1000);
+      toast(`Timer started. Next run ${new Date(r.timer.nextRunAt).toLocaleString()}.`);
+    } else if (!timer && r.run?.threadId) {
+      await loadThreads();
+      if (current() && state.threads.some((t) => t.id === r.run?.threadId && inProject(t.projectId))) await openThread(r.run.threadId);
+    } else {
+      toast("Could not confirm the task. Check History before retrying.", true);
+    }
+  } catch (error) { toast((error as Error).message, true); }
+  finally {
+    pending.delete(task.id);
+    if (state.view === "schedules") await load();
+  }
+}
+
+export function openScheduleSection(section?: string, data?: SavedTask): void {
+  if (section === "create") { showForm = true; rerender(); }
+  if (section === "resume" && data?.id) { void launch(data, true); return; }
+  const field = section === "create" ? "#sch-name" : section === "loop" ? "#loop-int"
+    : data?.id ? '[data-act="sch-toggle"][data-id="' + CSS.escape(data.id) + '"]' : '[data-act="sch-toggle"]';
+  const target = document.querySelector<HTMLElement>(field);
+  focusOnLoad = target ? "" : field;
+  target?.focus();
 }
 
 export function initSchedules(): void {
-  on("nav", () => { if (state.view === "schedules") void load(); });
+  on("nav", () => {
+    focusOnLoad = "";
+    if (state.view === "schedules") void load();
+  });
+  on("project-reset", () => {
+    items = []; activity = {}; loadError = ""; ++loadEpoch;
+    loopTaskDraft = ""; loopInterval = "5m"; draft.tz = "";
+    applyTemplate(STARTERS[0]);
+  });
+  window.addEventListener("pagehide", () => {
+    for (const [id, owner] of owners) {
+      void fetch(actionPath(id), { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "stop", owner }) }).catch(() => {});
+    }
+    owners.clear();
+  });
+  acts["sch-retry"] = load;
+  acts["sch-result"] = async (b) => {
+    const id = b.dataset.id;
+    await loadThreads();
+    if (state.view !== "schedules") return;
+    if (id && state.threads.some((t) => t.id === id && !t.archived && inProject(t.projectId))) await openThread(id);
+    else toast("This chat is no longer available in this project.", true);
+  };
   acts["sch-new"] = () => {
     syncDraftFromInputs();
     showForm = !showForm;
@@ -456,39 +558,47 @@ export function initSchedules(): void {
     const defaultTz = (effectiveByKey("cronTz") as string) || "UTC";
     const tz = ($<HTMLInputElement>("#sch-tz")?.value ?? draft.tz ?? defaultTz).trim() || "UTC";
     const prompt = ($<HTMLTextAreaElement>("#sch-prompt")?.value ?? draft.prompt).trim();
-    const maxIter = Number($<HTMLInputElement>("#sch-max")?.value ?? draft.maxIterations) || 10;
+    const maxIter = Number($<HTMLInputElement>("#sch-max")?.value ?? draft.maxIterations);
+    if (!Number.isInteger(maxIter) || maxIter < 1 || maxIter > 100) { toast("Choose a run limit from 1 to 100.", true); return; }
+    if (missingWorktree()) { toast("Choose an available worktree first.", true); return; }
     if (!name || !cron || !prompt) { toast("Add a name, schedule time, and task description.", true); return; }
     if (cron.split(/\s+/).length !== 5) { toast("Custom schedule needs 5 parts, like 0 9 * * 1-5.", true); return; }
-    const projectId = state.projectId && state.projectId !== "default" ? state.projectId : "";
+    const projectId = state.projectId ?? "default";
+    const worktree = state.worktree || "main";
     try {
-      await post("/api/schedules", { projectId, name, cron, cronTz: tz, prompt, enabled: false, maxIterations: maxIter });
+      await post("/api/schedules", { projectId, worktree, name, cron, cronTz: tz, prompt, enabled: false, maxIterations: maxIter });
+      if (!inProject(projectId) || state.worktree !== worktree) return;
       showForm = false;
-      toast("Schedule saved (paused). Click Resume whenever you want it active.");
+      toast("Schedule saved. Start a timer or run it once.");
       await load();
     } catch (e) {
       toast(e instanceof ApiError && e.status === 0 ? "Schedules need the local engine, which is not running." : (e as Error).message, true);
     }
   };
   acts["sch-run"] = async (b) => {
-    const s = items.find((x) => x.id === b.dataset.id);
-    if (!s) return;
-    await runScheduleNow(s);
+    const task = items.find((x) => x.id === b.dataset.id);
+    if (task) await launch(task, false);
   };
   acts["sch-toggle"] = async (b) => {
-    const cur = items.find((x) => x.id === b.dataset.id);
-    const nextEnabled = cur ? !cur.enabled : b.getAttribute("aria-pressed") !== "true";
+    const task = items.find((x) => x.id === b.dataset.id);
+    if (!task || !inProject(task.projectId)) return;
+    if (!activity[task.id]?.timer) return launch(task, true);
+    owners.delete(task.id);
     try {
-      await patch(`/api/schedules/${b.dataset.id}`, { enabled: nextEnabled });
-      toast(nextEnabled ? "Schedule resumed." : "Schedule paused.");
-      await load();
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
+      await patch(`/api/schedules/${task.id}`, { enabled: false });
+      toast("Timer paused. A run already started can finish.");
+    } catch (error) { toast((error as Error).message, true); }
+    await load();
   };
   acts["sch-del"] = async (b) => {
-    if (!(await confirmBox("Delete schedule?", "It will stop and be removed.", "Delete"))) return;
-    try { await del(`/api/schedules/${b.dataset.id}`); await load(); }
-    catch (e) { toast((e as Error).message, true); }
+    const task = items.find((x) => x.id === b.dataset.id);
+    if (!task || !inProject(task.projectId)) return;
+    if (!await confirmBox(`Delete “${task.name}”?`, `This removes the saved timer for ${task.worktree || "main"}. Existing chats stay available.`, "Delete")) return;
+    if (!inProject(task.projectId)) return;
+    try {
+      await del(`/api/schedules/${task.id}`);
+      owners.delete(task.id); await load();
+    } catch (e) { toast((e as Error).message, true); }
   };
   acts["loop-preset"] = (b) => {
     loopTaskDraft = $<HTMLInputElement>("#loop-task")?.value ?? loopTaskDraft;
@@ -501,6 +611,8 @@ export function initSchedules(): void {
     loopInterval = i || loopInterval;
     loopTaskDraft = t;
     if (!i || !t) { toast("Pick how often to repeat and describe what to check.", true); return; }
+    if (missingWorktree()) { toast("Choose an available worktree first.", true); return; }
+    const { projectId, worktree } = state;
     try {
       const r = await post<any>("/api/commands/execute", {
         input: `/loop ${i} ${t}`,
@@ -508,20 +620,14 @@ export function initSchedules(): void {
         threadId: state.threadId ?? null,
         worktree: state.worktree || "main",
       });
-      if (r?.ok === false) {
-        toast(r.message || "Could not start repeater.", true);
+      if (!r?.ok || !r?.data?.id || r.data.enabled !== false) {
+        toast("Could not confirm a paused task. Check the saved schedules before retrying.", true);
         return;
       }
-      const created = r?.data;
-      loops.push({
-        id: typeof created?.id === "string" ? created.id : undefined,
-        interval: i,
-        task: t,
-        at: Date.now(),
-      });
-      loopTaskDraft = "";
-      toast(r?.message || `Started repeater every ${i}.`);
-      rerender();
+      if (projectId !== state.projectId || worktree !== state.worktree) return;
+      if (loopTaskDraft === t) loopTaskDraft = "";
+      toast(r.message);
+      await load();
     } catch (e) {
       toast(
         e instanceof ApiError && e.status === 0
@@ -552,20 +658,22 @@ export function initSchedules(): void {
   document.addEventListener("input", (e) => {
     if (state.view !== "schedules") return;
     const t = e.target as HTMLInputElement;
-    if (t.id === "sch-cron") {
+    if (t.id === "sch-name") draft.name = t.value;
+    else if (t.id === "sch-prompt") draft.prompt = t.value;
+    else if (t.id === "sch-max" && Number.isInteger(Number(t.value))) draft.maxIterations = Number(t.value);
+    else if (t.id === "sch-cron") {
       draft.cron = t.value;
       const prev = document.getElementById("sch-preview");
       const tz = ($<HTMLInputElement>("#sch-tz")?.value ?? draft.tz) || (effectiveByKey("cronTz") as string) || "UTC";
-      if (prev) prev.innerHTML = `Runs <strong>${esc(cronWords(draft.cron))}</strong> (${esc(tz)})`;
+      if (prev) prev.innerHTML = `Schedule · <strong>${esc(cronWords(draft.cron))}</strong> (${esc(tz)})`;
     } else if (t.id === "sch-tz") {
       draft.tz = t.value;
       const prev = document.getElementById("sch-preview");
-      if (prev) prev.innerHTML = `Runs <strong>${esc(cronWords(draft.cron))}</strong> (${esc(draft.tz || "UTC")})`;
+      if (prev) prev.innerHTML = `Schedule · <strong>${esc(cronWords(draft.cron))}</strong> (${esc(draft.tz || "UTC")})`;
     } else if (t.id === "loop-int") {
       loopInterval = t.value;
     } else if (t.id === "loop-task") {
       loopTaskDraft = t.value;
     }
   });
-  void get;
 }

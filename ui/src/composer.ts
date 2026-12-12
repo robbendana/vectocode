@@ -1,34 +1,60 @@
-import { esc, icon, $, fuzzy, fmtTokens } from "./dom";
-import { state, emit, persist, on, toast, activeThread, activeProject } from "./state";
-import { get, post, del, q, ApiError } from "./api";
+import { esc, icon, $, fuzzy } from "./dom";
+import { renderContextButton } from "./chat-context";
+import { state, emit, persist, on, toast, activeThread, activeProject, selectedWorktree, missingWorktree, inProject } from "./state";
+import { get, post, q, ApiError } from "./api";
 import { acts } from "./actions";
 import {
-  createThread, openThread, refreshThread, refreshMessages, setGear, loadThreads, loadWorktrees, selectProject, newChat, patchThread, loadWork, registerRun,
+  createThread, openThread, refreshThread, refreshMessages, loadThreads, loadWorktrees, selectProject, patchThread, loadWork, registerRun, chatDefaultsPending,
 } from "./data";
-import type { Gear, Shield, CommandItem } from "./types";
-import { openShortcuts, openAddProject, askText, openPalette } from "./overlays";
+import type { Shield, CommandItem } from "./types";
+import { openShortcuts, openAddProject, askText, openPalette, confirmBox, openCommandResult } from "./overlays";
 import { pickFiles } from "./native";
-import { compactNow } from "./panels";
-import { toggleMic } from "./mic";
+import { openWorkItem, showPanel } from "./panels";
+import { openScheduleSection } from "./schedules-view";
+import { stopMic, toggleMic } from "./mic";
+import { acceptSpokenRequest, checkDictatedDraft, markDictatedDraft, spokenRequest, stopReading } from "./duet";
 import { renderDraftBar } from "./review";
-import { afterVoiceCommand } from "./voice";
-import { effectiveByKey } from "./settings-store";
+import { abandonVoiceStart, afterVoiceCommand, haltVoiceInput, voiceRequestEpoch } from "./voice";
+import { effectiveByKey, loadSettings } from "./settings-store";
 import { expandStatusLine } from "./settings-view";
+import { draftReload } from "./draft-reload";
+import { consumeOptions, modeFor, modeOptions, validGear } from "./modes";
+import { previewFleet, showWorkingModes } from "./fleet";
+import { openRunPlan } from "./verification";
+import { prepareMediaSend } from "./media-share";
 
-const GEARS: { id: Gear; d: string }[] = [
-  { id: "Quick", d: "Fast direct reply" },
-  { id: "VectoFlow", d: "Step-by-step plan" },
-  { id: "Orchestrator", d: "Plan, build & verify" },
-  { id: "VectoHive", d: "Team of helpers" },
+type ModeOption<T> = { id: T; label: string; glyph: string; d: string; note?: string };
+const SHIELDS: ModeOption<Shield>[] = [
+  { id: "Guarded", label: "Careful", glyph: "lock", d: "Ask before edits and commands." },
+  { id: "Balanced", label: "Balanced", glyph: "shield", note: "Recommended", d: "Allow edits. Ask before risky or external steps." },
+  { id: "Full Auto", label: "Full Auto", glyph: "automatic", note: "YOLO", d: "Run tools and make changes without asking." },
+  { id: "Plan", label: "Plan only", glyph: "plan", d: "Inspect files and draft a plan without edits." },
 ];
-const SHIELDS: { id: Shield; label: string; d: string }[] = [
-  { id: "Guarded", label: "Careful", d: "Ask before changes" },
-  { id: "Balanced", label: "Balanced", d: "Recommended" },
-  { id: "Full Auto", label: "Full Auto", d: "YOLO — run without asking" },
-  { id: "Plan", label: "Plan only", d: "Read-only plan to review" },
-];
+
+function renderModeMenu(kind: "shield", choices: ModeOption<string>[], selected: string): void {
+  const menu = $(`#menu-${kind}`, el)!;
+  const trigger = $(`#${kind}-btn`, el)!;
+  // Background refreshes must not replace a focused option.
+  if (menu.dataset.current === selected) return;
+  const current = choices.find(c => c.id === selected);
+  const title = "Safety Shield";
+  menu.dataset.current = selected;
+  trigger.dataset[kind] = selected;
+  trigger.setAttribute("aria-controls", menu.id);
+  trigger.setAttribute("aria-describedby", `${kind}-label`);
+  trigger.innerHTML = `${icon(current?.glyph ?? "shield", 16, "mode-icon")}<span id="${kind}-label">${esc(current?.label ?? selected)}</span> ${icon("chev", 11, "car")}`;
+  menu.setAttribute("aria-label", title);
+  menu.innerHTML = `<div class="mode-title" aria-hidden="true">${title}</div>` + choices.map(c => {
+    const active = c.id === selected;
+    const attrs = `class="mi ${active ? "cur" : ""}" role="menuitemradio" aria-checked="${active}" data-id="${esc(c.id)}"`;
+    const row = `${icon(c.glyph, 18, "mode-icon")}<span class="mode-copy">
+      <span class="nm">${esc(c.label)}${c.note ? `<small>${esc(c.note)}</small>` : ""}</span>
+      <span class="ds">${esc(c.d)}</span></span>${active ? icon("check", 16, "mode-check") : ""}`;
+    return `<button data-act="pick-shield" ${attrs}>${row}</button>`;
+  }).join("");
+}
+
 export const SHIELD_ORDER = SHIELDS.map((s) => s.id);
-const shieldLabel = (s: Shield): string => SHIELDS.find((x) => x.id === s)?.label ?? s;
 const EFFORTS = ["low", "medium", "high", "max"];
 
 function modelDisplayLabel(id: string): string {
@@ -62,8 +88,98 @@ let menuSel = 0;
 let menuKind: "" | "slash" | "mention" = "";
 let mentionTimer: number | undefined;
 let mentionItems: { kind: string; label: string; value: string }[] = [];
+const draftRoute = () => JSON.stringify([state.projectId, state.threadId, state.worktree]);
+const currentDraft = () => ({
+  text: ta.value, chips: state.chips, start: ta.selectionStart, end: ta.selectionEnd, direction: ta.selectionDirection,
+});
+const savedDrafts = new Map<string, ReturnType<typeof currentDraft>>();
+let displayedDraft = "";
+let draftEpoch = 0;
+let mentionRequest = 0;
+
+function draftSnapshot() {
+  const drafts = new Map(savedDrafts);
+  if (ta.value || state.chips.length) drafts.set(displayedDraft, currentDraft());
+  // Images and transcript snapshots never pass through a reload handoff.
+  for (const [route, draft] of drafts) {
+    const chips = draft.chips.filter(chip => chip.kind !== "media");
+    if (!chips.length && !draft.text) drafts.delete(route);
+    else if (chips.length !== draft.chips.length) drafts.set(route, { ...draft, chips });
+  }
+  return drafts.size ? { demo: state.demo, active: displayedDraft, drafts } : null;
+}
+let previousDrafts: Promise<ReturnType<typeof draftSnapshot>>;
+
+export async function recoverDrafts(): Promise<void> {
+  const previous = await previousDrafts;
+  if (!previous) return;
+  if (previous.demo !== state.demo || !state.live) { previous.drafts.clear(); return; }
+  for (const [route, draft] of previous.drafts) {
+    const [pid, tid] = JSON.parse(route);
+    if (pid && !state.projects.some((p) => p.id === pid && !p.archived)) continue;
+    if (tid && !state.threads.some((t) => t.id === tid && !t.archived)) continue;
+    if (!savedDrafts.has(route)) savedDrafts.set(route, draft);
+  }
+  previous.drafts.clear();
+  // Never replace work typed or selected while the engine was starting.
+  if (ta.value || state.chips.length || state.threadId || state.view !== "chat") {
+    savedDrafts.delete(displayedDraft);
+    return;
+  }
+  const [project, thread, worktree] = JSON.parse(previous.active);
+  if (thread && savedDrafts.has(previous.active) && project === state.projectId &&
+      state.threads.some((t) => t.id === thread && inProject(t.projectId) && (t.worktree || "main") === worktree)) {
+    await openThread(thread);
+  } else if (savedDrafts.has(displayedDraft)) {
+    displayedDraft = "";
+    renderComposer();
+  }
+}
+
+function restoreDraft(): void {
+  const route = draftRoute();
+  if (displayedDraft === route) return;
+  if (displayedDraft && (ta.value || state.chips.length)) {
+    savedDrafts.set(displayedDraft, currentDraft());
+  }
+  if (displayedDraft) stopMic(true);
+  closeMenus(); closeSuggest();
+  const saved = savedDrafts.get(route);
+  savedDrafts.delete(route);
+  displayedDraft = route;
+  draftEpoch++;
+  ta.value = saved?.text ?? "";
+  if (saved) ta.setSelectionRange(saved.start, saved.end, saved.direction);
+  state.chips = saved?.chips ?? [];
+  $("#mode-pill", el)?.classList.toggle("on", ta.value.startsWith("!"));
+  autosize();
+}
 
 export function composerEl(): HTMLElement { return el; }
+
+// Native attachments are references to exact files, not uploads. Browser
+// File.name alone cannot distinguish a dropped file from a project namesake.
+function attachFilePaths(paths: unknown[]): void {
+  if (!paths.length) return;
+  const fullPath = (p: unknown): p is string =>
+    typeof p === "string" && /^(?:\/|[a-z]:[\\/]|\\\\[^\\]+\\)/i.test(p) &&
+    !/[\r\n\0]/.test(p) && !/[\\/]$/.test(p);
+  if (!paths.every(fullPath)) {
+    toast("No files attached. Use + Attach files or @ to choose the exact file.", true);
+    return;
+  }
+  const before = state.chips.length;
+  for (const path of paths) {
+    const value = "@" + path;
+    if (!state.chips.some(c => c.value === value)) {
+      state.chips.push({ kind: "file", label: path.split(/[\\/]/).pop() || path, value });
+    }
+  }
+  const added = state.chips.length - before;
+  if (added) renderComposer();
+  ta.focus();
+  toast(added ? "Attached " + added + (added === 1 ? " file." : " files.") : "Already attached.");
+}
 
 export function buildComposer(): HTMLElement {
   el = document.createElement("div");
@@ -81,6 +197,7 @@ export function buildComposer(): HTMLElement {
         <span class="pf-menu-host"><button class="env-item env-wt mono" id="worktree-btn" data-act="menu" data-menu="worktree" aria-haspopup="menu" aria-expanded="false" aria-label="Choose main folder or safe copy" title="Work in your main folder or a safe copy">${icon("branch", 13)}<span class="ell" id="worktree-label" style="max-width:140px">main</span> ${icon("chev", 10, "car")}</button><div class="menu pop-up env-menu" id="menu-worktree" role="menu" style="bottom:30px;left:0"></div></span>
         <span id="env-chips" class="env-chips"></span>
       </div>
+      <button id="duet-stop" type="button" class="btn-sec btn-sm" data-act="duet-stop" hidden>${icon("speakerOff", 14)} Stop reading</button>
       <div class="prompt-box">
         <div class="mode-pill" id="mode-pill">${icon("term", 12)}<span>! Terminal command · runs in your project folder</span></div>
         <label class="sr" for="prompt">Message</label>
@@ -88,14 +205,14 @@ export function buildComposer(): HTMLElement {
         <div class="prompt-foot">
           <div class="pf-left">
             <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="attach" aria-haspopup="menu" aria-expanded="false" title="Attach files or insert actions" aria-label="Attach or insert">${icon("plus", 14)}</button><div class="menu pop-up" id="menu-attach" role="menu"></div></span>
-            <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="gear" id="gear-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Choose working mode"></button><div class="menu pop-up" id="menu-gear" role="menu"></div></span>
+            <span class="pf-menu-host"><button class="quiet-ctrl" data-act="working-modes" id="gear-btn" aria-controls="rp-body" aria-expanded="false" aria-label="Choose working mode" aria-describedby="gear-label"></button></span>
             <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="model" id="model-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Choose AI model and effort"></button><div class="menu pop-up" id="menu-model" role="menu" style="min-width:236px"></div></span>
           </div>
           <div class="pf-right">
-            <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="shield" id="shield-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Choose Safety Shield"></button><div class="menu pop-up" id="menu-shield" role="menu" style="right:0;left:auto;min-width:254px"></div></span>
-            <button class="ctx-ring" id="ctx-ring" data-act="open-context" aria-label="Chat memory"></button>
+            <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="shield" id="shield-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Choose Safety Shield"></button><div class="menu pop-up" id="menu-shield" role="menu"></div></span>
+            <button class="ctx-ring" id="ctx-ring" data-testid="context-indicator" data-act="open-context" aria-controls="rp-body" aria-label="Chat memory"></button>
             <button class="quiet-ctrl dictate-btn" id="dictate-btn" data-testid="dictate-btn" data-act="dictate" title="Dictate into message" aria-label="Dictate into message">${icon("mic", 14)}</button>
-            <button class="quiet-ctrl mic-btn" id="mic-btn" data-testid="voice-mic" data-voice-live data-act="voice-toggle" title="Live voice" aria-label="Live voice">${icon("wave", 14)}</button>
+            <button class="quiet-ctrl mic-btn" id="mic-btn" data-testid="voice-mic" data-voice-live data-act="voice-toggle" title="Start voice with microphone" aria-label="Start voice with microphone">${icon("wave", 14)}</button>
             <button class="circle-send" id="send-btn" data-act="send" title="Send" aria-label="Send">${icon("up", 14)}</button>
           </div>
         </div>
@@ -104,6 +221,10 @@ export function buildComposer(): HTMLElement {
     </div>
     <div class="status-line mono" id="status-line" aria-live="off"></div>`;
   ta = $<HTMLTextAreaElement>("#prompt", el)!;
+  ta.addEventListener("beforeinput", () => {
+    if (ta.selectionStart === 0 && ta.selectionEnd === ta.value.length) markDictatedDraft("");
+  });
+  previousDrafts = draftReload(draftSnapshot);
   ta.addEventListener("input", onInput);
   ta.addEventListener("keydown", onKey);
   const box = $(".composer-box", el)!;
@@ -113,15 +234,10 @@ export function buildComposer(): HTMLElement {
     e.preventDefault();
     box.classList.remove("drag");
     const files = Array.from(e.dataTransfer?.files ?? []);
-    if (!files.length) return;
-    for (const f of files) {
-      const p = (f as any).path || f.name;
-      if (!state.chips.some((c) => c.value === "@" + p)) state.chips.push({ kind: "file", label: f.name, value: "@" + p });
-    }
-    renderComposer();
-    toast(`Attached ${files.length} file${files.length === 1 ? "" : "s"}.`);
+    attachFilePaths(files.map(f => (f as File & {path?: string}).path));
   });
   for (const t of ["composer", "thread", "projects", "threads", "settings"]) on(t, renderComposer);
+  on("chat-context", () => renderContextButton($("#ctx-ring", el)!));
   on("commands", () => { if (menuKind === "slash") updateMenus(); });
   renderComposer(); renderDraftBar();
   return el;
@@ -129,6 +245,26 @@ export function buildComposer(): HTMLElement {
 
 export function setDraft(v: string): void { ta.value = v; autosize(); updateMenus(); }
 export function focusPrompt(): void { ta?.focus(); }
+
+// A plugin only prepares text. Keep a later edit or an in-progress command intact.
+export function insertPluginDraft(text: string, replaceCommand?: string): boolean {
+  if (!ta || !text?.trim() || displayedDraft !== draftRoute()) {
+    toast("Return to the original chat before inserting the plugin draft.", true);
+    return false;
+  }
+  const current = ta.value.trim();
+  if ((replaceCommand !== undefined && current && current !== replaceCommand) ||
+      (replaceCommand === undefined && (/^[!/]/.test(current) || current === "?"))) {
+    toast("Your draft was kept. Finish the existing command before inserting another prompt.", true);
+    return false;
+  }
+  state.view = "chat";
+  emit("nav", "composer");
+  setDraft(current && replaceCommand === undefined ? ta.value + "\n\n" + text : text);
+  focusPrompt();
+  toast("Draft ready. Review it before sending.");
+  return true;
+}
 
 function autosize(): void { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 220) + "px"; }
 
@@ -138,17 +274,20 @@ let lastChipsHtml = "";
 
 export function renderComposer(): void {
   if (!el) return;
+  restoreDraft();
+  const focused = document.activeElement as HTMLElement | null;
+  const menu = focused?.closest<HTMLElement>("#composer .menu.pop-up.open");
   const t = activeThread();
   const proj = activeProject();
-  const wt = state.worktrees.find((w) => w.name === state.worktree);
+  const wt = selectedWorktree();
   ta.placeholder = t ? `Ask anything${proj ? " about " + proj.name : ""}...` : "Ask anything, type @ to pick a file, or / for quick actions";
   if (state.draft) { ta.value = state.draft; state.draft = ""; autosize(); ta.focus(); updateMenus(); }
 
   const projLabel = $("#project-label", el);
-  if (projLabel) projLabel.textContent = proj?.name ?? "No project";
+  if (projLabel) projLabel.textContent = proj?.name ?? (state.projectId ? "Project unavailable" : "No project");
   const wtLabel = $("#worktree-label", el);
   const rawWt = wt?.branch ?? state.worktree ?? "main";
-  if (wtLabel) wtLabel.textContent = (wt as any)?.isMain || rawWt === "main" ? "main" : `Safe copy · ${rawWt}`;
+  if (wtLabel) wtLabel.textContent = missingWorktree() ? `Unavailable · ${rawWt}` : wt?.isMain || rawWt === "main" ? rawWt : `Safe copy · ${rawWt}`;
 
   const chipsHtml = state.chips.map((c, i) => `<span class="chip ${c.kind === "quote" ? "quote" : ""}" data-chip="${esc(c.value)}" ${c.kind === "quote" ? `title="${esc(c.text ?? "")}"` : ""}><span class="ell">${c.kind === "quote" ? "&ldquo;" + esc(c.label) + "&rdquo;" : esc(c.value)}</span><button data-act="rm-chip" data-i="${i}" aria-label="Remove ${esc(c.value)}">&times;</button></span>`).join("");
   if (chipsHtml !== lastChipsHtml) {
@@ -166,39 +305,39 @@ export function renderComposer(): void {
     $("#menu-project", el)!.innerHTML = projMenuHtml;
   }
 
-  const wtMenuHtml = `${(state.worktrees.length ? state.worktrees : [{ id: "m", name: "main", branch: "main", isMain: true }]).map((w) => `<button class="mi ${w.name === state.worktree ? "cur" : ""}" data-act="pick-worktree" data-name="${esc(w.name)}"><span class="nm">${esc(w.branch || w.name)}</span><span class="ds">${(w as any).isMain || w.name === "main" ? "Main folder" : "Safe copy"}</span></button>`).join("")}<button class="mi" data-act="new-worktree"><span class="nm">+ Try a change (new safe copy)</span></button>`;
+  const wtMenuHtml = `${(state.worktrees.length ? state.worktrees : [{ id: "m", name: "main", branch: "main", isMain: true }]).map((w) => `<button class="mi ${w.name === state.worktree ? "cur" : ""}" data-act="pick-worktree" data-name="${esc(w.name)}"><span class="nm">${esc(w.branch || w.name)}</span><span class="ds">${(w as any).isMain || w.name === "main" ? "Main folder" : "Safe copy"}</span></button>`).join("")}<button class="mi" data-act="new-worktree"><span class="nm">Create safe copy…</span></button>`;
   if (wtMenuHtml !== lastWtMenuHtml) {
     lastWtMenuHtml = wtMenuHtml;
     $("#menu-worktree", el)!.innerHTML = wtMenuHtml;
   }
 
-  $("#gear-btn", el)!.innerHTML = `<strong>${esc(state.gear)}</strong> ${icon("chev", 10, "car")}`;
-  $("#menu-gear", el)!.innerHTML = GEARS.map((g) => `<button class="mi ${g.id === state.gear ? "cur" : ""}" data-act="pick-gear" data-id="${g.id}"><span class="nm">${g.id}</span><span class="ds">${esc(g.d)}</span></button>`).join("");
+  const mode = modeFor(state.gear);
+  const gearButton = $("#gear-btn", el)!;
+  gearButton.dataset.gear = state.gear;
+  gearButton.setAttribute("aria-expanded", String(state.rpOpen && state.rpTab === "work" && state.workPage === "modes"));
+  gearButton.innerHTML = `${icon(mode?.glyph ?? "quick", 16, "mode-icon")}<span id="gear-label">${esc(mode?.label ?? state.gear)}</span> ${icon("chev", 11, "car")}`;
   const effRaw = state.effort || "medium";
   const eff = effRaw[0].toUpperCase() + effRaw.slice(1);
   const modelLabel = modelDisplayLabel(state.model);
   $("#model-btn", el)!.innerHTML = `<span class="ell" style="max-width:170px" title="${esc(state.model)}">${esc(modelLabel)} · ${esc(eff)}</span> ${icon("chev", 10, "car")}`;
   $("#menu-model", el)!.innerHTML = modelGroupsHtml();
-  const shieldBtn = $("#shield-btn", el)!;
-  shieldBtn.dataset.shield = state.shield;
-  shieldBtn.innerHTML = `${icon("shield", 13)}<span>${esc(shieldLabel(state.shield))}</span> ${icon("chev", 10, "car")}`;
-  $("#menu-shield", el)!.innerHTML = SHIELDS.map((s) => `<button class="mi ${s.id === state.shield ? "cur" : ""}" data-act="pick-shield" data-id="${s.id}"><span class="nm">${esc(s.label)}</span><span class="ds">${esc(s.d)}</span></button>`).join("");
+  renderModeMenu("shield", SHIELDS, state.shield);
   $("#menu-attach", el)!.innerHTML = `<button class="mi" data-act="attach-files"><span class="nm">+ Attach files or images...</span><span class="ds">Browse PC</span></button><button class="mi" data-act="ins" data-ch="@"><span class="nm">@ Pick a project file or helper</span><span class="ds">Mention</span></button><button class="mi" data-act="ins" data-ch="/"><span class="nm">/ Quick actions</span><span class="ds">Commands</span></button>`;
 
-  const pct = t && t.tokenBudget ? Math.min(100, ((t.tokenCount ?? 0) / t.tokenBudget) * 100) : 0;
-  const circ = 2 * Math.PI * 6.5;
-  const ctxTitle = t && t.tokenBudget
-    ? `Chat memory: ${Math.round(pct)}% used (${fmtTokens(t.tokenCount ?? 0)} / ${fmtTokens(t.tokenBudget)})`
-    : "Chat memory: empty";
-  $("#ctx-ring", el)!.innerHTML = `<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6.5" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2"/><circle cx="9" cy="9" r="6.5" fill="none" stroke="${pct > 80 ? "#e8a54b" : "#4f86f7"}" stroke-width="2" stroke-dasharray="${((pct / 100) * circ).toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 9 9)"/></svg>`;
-  $("#ctx-ring", el)!.setAttribute("title", ctxTitle);
+  renderContextButton($("#ctx-ring", el)!);
 
   const sb = $("#steer-banner", el)!;
   if (state.steers.length) { sb.classList.add("on"); sb.innerHTML = `<span>${state.steers.length} follow-up note${state.steers.length > 1 ? "s" : ""} queued. VectoCode will read ${state.steers.length > 1 ? "them" : "it"} at the next safe pause.</span>`; }
   else sb.classList.remove("on");
   const send = $<HTMLButtonElement>("#send-btn", el)!;
   send.classList.toggle("stop", false);
-  send.title = state.busy || t?.status === "running" ? "Send as a follow-up note" : "Send";
+  send.title = state.gear === "VectoHive" ? "Review assignments" : state.busy || t?.status === "running" ? "Send as a follow-up note" : "Send";
+  send.setAttribute("aria-label", send.title);
+  if (menu && focused && !focused.isConnected) {
+    const replacement = Array.from(menu.querySelectorAll("button")).find((b) =>
+      b.dataset.act === focused.dataset.act && b.dataset.id === focused.dataset.id && b.dataset.name === focused.dataset.name);
+    (replacement ?? menu.querySelector("button"))?.focus({ preventScroll: true });
+  }
   const sl = $("#status-line", el);
   if (sl) {
     const raw = String(effectiveByKey("statusLine") ?? "").trim();
@@ -212,12 +351,19 @@ function closeMenus(except = ""): void {
     if (m.id !== except) {
       m.classList.remove("open");
       m.previousElementSibling?.setAttribute("aria-expanded", "false");
+      if (m.contains(document.activeElement)) (m.previousElementSibling as HTMLElement | null)?.focus({ preventScroll: true });
     }
   });
 }
-function closeSuggest(): void { menuKind = ""; $("#slash-menu", el)!.classList.remove("open"); }
+function closeSuggest(): void {
+  clearTimeout(mentionTimer);
+  mentionRequest++;
+  menuKind = "";
+  $("#slash-menu", el)!.classList.remove("open");
+}
 
 function onInput(): void {
+  checkDictatedDraft(ta.value);
   autosize();
   updateMenus();
 }
@@ -267,6 +413,8 @@ const BUILTIN_HELPER_MENTIONS = [
 function renderMention(qv: string): void {
   menuKind = "mention";
   clearTimeout(mentionTimer);
+  const request = ++mentionRequest;
+  mentionItems = [];
   let loading = true;
   const paint = () => {
     const m = $("#slash-menu", el)!;
@@ -277,8 +425,10 @@ function renderMention(qv: string): void {
   mentionTimer = window.setTimeout(async () => {
     try {
       const r = await get<{ mentions: any[] }>(`/api/mentions${q({ project_id: state.projectId, worktree: state.worktree, q: qv })}`);
+      if (request !== mentionRequest) return;
       mentionItems = r.mentions?.length ? r.mentions.slice(0, 30) : BUILTIN_HELPER_MENTIONS.filter((h) => !qv || h.label.includes(qv.toLowerCase()));
     } catch {
+      if (request !== mentionRequest) return;
       mentionItems = BUILTIN_HELPER_MENTIONS.filter((h) => !qv || h.label.includes(qv.toLowerCase()));
     }
     loading = false;
@@ -300,6 +450,7 @@ function pickMention(i: number): void {
 }
 
 function onKey(e: KeyboardEvent): void {
+  if (e.isComposing) return;
   if (menuKind) {
     const items = el.querySelectorAll<HTMLElement>("#slash-menu .mi");
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -319,102 +470,269 @@ function onKey(e: KeyboardEvent): void {
       } else { e.preventDefault(); pickMention(menuSel); return; }
     }
   }
-  if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); cycleShield(); return; }
+  if (e.key === "Tab") { closeSuggest(); return; }
   if (e.key === "?" && ta.value === "") { e.preventDefault(); openShortcuts(); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void submit(); }
   if (e.key === "Backspace" && ta.value === "" && state.chips.length) { state.chips.pop(); renderComposer(); }
 }
 
-export function cycleShield(): void {
-  const i = SHIELD_ORDER.indexOf(state.shield);
-  setShield(SHIELD_ORDER[(i + 1) % SHIELD_ORDER.length]);
-  toast(`Safety Shield: ${shieldLabel(state.shield)}`);
+let updatingTarget = false;
+async function updateTarget(change: { shieldMode: Shield } | { worktree: string }): Promise<boolean> {
+  if (updatingTarget || submitting) return false;
+  const before = displayedDraft;
+  const t = activeThread();
+  updatingTarget = true;
+  try {
+    if (t && !await patchThread(t.id, change)) return false;
+    if (displayedDraft !== before || draftRoute() !== before) return false;
+    if ("shieldMode" in change) state.shield = change.shieldMode;
+    else {
+      state.worktree = change.worktree;
+      persist();
+      emit("worktree-reset", "files", "changes");
+    }
+    emit("composer", "context");
+    return true;
+  } finally { updatingTarget = false; }
 }
-function setShield(s: Shield): void {
-  state.shield = s; persist();
-  const t = activeThread(); if (t) void patchThread(t.id, { shieldMode: s });
-  emit("composer", "context");
+
+export async function createWorktree(): Promise<void> {
+  closeMenus();
+  const project = activeProject();
+  if (!project || project.archived) {
+    toast("Choose a project folder first.", true);
+    if (!state.projects.some((p) => !p.archived)) openAddProject();
+    else if (ta.isConnected && !state.rpExpanded && !document.body.classList.contains("m-rp")) $("#project-btn", el)?.click();
+    return;
+  }
+  const before = draftRoute();
+  const raw = await askText(`Create a safe copy in ${project.name}`, `Start from ${project.defaultBranch || "main"}. Configured setup scripts will run in the new folder. Enter a short name, for example fix-login.`, { okLabel: "Create safe copy" });
+  if (!raw || before !== draftRoute()) return;
+  const name = raw.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  if (!name || name === "main" || state.worktrees.some((w) => w.name === name)) {
+    toast("Choose an unused name with letters, numbers, hyphens or underscores.", true);
+    return;
+  }
+  try {
+    const result = await post<{ worktree: { name: string }; hookResults?: { exitCode: number }[] }>(
+      `/api/projects/${project.id}/worktrees`, { name, baseBranch: project.defaultBranch || "main", runSetup: true });
+    const created = result.worktree?.name;
+    if (!created) throw new Error("The engine did not confirm the new worktree.");
+    if (state.projectId === project.id) await loadWorktrees();
+    if (result.hookResults?.some((hook) => hook.exitCode !== 0)) {
+      toast("The safe copy was created, but setup failed. Check the setup script before switching.", true);
+      return;
+    }
+    if (before !== draftRoute() || !state.worktrees.some((w) => w.name === created) || !await updateTarget({ worktree: created })) {
+      toast("The safe copy was created. Select it from the worktree menu when ready.");
+      return;
+    }
+    toast(`Safe copy "${created}" is ready.`);
+  } catch (error) { toast((error as Error).message, true); }
 }
 
 // ---------- sending ----------
 let submitting = false;
+
+// Fleet previews and media selections need a real destination before dispatch.
+// Carry the unsent draft across this one transition only.
+export async function ensureTaskThread(goal: string): Promise<boolean> {
+  if (displayedDraft !== draftRoute() || updatingTarget || (!state.threadId && chatDefaultsPending)) return false;
+  if (state.threadId) return true;
+  const before = displayedDraft;
+  const thread = await createThread(goal);
+  if (!thread || displayedDraft !== before || before !== draftRoute() ||
+      !inProject(thread.projectId) || (thread.worktree || "main") !== state.worktree) return false;
+  state.threadId = thread.id;
+  state.messages = [];
+  state.view = "chat";
+  displayedDraft = draftRoute();
+  emit("nav", "threads", "thread", "projects", "composer");
+  return true;
+}
+
+export function clearStartedGoal(goal: string) {
+  if (displayedDraft === draftRoute() && ta.value.trim() === goal && !state.chips.length) setDraft("");
+}
+
 export async function submit(): Promise<void> {
   if (submitting) return;
+  if (state.projectId && !activeProject()) {
+    toast("Project unavailable. Reload the project list or choose a different folder.", true);
+    return;
+  }
+  if (updatingTarget || (!state.threadId && chatDefaultsPending)) {
+    toast("Wait for chat settings to finish loading, then send again.", true);
+    return;
+  }
+  if (missingWorktree()) {
+    toast("This worktree is unavailable. Choose another folder to continue.", true);
+    return;
+  }
+  const owner = activeThread();
+  if (displayedDraft !== draftRoute() || (state.threadId && (!owner || !inProject(owner.projectId) ||
+      (owner.worktree || "main") !== state.worktree))) {
+    toast("The chat changed. Check the destination and send again.", true);
+    return;
+  }
   const raw = ta.value;
   const text = raw.trim();
   const hasQuotes = state.chips.some((c) => c.kind === "quote");
-  if (!text && !hasQuotes) return;
+  if (!text && !hasQuotes) {
+    if (state.chips.length) toast("Add a message for these references.", true);
+    return;
+  }
+  const command = text.startsWith("/") || text.startsWith("!") || text === "?";
+  if (command && state.chips.length) {
+    toast("Commands cannot include attachments. Remove them or send a message.", true);
+    return;
+  }
+  const sent = { route: displayedDraft, chips: [...state.chips] };
   closeSuggest();
   submitting = true;
   let ok = false;
   try {
-    if (text.startsWith("/") || text.startsWith("!") || text === "?") ok = await runInput(text);
-    else ok = await sendChat(text);
+    if (!command && state.gear === "VectoHive") {
+      if (state.chips.length) toast("Fleet accepts a text goal. Keep these attachments for a separate message.", true);
+      else await previewFleet(text, true);
+      return;
+    }
+    if (command) ok = await runInput(text);
+    else ok = await sendChat(text, sent);
   } finally {
     submitting = false;
   }
+  const remaining = (chips: typeof state.chips) => chips.filter((chip) => !sent.chips.includes(chip));
+  if (displayedDraft !== sent.route) {
+    const draft = savedDrafts.get(sent.route);
+    if (ok && draft) {
+      if (draft.text === raw) draft.text = "";
+      draft.chips = remaining(draft.chips);
+      if (!draft.text && !draft.chips.length) savedDrafts.delete(sent.route);
+    }
+    return;
+  }
   if (ok) {
+    state.chips = remaining(state.chips);
+    renderComposer();
     if (ta.value === raw) {
       ta.value = "";
       autosize();
       $("#mode-pill", el)?.classList.remove("on");
     }
   } else {
-    if (!ta.value.trim()) {
-      ta.value = raw;
-      autosize();
-    }
     updateMenus();
     ta.focus();
   }
 }
 
-async function sendChat(textIn: string): Promise<boolean> {
-  const prevChips = [...state.chips];
+export interface ReplyTarget {
+  projectId: string; threadId: string; worktree: string;
+  messageId: string; selection: string; expectedContent: string;
+}
+
+// An anchored reply is a new turn in the selected conversation. Share the
+// send lock and run handling, leaving the composer and its attachments alone.
+export async function sendReply(reply: ReplyTarget, note: string): Promise<boolean> {
+  const owner = activeThread();
+  const source = state.messages.find(m => m.id === reply.messageId);
+  if (submitting || updatingTarget || state.busy || owner?.status === "running") {
+    toast("Wait for the current task to finish before replying.", true); return false;
+  }
+  if (!owner || owner.archived || !inProject(owner.projectId) || (owner.worktree || "main") !== reply.worktree ||
+      reply.projectId !== (state.projectId || "default") || owner.id !== reply.threadId ||
+      state.worktree !== reply.worktree || missingWorktree() || (state.projectId && (!activeProject() || activeProject()?.archived)) ||
+      !source || source.content !== reply.expectedContent || (source.threadId && source.threadId !== owner.id) ||
+      !["assistant","user"].includes(source.role) || !note.trim() || !reply.selection.trim() || displayedDraft !== draftRoute()) {
+    toast("The message or chat changed. Select the passage again.", true); return false;
+  }
+  if (state.gear === "VectoHive" || modeOptions().independentReview) {
+    toast("Use Quote in chat to include this passage in a Fleet goal or independent review.", true); return false;
+  }
+  const content = "> " + reply.selection.split("\n").join("\n> ") + "\n\n" + note.trim();
+  submitting = true;
+  try { return await sendChat(content, { route: displayedDraft, chips: [] }, reply); }
+  finally { submitting = false; }
+}
+
+async function sendChat(textIn: string, sent: { route: string; chips: typeof state.chips }, replyTo?: ReplyTarget): Promise<boolean> {
+  const { gear, model } = state;
+  if (!replyTo) stopMic(true);
+  const spokenTicket = replyTo ? undefined : spokenRequest(textIn);
+  const options = modeOptions();
+  const independentReview = options.independentReview;
+  const requirePlanApproval = gear === "VectoFlow" && options.hold;
+  const prevChips = sent.chips;
   let text = textIn;
   let t = activeThread();
-  const mentions = prevChips.filter((c) => c.kind !== "quote").map((c) => c.value);
+  const mentions = prevChips.filter((c) => c.kind !== "quote" && c.kind !== "media").map((c) => c.value);
   const quotes = prevChips.filter((c) => c.kind === "quote").map((c) => "> " + (c.text ?? c.label).replace(/\n/g, "\n> "));
   if (quotes.length) text = quotes.join("\n\n") + (text ? "\n\n" + text : "");
+  const includesMedia = prevChips.some(c => c.kind === "media");
+  const media = includesMedia ? await prepareMediaSend(prevChips, text) : null;
+  if (includesMedia) {
+    if (!media || displayedDraft !== sent.route || ta.value.trim() !== textIn ||
+        options.independentReview !== independentReview || state.busy || !t || t.status === "running") return false;
+    text = media.content;
+  }
   if (t && (state.busy || t.status === "running")) {
+    if (replyTo) return false;
+    if (mentions.length) {
+      toast("Follow-up notes only accept text. Your draft is here to send when the run ends.", true);
+      return false;
+    }
     try {
       await post(`/api/threads/${t.id}/steer`, { content: text });
-      state.chips = [];
       toast("Queued. The coordinator will read it at the next safe moment.");
       await refreshMessages(); emit("composer");
       return true;
     } catch (e) { toast((e as Error).message, true); return false; }
   }
-  let createdNew = false;
   if (!t) {
+    if (replyTo) return false;
     const nt = await createThread(text);
     if (!nt) return false;
-    t = nt; createdNew = true; state.threadId = nt.id; state.messages = []; state.view = "chat";
-    emit("nav", "threads", "thread", "projects");
+    t = nt;
+    if (displayedDraft === sent.route) {
+      state.threadId = nt.id; state.messages = []; state.view = "chat";
+      sent.route = displayedDraft = draftRoute();
+      emit("nav", "threads", "thread", "projects");
+    }
   }
   state.lastPrompt[t.id] = Date.now(); persist();
   const tempId = "local-" + Date.now();
-  state.messages = [...state.messages, { id: tempId, role: "user", kind: "chat", content: text, createdAt: new Date().toISOString() }];
-  state.busy = true;
-  emit("thread", "composer");
+  if (state.threadId === t.id) {
+    state.messages = [...state.messages, { id: tempId, role: "user", kind: "chat", content: text, createdAt: new Date().toISOString() }];
+    state.busy = true;
+    emit("thread", "composer");
+  }
   try {
     let r: any;
     try {
-      r = await post<any>(`/api/threads/${t.id}/runs`, { content: text, mentions, gear: state.gear, model: state.model });
+      r = await post<any>(`/api/threads/${t.id}/runs`, { content: text, mentions, gear, model,
+        ...(replyTo ? { replyTo } : {}),
+        ...media?.payload,
+        ...(independentReview ? { independentReview } : {}), ...(requirePlanApproval ? { requirePlanApproval } : {}) });
+      if (replyTo && (!r?.run?.id || r.run.threadId && r.run.threadId !== t.id || r.ok === false)) {
+        throw new Error("Delivery is unconfirmed. Check this chat before retrying.");
+      }
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+      if (!replyTo && !includesMedia && !independentReview && !requirePlanApproval && err instanceof ApiError && (err.status === 404 || err.status === 405)) {
         r = await post<any>(`/api/threads/${t.id}/messages`, { content: text, mentions });
       } else {
         throw err;
       }
     }
-    state.chips = [];
+    if (!replyTo) consumeOptions(options);
+    if (state.threadId !== t.id) { void loadThreads(); return true; }
+    if (!replyTo) acceptSpokenRequest(spokenTicket, t.id, r.run?.id, r.assistantMessage);
     if (r.userMessage) {
       state.messages = state.messages.map((m) => (m.id === tempId ? r.userMessage : m));
     }
     if (r.run) {
       state.runExpanded[r.run.id] = r.run.status === "running";
       registerRun({ ...r.run, toolEvents: r.run.toolEvents ?? [], workerEvents: r.run.workerEvents ?? [], outputText: r.run.outputText ?? "" });
+      if (requirePlanApproval && r.run.status === "running") openRunPlan(r.run.id);
       if (r.run.status !== "running") {
         state.busy = false;
         await refreshMessages(); await loadThreads(); void loadWork();
@@ -429,96 +747,175 @@ async function sendChat(textIn: string): Promise<boolean> {
     }
     return true;
   } catch (e) {
-    state.busy = false;
-    state.chips = prevChips;
-    toast(e instanceof ApiError && e.status === 0 ? "The engine is not reachable. Your message was not sent." : (e as Error).message, true);
-    if (createdNew) {
-      const deadId = t.id;
-      state.threads = state.threads.filter((x) => x.id !== deadId);
-      if (state.threadId === deadId) { state.threadId = null; state.messages = []; }
-      void del(`/api/threads/${deadId}`).catch(() => {});
-      emit("nav", "threads", "thread", "projects");
-    } else {
-      await refreshMessages();
+    if (state.threadId === t.id) {
+      state.busy = false;
+      state.messages = state.messages.filter((m) => m.id !== tempId);
     }
+    toast(e instanceof ApiError && e.status === 0 ? "Delivery is unconfirmed. Check this chat before retrying." : (e as Error).message, true);
+    // A lost response is not proof that the run failed. Keep its thread and draft.
+    if (state.threadId === t.id) await refreshMessages();
     return false;
   } finally {
     emit("composer", "context", "work");
   }
 }
 
-export async function runInput(input: string): Promise<boolean> {
+export async function runInput(input: string, shellConfirmed = false): Promise<boolean> {
   const t = activeThread();
+  const { projectId, threadId, worktree } = state;
+  const current = () => projectId === state.projectId && threadId === state.threadId && worktree === state.worktree;
   const name = input.split(/\s+/)[0];
   const args = input.slice(name.length).trim();
-  if (t) state.lastPrompt[t.id] = Date.now();
+  const command = canon(name);
+  const endingCall = command === "/voice" && /^(off|stop)$/i.test(args);
+  if (endingCall) haltVoiceInput();
+  const requestedCall = voiceRequestEpoch();
+  if (command === "/autocompact" && args && !projectId) {
+    if (!await confirmBox("Change automatic checkpoints for all projects?", "This updates the global default to " + args + ". Project overrides still apply.", "Save default") || !current()) return false;
+  }
   try {
-    const r = await post<any>("/api/commands/execute", { input, projectId: state.projectId, threadId: t?.id ?? null, worktree: state.worktree });
-    const msg: string = r.message ?? "";
-    if (t && (msg || input.startsWith("!"))) {
-      state.notes = [...state.notes, { id: "cmd-" + Date.now(), role: "system", kind: input.startsWith("!") ? "shell" : "chat", content: msg || "(no output)", createdAt: new Date().toISOString(), meta: { command: input } }];
+    const result = await post<any>("/api/commands/execute", {
+      input, projectId, threadId, worktree,
+      ...(input.startsWith("!") ? { composerShield: state.shield, shellConfirmed } : {}),
+    });
+    const ok = result?.ok === true;
+    const message = String(result?.message ?? "");
+    if (command === "/voice" && requestedCall !== voiceRequestEpoch()) {
+      if (result?.kind === "voice_started") await abandonVoiceStart(result.data);
+      return ok;
+    }
+    if (endingCall && ok) await afterVoiceCommand(args, result.data);
+    if (!current() || (result?.kind === "voice_started" && state.view !== "chat")) {
+      // The command still belongs to its original chat. Never navigate or start
+      // capturing audio in a new project because a previous response arrived late.
+      if (result?.kind === "voice_started") {
+        await abandonVoiceStart(result.data);
+      }
+      if (ok) void loadThreads();
+      toast(ok ? "The command completed in the previous chat." : "The command failed in the previous chat.", !ok);
+      return ok;
+    }
+    if (ok && result.kind === "plugin_draft") {
+      return insertPluginDraft(result.data?.draft, input);
+    }
+    if (ok && result.kind === "shell_confirmation_required") {
+      if (shellConfirmed || !await confirmBox("Run this shell command?", message, "Run command") || !current()) return false;
+      return runInput(input, true);
+    }
+    if (ok && t) state.lastPrompt[t.id] = Date.now();
+    const action = result?.uiAction;
+    const switching = action?.type === "select_thread";
+    if (t && message && !switching) {
+      state.notes = [...state.notes, {
+        id: "cmd-" + Date.now(), threadId: t.id, role: "system", kind: input.startsWith("!") ? "shell" : "chat",
+        content: ok ? message : "Command failed\n" + message, createdAt: new Date().toISOString(), meta: { command: input.startsWith("!") ? "!" : name },
+      }];
       emit("thread");
-    } else if (msg) toast(msg.length > 140 ? msg.slice(0, 140) + "..." : msg);
-    handleUiAction(r.uiAction);
-    afterLocalEffect(name, args);
-    if (canon(name) === "/voice") await afterVoiceCommand(args);
-    await loadThreads();
-    if (t) await refreshThread(t.id);
-    emit("composer", "context", "work");
+    }
+    if (!ok) {
+      if (message.length > 140 && !t) openCommandResult(name, message);
+      else toast(message || "The command did not complete. Check the connection and try again.", true);
+      return false;
+    }
+    if (switching || action?.type === "open_thread_picker") {
+      await loadThreads();
+      if (!current()) return true;
+    }
+    if (result.kind === "review_requested" || result.kind === "review_pending") {
+      await loadWork();
+      if (!current()) return true;
+    }
+    if (command === "/voice" && !endingCall) await afterVoiceCommand(args, result.data);
+    if (!current()) return true;
+    if (result.kind === "autocompact_updated") void loadSettings();
+    if (result.kind === "quota_report" && result.data?.plans) { state.quota = result.data; emit("quota"); }
+    if (result.data?.draft && ta && (!ta.value.trim() || ta.value.trim() === input)) setDraft(result.data.draft);
+    if (result.kind === "rewind_confirmation_required" && result.data?.confirmCommand) {
+      if (!await confirmBox("Restore this checkpoint?", message, "Restore files") || !current()) return false;
+      return runInput(result.data.confirmCommand);
+    }
+    await handleUiAction(action, result.data);
+    if (!current()) return true;
+    if (message && (!t || action?.type === "open_view")) {
+      if (message.length > 140 || result.kind === "init_draft") openCommandResult(name, message);
+      else toast(message);
+    }
+    if (threadId && !switching && action?.type !== "open_thread_picker") await refreshThread(threadId);
+    if (current()) emit("composer", "context", "work");
     return true;
   } catch (e) {
     if (e instanceof ApiError && e.status === 0) {
-      if (localFallback(name, args)) return true;
-      toast("That command needs the engine, which is not running.", true);
+      if (current() && localFallback(command, args)) return true;
+      toast(endingCall ? "Local audio stopped. Reconnect to check the Live Voice session." : "Disconnected. Check the command result before trying again.", true);
     } else toast((e as Error).message, true);
     return false;
   }
 }
 
-export function handleUiAction(a: any): void {
+// Apply the server's normalized action once. Never reinterpret a successful command
+// from its spelling or issue a second change to the chat or its defaults.
+export async function handleUiAction(a: any, data?: any): Promise<void> {
   if (!a) return;
-  if (a.type === "open_tab" && a.tab) { state.rpTab = String(a.tab).toLowerCase() as any; state.rpOpen = true; state.view = "chat"; document.body.classList.remove("rp-closed"); emit("nav", "rp"); }
-  else if (a.type === "open_view" && a.view) { state.view = a.view; if (a.section) state.settingsSection = a.section; emit("nav"); }
-  else if (a.type === "set_gear" && a.gear) { state.gear = a.gear as Gear; persist(); emit("composer"); }
-  else if (a.type === "open_shortcuts") openShortcuts();
-}
-
-// reflect mode-style commands in the composer immediately; the engine also records them on the thread
-function afterLocalEffect(name: string, args: string): void {
-  const n = canon(name);
-  if (n === "/quick") state.gear = "Quick"; else if (n === "/flow") state.gear = "VectoFlow"; else if (n === "/orchestrator" || n === "/orch") state.gear = "Orchestrator"; else if (n === "/hive") state.gear = "VectoHive";
-  else if (n === "/shield" && SHIELD_ORDER.includes(args as Shield)) state.shield = args as Shield;
-  else if (n === "/effort" && EFFORTS.includes(args)) state.effort = args;
-  else if (n === "/model" && args) { state.model = args.trim(); localStorage.setItem("vc.modelPicked", "1"); }
-  else if (n === "/clear") void newChat();
-  persist();
-}
-function canon(name: string): string {
-  const c = state.commands.find((x) => x.name === name || x.aliases.includes(name));
-  return c?.name ?? name;
-}
-
-function localFallback(name: string, args: string): boolean {
-  const n = canon(name);
-  afterLocalEffect(name, args);
-  const tab = (t: string) => { state.rpTab = t as any; state.rpOpen = true; state.view = "chat"; document.body.classList.remove("rp-closed"); emit("nav", "rp"); };
-  const view = (v: string, extra?: () => void) => { state.view = v as any; extra?.(); emit("nav"); };
-  switch (n) {
-    case "/quick": case "/flow": case "/orchestrator": case "/orch": case "/hive": setGear(state.gear); return true;
-    case "/shield": case "/effort": case "/model": emit("composer"); return true;
-    case "/diff": case "/review": case "/rewind": tab("changes"); return true;
-    case "/context": case "/compact": case "/autocompact": tab("context"); if (n === "/compact") void compactNow(args); return true;
-    case "/agents": case "/status": tab("work"); return true;
-    case "/settings": view("settings", () => { if (args) state.settingsSection = args; }); return true;
-    case "/hooks": view("settings", () => { state.settingsSection = "hooks"; }); return true;
-    case "/usage": case "/doctor": view("settings", () => { state.settingsSection = "providers"; }); return true;
-    case "/mcp": case "/plugins": view("extensions", () => { state.extTab = n === "/mcp" ? "mcp" : "plugins"; }); return true;
-    case "/schedule": case "/loop": view("schedules"); return true;
-    case "/memory": view("extensions", () => { state.extTab = "rules"; }); return true;
-    case "/clear": return true;
-    case "/resume": openPalette(); return true;
-    default: return false;
+  if (a.type === "select_thread" || a.type === "open_thread_picker") {
+    if (!inProject(a.projectId)) throw new Error("Reopen the project to find this conversation.");
+    const candidates = state.threads.filter((t) => !t.archived && inProject(t.projectId));
+    if (a.type === "select_thread") {
+      const target = candidates.find((t) => t.id === a.threadId);
+      if (!target || (data?.worktree && target.worktree !== data.worktree)) {
+        throw new Error("Could not confirm the saved conversation. Refresh the chat list before trying again.");
+      }
+      await openThread(target.id);
+      if (state.threadId === target.id) focusPrompt();
+    } else {
+      const ids = new Set(data?.threads?.map((item: { id: string }) => item.id));
+      openPalette(candidates.filter((t) => ids.has(t.id)));
+    }
+    return;
   }
+  if (a.type === "set_gear" && validGear(a.gear)) state.gear = a.gear;
+  else if (a.type === "set_shield" && SHIELD_ORDER.includes(a.shieldMode)) state.shield = a.shieldMode;
+  else if (a.type === "set_effort" && EFFORTS.includes(a.effort)) state.effort = a.effort;
+  else if (a.type === "set_model" && a.model) state.model = a.model;
+  if ((a.type === "open_tab" || a.type === "set_gear") && a.tab) {
+    if (data?.triageItem?.id) openWorkItem(data.triageItem.id);
+    else showPanel(a.tab.toLowerCase());
+    if (state.rpTab === "browser" && a.address) {
+      const field = document.getElementById("brw-url") as HTMLInputElement | null;
+      if (field) { field.value = a.address; field.focus(); field.dispatchEvent(new Event("input", { bubbles: true })); }
+    }
+  } else if (a.type === "open_view" && a.view) {
+    state.view = a.view;
+    if (a.view === "extensions" && a.section) state.extTab = a.section;
+    if (a.view === "settings" && a.section) state.settingsSection = a.section;
+    emit("outputs-exit-big", "nav");
+    if (a.view === "schedules") openScheduleSection(a.section, data);
+  } else if (a.type === "open_shortcuts") openShortcuts();
+  else if (a.type === "open_model_picker") {
+    state.view = "chat";
+    emit("outputs-exit-big", "nav");
+    closeMenus();
+    document.getElementById("model-btn")?.click();
+  }
+  persist();
+  emit("composer");
+}
+
+function canon(name: string): string {
+  const raw = name.toLowerCase();
+  const item = state.commands.find((c) => c.name === raw) ?? state.commands.find((c) => c.aliases.includes(raw));
+  return item?.name ?? raw;
+}
+
+function localFallback(command: string, args: string): boolean {
+  if (args) return false;
+  if (command === "?") { openShortcuts(); return true; }
+  if (command === "/settings" || command === "/hooks" || command === "/voice") {
+    const section = command === "/settings" ? "general" : command.slice(1);
+    void handleUiAction({ type: "open_view", view: "settings", section });
+    toast("Disconnected. Settings may be out of date.", true);
+    return true;
+  }
+  return false;
 }
 
 // ---------- wiring ----------
@@ -533,84 +930,72 @@ export function initComposer(): void {
       if (btn.dataset.menu === "worktree" && state.projectId) { void loadWorktrees(); }
       m.classList.add("open");
       btn.setAttribute("aria-expanded", "true");
+      (m.querySelector<HTMLButtonElement>("button.cur") ?? m.querySelector("button"))?.focus();
     }
   };
   document.addEventListener("click", (e) => { if (!(e.target as HTMLElement).closest(".pf-menu-host")) closeMenus(); if (!(e.target as HTMLElement).closest("#composer")) closeSuggest(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeMenus(); closeSuggest(); } });
-  acts["pick-gear"] = (b) => { setGear(b.dataset.id as Gear); closeMenus(); };
-  acts["pick-shield"] = (b) => { setShield(b.dataset.id as Shield); closeMenus(); };
-  acts["pick-model"] = (b) => { state.model = b.dataset.id!; localStorage.setItem("vc.modelPicked", "1"); persist(); const t = activeThread(); if (t) void patchThread(t.id, { model: state.model }); emit("composer"); closeMenus(); };
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || document.querySelector(".overlay-bg, dialog[open]")) return;
+    const menu = el.querySelector<HTMLElement>(".menu.pop-up.open");
+    if (e.key === "Escape" && (menu || menuKind)) {
+      closeMenus(); closeSuggest(); e.preventDefault();
+    } else if (menu && menu.contains(e.target as Node)) {
+      const items = Array.from(menu.querySelectorAll("button:not(:disabled)")) as HTMLButtonElement[];
+      const i = items.findIndex((item) => item === document.activeElement);
+      const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
+      if (next !== undefined && items.length) { e.preventDefault(); items[(next + items.length) % items.length].focus(); }
+      if (e.key === "Tab") closeMenus();
+    }
+  });
+  acts["working-modes"] = () => { closeMenus(); closeSuggest(); showWorkingModes(); };
+  acts["pick-shield"] = async (b) => {
+    closeMenus();
+    const shieldMode = b.dataset.id as Shield;
+    if (shieldMode === state.shield) return;
+    const before = draftRoute();
+    if (shieldMode === "Full Auto" && !await confirmBox("Enable Full Auto?", "This chat can run tools and make changes without asking first.", "Enable Full Auto")) return;
+    if (before === draftRoute()) await updateTarget({ shieldMode });
+  };
+  acts["pick-model"] = (b) => { state.model = b.dataset.id!; const t = activeThread(); if (t) void patchThread(t.id, { model: state.model }); emit("composer"); closeMenus(); };
   acts["pick-custom-model"] = async () => {
     closeMenus();
     const chosen = await askText("Custom model name", "Enter a model name (for example: opus, agy:gemini-4-neon-high, or codex:gpt-6.2-sol)", { okLabel: "Use model" });
     if (!chosen || !chosen.trim()) return;
     state.model = chosen.trim();
-    localStorage.setItem("vc.modelPicked", "1");
-    persist();
     const t = activeThread();
     if (t) void patchThread(t.id, { model: state.model });
     emit("composer");
   };
   acts["pick-effort"] = (b) => { state.effort = b.dataset.id!; persist(); const t = activeThread(); if (t) void patchThread(t.id, { effort: state.effort }); emit("composer"); };
   acts["pick-project"] = (b) => { closeMenus(); void selectProject(b.dataset.id || null); };
-  acts["pick-worktree"] = (b) => {
+  acts["pick-worktree"] = async (b) => {
     const nextWt = b.dataset.name!;
-    const changed = state.worktree !== nextWt;
-    state.worktree = nextWt; persist();
-    const t = activeThread(); if (t) void patchThread(t.id, { worktree: state.worktree });
     closeMenus();
-    if (changed) emit("worktree-reset");
-    emit("composer", "files", "changes", "context");
+    if (nextWt !== state.worktree && state.worktrees.some((w) => w.name === nextWt)) await updateTarget({ worktree: nextWt });
   };
-  acts["new-worktree"] = async () => {
-    closeMenus();
-    const pid = state.projectId ?? state.projects[0]?.id ?? null;
-    if (!pid) { toast("Add a project folder first.", true); openAddProject(); return; }
-    const raw = await askText("Try a change (new safe copy)", "Short name, for example fix-login", { okLabel: "Create safe copy" });
-    if (!raw) return;
-    const slug = raw.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
-    if (!slug) { toast("Use letters or numbers for the safe copy name, like fix-login.", true); return; }
-    try {
-      const res = await post<{ worktree?: { name?: string } }>(`/api/projects/${pid}/worktrees`, { name: slug, baseBranch: activeProject()?.defaultBranch ?? "main", runSetup: true });
-      const created = res?.worktree?.name || slug;
-      state.worktree = created;
-      persist();
-      const t = activeThread();
-      if (t) void patchThread(t.id, { worktree: created });
-      await loadWorktrees();
-      emit("composer", "files", "changes", "context");
-      toast(`Safe copy "${created}" is ready.`);
-    } catch (e) {
-      toast((e as Error).message || "Could not create safe copy.", true);
-    }
-  };
+  acts["new-worktree"] = createWorktree;
   acts["rm-chip"] = (b) => { state.chips.splice(Number(b.dataset.i), 1); renderComposer(); };
   acts["pick-command"] = (b) => { const c = state.commands.find((x) => x.name === b.dataset.command); if (c) pickCommand(c); };
   acts["pick-mention"] = (b) => pickMention(Number(b.dataset.i));
   acts["attach-files"] = async (_b, ev) => {
     ev.stopPropagation();
     closeMenus();
+    const startedIn = draftEpoch;
     const paths = await pickFiles();
-    if (!paths.length) return;
-    for (const p of paths) {
-      const label = p.split(/[\\/]/).filter(Boolean).pop() || p;
-      const val = "@" + p;
-      if (!state.chips.some((c) => c.value === val)) {
-        state.chips.push({ kind: "file", label, value: val });
-      }
-    }
-    renderComposer();
-    ta.focus();
-    toast(`Attached ${paths.length} file${paths.length === 1 ? "" : "s"}.`);
+    if (draftEpoch === startedIn) attachFilePaths(paths);
   };
   acts["ins"] = (b, ev) => { ev.stopPropagation(); closeMenus(); ta.value = (ta.value ? ta.value + " " : "") + b.dataset.ch!; autosize(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); updateMenus(); };
   acts["send"] = () => void submit();
-  acts["dictate"] = () => { closeMenus(); toggleMic(document.getElementById("dictate-btn") || document.getElementById("mic-btn")!, ta); };
-  acts["open-context"] = () => { state.rpTab = "context"; state.rpOpen = true; state.view = "chat"; document.body.classList.remove("rp-closed"); emit("nav", "rp"); };
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Tab" && e.shiftKey && document.activeElement?.tagName !== "TEXTAREA" && state.view === "chat" && !document.querySelector(".overlay-bg") && !(document.activeElement as HTMLElement)?.closest?.(".menu")) { /* leave normal focus order outside the composer */ }
-  });
-  void openThread; void openAddProject;
+  acts["dictate"] = () => {
+    closeMenus();
+    stopReading();
+    const startedIn = draftEpoch;
+    const startsDraft = !ta.value.trim();
+    toggleMic(document.getElementById("dictate-btn") || document.getElementById("mic-btn")!, ta, text => {
+      if (startsDraft && text.trim() === ta.value.trim()) markDictatedDraft(text);
+    }, () => draftEpoch === startedIn);
+  };
+  acts["open-context"] = () => showPanel("context");
 }
 
 

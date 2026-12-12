@@ -1,7 +1,8 @@
+import { showDetailedSteps } from "./appearance";
 import { get, post, patch, del, q, tryGet, wsUrl, ApiError } from "./api";
-import { state, emit, persist, toast, activeThread, activeProject } from "./state";
+import { modeLabel } from "./modes";
+import { state, emit, persist, toast, activeThread, activeProject, inProject, missingWorktree } from "./state";
 import { PARITY_COMMANDS } from "./generated/parity";
-import { lsGet } from "./dom";
 import type { Thread, Message, CommandItem, Project, TriageItem, Quota, Gear, ThreadRun, Provider } from "./types";
 import { loadSettings, effectiveByKey } from "./settings-store";
 
@@ -23,25 +24,41 @@ export async function boot(): Promise<void> {
 }
 
 let projectsLoadedOnce = false;
+let projectsRequest = 0, threadsRequest = 0;
 
 export async function loadProjects(): Promise<void> {
   const savedRaw = (() => { try { return localStorage.getItem("vc.project"); } catch { return null; } })();
   if (state.projectId === "default") state.projectId = null;
-  const r = await tryGet<{ projects: Project[] }>("/api/projects", { projects: [] });
+  const request = ++projectsRequest;
+  const r = await tryGet<{ projects: Project[] } | null>("/api/projects", null);
+  if (request !== projectsRequest) return;
+  if (!Array.isArray(r?.projects)) {
+    state.projectList = "unavailable";
+    emit("projects", "composer");
+    return;
+  }
+  state.projectList = "ready";
   state.projects = r.projects;
-  const firstActive = state.projects.find((p) => !p.archived)?.id ?? state.projects[0]?.id ?? null;
+  const firstActive = state.projects.find((p) => !p.archived)?.id ?? null;
   if (state.projectId !== null) {
-    if (!state.projects.some((p) => p.id === state.projectId)) state.projectId = firstActive;
+    if (!state.projects.some((p) => p.id === state.projectId)) {
+      // A missing owner must never turn a project draft into a general chat.
+      state.worktrees = [];
+      state.artifacts = [];
+      emit("project-reset");
+    }
   } else if (savedRaw === null && !projectsLoadedOnce) {
     state.projectId = firstActive;
   }
   projectsLoadedOnce = true;
   persist();
-  emit("projects");
+  emit("projects", "composer");
 }
 
 export async function loadThreads(): Promise<void> {
-  const r = await tryGet<{ threads: Thread[] }>("/api/threads", { threads: [] });
+  const request = ++threadsRequest;
+  const r = await tryGet<{ threads: Thread[] }>("/api/threads", { threads: state.threads });
+  if (request !== threadsRequest) return;
   state.threads = r.threads;
   emit("threads");
 }
@@ -75,58 +92,88 @@ const LEGACY_PLACEHOLDER_MODELS = new Set([
 export async function loadProviders(): Promise<void> {
   const r = await tryGet<{ providers: Provider[] }>("/api/providers", { providers: [] });
   state.providers = r.providers;
-  const liveIds = r.providers.filter((p) => p.installed).flatMap((p) => p.models ?? []);
-  const pickedExplicitly = !!localStorage.getItem("vc.modelPicked");
-  if (liveIds.length && (!liveIds.includes(state.model) || (!pickedExplicitly && LEGACY_PLACEHOLDER_MODELS.has(state.model)))) {
-    state.model = liveIds[0];
-    persist();
-  }
   emit("composer", "work");
 }
 export async function loadCommands(): Promise<void> {
-  const r = await tryGet<{ commands: CommandItem[] }>(`/api/commands${q({ project_id: state.projectId })}`, { commands: [] });
+  const project = state.projectId;
+  const r = await tryGet<{ commands: CommandItem[] }>(`/api/commands${q({ project_id: project })}`, { commands: [] });
+  if (state.projectId !== project) return;
   if (r.commands.length) {
     // keep the built-in list complete even if the engine returns fewer
     const have = new Set(r.commands.map((c) => c.name));
     const extra = PARITY_COMMANDS.filter((c) => !have.has(c.name)).map((c) => ({ ...c, source: "builtin" }));
     state.commands = [...r.commands, ...extra];
-  }
+  } else state.commands = PARITY_COMMANDS.map((c) => ({ ...c, source: "builtin" }));
   emit("commands");
 }
+let workRequest = 0;
 export async function loadWork(): Promise<void> {
-  const r = await tryGet<{ items: TriageItem[] }>(`/api/work/triage${q({ project_id: state.projectId })}`, { items: [] });
+  const request = ++workRequest;
+  const r = await tryGet<{ items: TriageItem[] }>("/api/work/triage", { items: state.triage });
+  if (request !== workRequest) return;
   state.triage = r.items;
   emit("work", "threads");
 }
+let artifactRequest = 0;
 export async function loadArtifacts(): Promise<void> {
-  const r = await tryGet<{ artifacts: any[] }>(`/api/artifacts${q({ project_id: state.projectId })}`, { artifacts: [] });
-  state.artifacts = r.artifacts;
+  const project = state.projectId, request = ++artifactRequest;
+  const r = await tryGet<{ artifacts: typeof state.artifacts }>(`/api/artifacts${q({ project_id: project })}`, { artifacts: state.artifacts });
+  if (project !== state.projectId || request !== artifactRequest) return;
+  state.artifacts = r.artifacts.filter((a) => inProject(a.projectId));
   emit("outputs");
 }
 
+export let chatDefaultsPending = true;
 export function applyThreadDefaults(): void {
+  chatDefaultsPending = false;
+  if (state.threadId) return;
   const m = effectiveByKey("model"); const e = effectiveByKey("effort"); const s = effectiveByKey("shieldMode");
   const liveIds = state.providers.filter((p) => p.installed).flatMap((p) => p.models ?? []);
-  if (typeof m === "string" && !localStorage.getItem("vc.model") && (!liveIds.length || (liveIds.includes(m) && !LEGACY_PLACEHOLDER_MODELS.has(m)))) state.model = m;
-  if (typeof e === "string" && !localStorage.getItem("vc.effort")) state.effort = e;
-  if (typeof s === "string" && !localStorage.getItem("vc.shield")) state.shield = s as any;
+  state.gear = "Quick";
+  state.model = typeof m === "string" && m && (!liveIds.length || liveIds.includes(m) || !LEGACY_PLACEHOLDER_MODELS.has(m))
+    ? m : liveIds[0] ?? "claude-sonnet-4-6";
+  state.effort = typeof e === "string" ? e : "medium";
+  state.shield = s === "Guarded" || s === "Full Auto" || s === "Plan" ? s : "Balanced";
 }
 
 export async function selectProject(id: string | null): Promise<void> {
   const nextId = !id || id === "default" ? null : id;
+  if (nextId && !state.projects.some((p) => p.id === nextId)) {
+    toast("Project unavailable. Reload the project list or choose a different folder.", true);
+    return;
+  }
   const changed = state.projectId !== nextId;
+  const clearedThread = changed && state.threadId !== null;
+  if (clearedThread) {
+    state.threadId = null;
+    state.messages = []; state.notes = []; state.steers = []; state.runs = []; state.busy = false;
+  }
   state.projectId = nextId;
   if (!nextId || changed) {
     state.worktree = "main";
-    if (!nextId) state.worktrees = [];
+    state.worktrees = [];
+    state.artifacts = [];
     emit("project-reset");
   }
+  if (changed) {
+    chatDefaultsPending = true;
+    state.shield = "Guarded";
+  }
   persist();
+  if (changed) emit("nav", "thread", "composer");
   await Promise.all([loadSettings(), loadWork(), loadCommands(), loadArtifacts(), loadWorktrees()]);
+  if (state.projectId !== nextId) return;
+  if (changed) applyThreadDefaults();
   emit("projects", "composer", "work", "files", "changes", "context", "outputs");
 }
 
 export async function openThread(id: string | null): Promise<void> {
+  const target = state.threads.find((thread) => thread.id === id);
+  if (id && !target) { toast("The original chat is unavailable.", true); return; }
+  if (target?.projectId && target.projectId !== "default" && !state.projects.some((p) => p.id === target.projectId)) {
+    toast("Project unavailable. Reload the project list or choose a different folder.", true);
+    return;
+  }
   state.threadId = id;
   state.messages = []; state.notes = []; state.steers = []; state.runs = [];
   state.busy = false;
@@ -137,20 +184,24 @@ export async function openThread(id: string | null): Promise<void> {
     const t = activeThread();
     if (t) {
       const rawPid = t.projectId?.trim() || "";
-      const nextPid = !rawPid || rawPid === "default" || !state.projects.some((p) => p.id === rawPid) ? null : rawPid;
+      const nextPid = !rawPid || rawPid === "default" ? null : rawPid;
       const nextWt = nextPid ? (t.worktree || "main") : "main";
       projectChanged = state.projectId !== nextPid;
       worktreeChanged = state.worktree !== nextWt;
       state.projectId = nextPid;
       state.worktree = nextWt;
-      if (!nextPid) state.worktrees = [];
-      state.gear = t.gear; if (t.shieldMode) state.shield = t.shieldMode; if (t.model) state.model = t.model; if (t.effort) state.effort = t.effort;
+      if (projectChanged) { state.worktrees = []; state.artifacts = []; }
+      state.gear = t.gear;
+      state.shield = t.shieldMode ?? "Balanced";
+      if (t.model) state.model = t.model;
+      if (t.effort) state.effort = t.effort;
       persist();
       if (projectChanged) emit("project-reset");
       else if (worktreeChanged) emit("worktree-reset");
       else emit("outputs-exit-big");
     }
   } else {
+    applyThreadDefaults();
     emit("outputs-exit-big");
   }
   emit("nav", "threads", "thread", "composer", "work", "context", "projects", "files", "changes", "outputs");
@@ -177,19 +228,21 @@ function mergeRun(local: ThreadRun | undefined, server: ThreadRun): ThreadRun {
   return server;
 }
 
+let messagesRequest = 0;
 export async function refreshMessages(): Promise<void> {
   const id = state.threadId; if (!id) return;
+  const request = ++messagesRequest;
   try {
     const [mr, rr] = await Promise.all([
       get<{ messages: Message[]; queuedSteers?: any[] }>(`/api/threads/${id}/messages`),
       tryGet<{ runs: ThreadRun[] }>(`/api/threads/${id}/runs`, { runs: [] }),
     ]);
-    if (state.threadId !== id) return;
+    if (state.threadId !== id || request !== messagesRequest) return;
     state.messages = mr.messages; state.steers = mr.queuedSteers ?? [];
     const byId = new Map(state.runs.map((r) => [r.id, r]));
     state.runs = rr.runs.map((sr) => {
       const merged = mergeRun(byId.get(sr.id), sr);
-      if (state.runExpanded[merged.id] === undefined) state.runExpanded[merged.id] = merged.status === "running";
+      if (state.runExpanded[merged.id] === undefined) state.runExpanded[merged.id] = merged.status === "running" || showDetailedSteps();
       return merged;
     });
     // keep any optimistic active run that hasn't hit /runs yet
@@ -210,20 +263,26 @@ export async function refreshThread(id: string): Promise<void> {
 
 export async function newChat(clearProject = true): Promise<void> {
   const hadProject = state.projectId !== null;
-  state.threadId = null; state.messages = []; state.notes = []; state.steers = []; state.runs = []; state.busy = false; state.view = "chat"; state.chips = [];
+  state.threadId = null; state.messages = []; state.notes = []; state.steers = []; state.runs = []; state.busy = false; state.view = "chat";
   if (clearProject) {
     state.projectId = null;
     state.worktree = "main";
     state.worktrees = [];
+    state.artifacts = [];
     emit("project-reset");
     persist();
   } else {
     emit("outputs-exit-big");
   }
+  if (clearProject && hadProject) {
+    chatDefaultsPending = true;
+    state.shield = "Guarded";
+  } else applyThreadDefaults();
   emit("nav", "thread", "composer", "threads", "projects", "work", "files", "changes", "context", "outputs");
   setTimeout(() => document.getElementById("prompt")?.focus(), 30);
   if (clearProject && hadProject) {
     await Promise.all([loadSettings(), loadWork(), loadCommands(), loadArtifacts()]);
+    if (!state.projectId) { applyThreadDefaults(); emit("composer"); }
   }
 }
 
@@ -243,9 +302,15 @@ export async function createThread(title: string): Promise<Thread | null> {
 
 export async function patchThread(id: string, body: Record<string, unknown>): Promise<boolean> {
   try {
-    const r = await patch<{ thread: Thread }>(`/api/threads/${id}`, body);
+    const r = await patch<{ thread: Thread; ok?: boolean }>(`/api/threads/${id}`, body);
+    if (r.ok === false || r.thread?.id !== id ||
+        (body.worktree !== undefined && body.worktree !== r.thread.worktree) ||
+        (body.shieldMode !== undefined && body.shieldMode !== r.thread.shieldMode)) {
+      toast("The engine did not confirm the chat change.", true);
+      return false;
+    }
     const i = state.threads.findIndex((t) => t.id === id);
-    if (i >= 0 && r.thread) state.threads[i] = r.thread;
+    if (i >= 0) state.threads[i] = r.thread;
     emit("threads", "thread", "composer");
     return true;
   } catch (e) { toast((e as Error).message, true); return false; }
@@ -289,7 +354,7 @@ export function registerRun(run: ThreadRun): void {
   const idx = state.runs.findIndex((r) => r.id === run.id);
   if (idx >= 0) state.runs[idx] = mergeRun(state.runs[idx], run);
   else state.runs.push(run);
-  if (state.runExpanded[run.id] === undefined) state.runExpanded[run.id] = run.status === "running";
+  if (state.runExpanded[run.id] === undefined) state.runExpanded[run.id] = run.status === "running" || showDetailedSteps();
   state.busy = state.runs.some((r) => r.status === "running");
   if (state.busy && run.threadId) ensureRunPoll(run.threadId);
 }
@@ -324,12 +389,17 @@ function handleRunEvent(m: any): void {
     if (m.type === "run.worker") void loadWork();
     return;
   }
+  const previous = state.runs.find((run) => run.id === m.runId);
+  if (previous && previous.status !== "running") return;
   const r = getOrAddRun(m);
   if (m.type === "run.started") {
     r.status = "running"; r.gear = m.gear ?? r.gear; r.provider = m.provider ?? r.provider; r.model = m.model ?? r.model;
+    r.handoffSourceId = m.handoffSourceId ?? r.handoffSourceId;
     state.runExpanded[r.id] = true; state.busy = true;
     ensureRunPoll(r.threadId);
     emit("thread", "composer");
+  } else if (m.type === "run.plan_ready") {
+    emit("plan-ready", "thread");
   } else if (m.type === "run.delta") {
     r.outputText = (r.outputText ?? "") + (m.text ?? "");
     const el = document.querySelector<HTMLElement>(`[data-run-delta="${CSS.escape(r.id)}"]`);
@@ -355,13 +425,13 @@ function handleRunEvent(m: any): void {
     emit("thread"); void loadWork();
   } else if (m.type === "run.completed") {
     r.status = "completed"; r.finalMessageId = m.messageId ?? r.finalMessageId; r.tokensEstimate = m.tokensEstimate; r.elapsedMs = m.elapsedMs;
-    state.runExpanded[r.id] = false;
+    state.runExpanded[r.id] = showDetailedSteps() && state.runExpanded[r.id] !== false;
     state.busy = state.runs.some((x) => x.status === "running");
-    notifyIfAllowed("VectoCode finished", `${r.gear} run completed`);
+    notifyIfAllowed("VectoCode finished", `${modeLabel(r.gear)} run completed`);
     void refreshThread(m.threadId); void loadWork();
   } else if (m.type === "run.canceled") {
     r.status = "canceled";
-    state.runExpanded[r.id] = false;
+    state.runExpanded[r.id] = showDetailedSteps() && state.runExpanded[r.id] !== false;
     state.busy = state.runs.some((x) => x.status === "running");
     void refreshThread(m.threadId);
   } else if (m.type === "run.error") {
@@ -402,6 +472,10 @@ function connectEvents(): void {
     else if (m.type === "compaction.done") void refreshThread(m.threadId);
     else if (m.type === "quota.updated") void loadQuota(false);
     else if (m.type === "hive.post") emit("work");
+    else if (m.type === "plugins.updated" && (m.scope === "workspace" || m.projectId === state.projectId)) {
+      void loadCommands();
+      emit("plugins-updated");
+    }
   };
   ws.onclose = () => { retry = Math.min(retry + 1, 6); setTimeout(connectEvents, 800 * 2 ** retry); };
   ws.onerror = () => ws?.close();
@@ -410,10 +484,12 @@ function connectEvents(): void {
 export function currentProjectName(): string { return activeProject()?.name ?? "No project"; }
 
 export async function loadWorktrees(): Promise<void> {
-  if (!state.projectId) { state.worktrees = []; emit("composer", "files", "changes"); return; }
-  const r = await tryGet<{ worktrees: any[] }>(`/api/projects/${state.projectId}/worktrees`, { worktrees: [] });
+  if (!activeProject()) { state.worktrees = []; emit("composer", "files", "changes"); return; }
+  const project = state.projectId;
+  const r = await tryGet<{ worktrees: typeof state.worktrees }>(`/api/projects/${project}/worktrees`, { worktrees: [] });
+  if (state.projectId !== project) return;
   state.worktrees = r.worktrees;
-  if (state.worktrees.length && !state.worktrees.some((w) => w.name === state.worktree)) state.worktree = state.worktrees[0].name;
+  if (missingWorktree()) toast("This worktree is unavailable. Choose another folder to continue.", true);
   emit("composer", "files", "changes");
 }
 

@@ -1,11 +1,12 @@
 import "./styles.css";
-import { MARK, icon, $ } from "./dom";
-import { state, emit, on, persist } from "./state";
+import "./review-workspace.css";
+import { MARK, icon, $, lsGet, lsSet } from "./dom";
+import { state, emit, on, persist, defaultPanelWidth } from "./state";
 import { installDispatcher, acts } from "./actions";
 import { boot } from "./data";
 import { initSidebar, renderSidebar, closePopover } from "./sidebar";
 import { initCenter, renderCenter } from "./center";
-import { initComposer } from "./composer";
+import { initComposer, recoverDrafts } from "./composer";
 import { initPanels, renderRight, initialPanelLoad } from "./panels";
 import { initOverlays } from "./overlays";
 import { initSettingsView } from "./settings-view";
@@ -17,11 +18,15 @@ import { initI18n, setLang, getLang } from "./i18n";
 import { initVoice, refreshVoice } from "./voice";
 import { isCompanion, mountCompanion, initCompanionSettings } from "./companion";
 import { loadCaps, openExternalUrl } from "./native";
-import { fitAll } from "./outputs";
+import { fitAll, ox } from "./outputs";
 import { initBrowserPane, notifyBrowserResize } from "./browser-pane";
 import { initGithub, refreshGithubStatus, handleGithubRedirectOnBoot } from "./github";
 import { initVaultView, refreshVaultData } from "./vault-view";
 import { initConnectorsView, refreshConnectors } from "./connectors-view";
+import { initAttention } from "./attention";
+import "./platinum.css";
+import "./changes.css";
+import "./fleet.css";
 
 function startShell(): void {
 const app = document.getElementById("app")!;
@@ -30,19 +35,19 @@ const isMobile = () => window.matchMedia("(max-width: 860px)").matches;
 app.innerHTML = `
   <header class="winbar">
     <div class="wb-left">
-      <span class="wb-mark">${MARK}<span class="nm">VectoCode</span></span>
+      <span class="wb-mark">${MARK}</span>
+      <span class="engine-pill" id="engine-pill" role="status"><i></i><span></span></span>
       <button class="wb-btn" id="btn-sb" data-act="toggle-sb" title="Toggle sidebar" aria-label="Toggle sidebar">${icon("panelL")}</button>
-      <button class="wb-btn" data-act="open-palette" title="Search and commands (Ctrl+K)" aria-label="Search and commands">${icon("search")}</button>
     </div>
     <div class="wb-right">
-      <button class="wb-btn" id="btn-voice" data-testid="voice-toggle" data-voice-live data-act="voice-toggle" title="Live voice" aria-label="Live voice">${icon("mic")}</button>
+      <button class="wb-btn" id="btn-voice" data-testid="voice-toggle" data-voice-live data-act="voice-toggle" title="Start voice with microphone" aria-label="Start voice with microphone">${icon("wave")}</button>
       <button class="wb-btn lang-btn" data-testid="language-toggle" data-lang-toggle data-act="toggle-lang" title="Language" aria-label="Switch language"><b data-l="en" class="on">EN</b>/<b data-l="es">ES</b></button>
-      <span class="engine-pill" id="engine-pill" role="status"><i></i><span></span></span>
       <button class="wb-btn" id="btn-rp" data-act="toggle-rp" title="Toggle right panel (Ctrl+.)" aria-label="Toggle right panel">${icon("panelR")}</button>
     </div>
   </header>
   <div class="workspace">
     <aside class="sidebar" id="sidebar" aria-label="Navigation"></aside>
+    <div class="sb-resizer" id="sb-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>
     <main class="center" id="center"></main>
     <div class="rp-resizer" id="rp-resizer" role="separator" aria-orientation="vertical" aria-label="Resize right panel" tabindex="0"></div>
     <aside class="right-panel" id="rp" aria-label="Workbench">
@@ -52,18 +57,48 @@ app.innerHTML = `
     </aside>
     <div class="scrim" data-act="close-panels"></div>
   </div>
+  <div class="settings-layer" id="settings-layer" hidden></div>
   <div id="pop-host"></div><div id="overlay-host"></div><div id="voice-bubble" class="voice-bubble" data-testid="voice-bubble" hidden></div><div class="toasts" id="toasts" aria-live="polite"></div>`;
 
 installDispatcher(document.body);
-initSidebar(); initCenter(); initComposer(); initPanels(); initOverlays(); initSettingsView(); initExtensions(); initSchedules(); initReview(); initVoice(); initCompanionSettings();
+initSidebar(); initCenter(); initComposer(); initReview(); initPanels(); initOverlays(); initSettingsView(); initExtensions(); initSchedules(); initVoice(); initCompanionSettings();
 initBrowserPane(); initGithub(); initVaultView(); initConnectorsView();
+initAttention();
+
+const savedSidebar = lsGet<number>("vc.sbWidth", 0);
+let sidebarWidth = Number.isFinite(savedSidebar) ? savedSidebar : 0;
+const preferredSidebar = () => Math.round(Math.min(320, Math.max(218, window.innerWidth * .1825)));
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+function layoutPanes(): void {
+  const width = window.innerWidth;
+  const mobile = isMobile();
+  const sidebar = state.sbOpen && !state.rpExpanded && !mobile;
+  const tools = state.rpOpen && !document.body.classList.contains("no-rp") && !mobile;
+  const minCenter = clamp(width - 518, 335, 410);
+  const leftMax = Math.min(500, width - minCenter - (tools ? 300 : 0));
+  const left = clamp(sidebarWidth || preferredSidebar(), 208, leftMax);
+  const rightMax = width - (sidebar ? left : 0) - minCenter;
+  const chart = state.rpTab === "work" && state.workPage === "fleet";
+  const desired = chart && !lsGet<number>("vc.rpManual", 0) ? Math.max(state.rpWidth, Math.min(860, Math.round(width * .46))) : state.rpWidth;
+  const right = clamp(desired, 300, rightMax);
+  const doc = document.documentElement;
+  doc.style.setProperty("--sbw", `${left}px`);
+  doc.style.setProperty("--rpw", `${right}px`);
+  for (const [name, value, min, max] of [["sb", left, 208, leftMax], ["rp", right, 300, rightMax]] as const) {
+    const separator = document.getElementById(name + "-resizer")!;
+    separator.setAttribute("aria-valuenow", String(value));
+    separator.setAttribute("aria-valuemin", String(min));
+    separator.setAttribute("aria-valuemax", String(Math.max(min, max)));
+  }
+}
 
 function applyChrome(): void {
-  if (state.view !== "chat" && state.rpExpanded) { state.rpExpanded = false; persist(); }
+  if (state.view !== "chat" && state.view !== "settings" && state.view !== "extensions" && state.rpExpanded) { state.rpExpanded = false; persist(); }
   document.body.classList.toggle("sb-closed", !state.sbOpen);
   document.body.classList.toggle("rp-closed", !state.rpOpen);
-  document.body.classList.toggle("rp-expanded", state.rpExpanded && state.rpOpen && state.view === "chat");
-  document.documentElement.style.setProperty("--rpw", `${state.rpWidth}px`);
+  document.body.classList.toggle("rp-expanded", state.rpExpanded && state.rpOpen && (state.view === "chat" || state.view === "settings" || state.view === "extensions"));
+  layoutPanes();
   const pill = $("#engine-pill")!;
   pill.className = "engine-pill " + (state.demo ? "demo" : state.live ? "live" : "");
   pill.lastElementChild!.textContent = state.demo ? "demo data" : state.live ? "engine on" : "engine off";
@@ -76,14 +111,17 @@ acts["toggle-sb"] = () => {
   document.body.classList.remove("m-rp");
 };
 acts["toggle-rp"] = () => {
+  if (state.view !== "chat") return;
   if (isMobile()) { document.body.classList.toggle("m-rp"); document.body.classList.remove("m-sb"); }
   else { state.rpOpen = !state.rpOpen; if (!state.rpOpen) state.rpExpanded = false; persist(); emit("rp"); requestAnimationFrame(() => { fitAll(); notifyBrowserResize(); }); }
 };
 acts["toggle-rp-expand"] = () => {
+  if (state.view !== "chat") { state.view = "chat"; emit("nav"); }
   state.rpOpen = true;
   state.rpExpanded = !state.rpExpanded;
   persist();
   emit("rp");
+  if (isMobile()) { document.body.classList.add("m-rp"); document.body.classList.remove("m-sb"); }
   requestAnimationFrame(() => { fitAll(); notifyBrowserResize(); });
 };
 acts["toggle-lang"] = () => setLang(getLang() === "en" ? "es" : "en");
@@ -91,36 +129,93 @@ acts["close-panels"] = () => document.body.classList.remove("m-sb", "m-rp");
 on("rp", applyChrome);
 on("nav", () => { applyChrome(); document.body.classList.remove("m-rp"); });
 
-// resizable right panel, 300px to full viewport - 320px, remembered on this device
-const maxRp = () => Math.max(460, window.innerWidth - 320);
-const rz = $("#rp-resizer")!;
-rz.addEventListener("pointerdown", (e) => {
-  e.preventDefault(); rz.setPointerCapture(e.pointerId); rz.classList.add("drag");
-  const move = (ev: PointerEvent) => {
-    state.rpWidth = Math.round(Math.min(maxRp(), Math.max(300, window.innerWidth - ev.clientX)));
-    document.documentElement.style.setProperty("--rpw", `${state.rpWidth}px`);
-    fitAll(); notifyBrowserResize();
+// A translated off-screen drawer remains keyboard-focusable unless marked inert.
+function syncDrawers(): void {
+  const mobile = isMobile();
+  const left = document.body.classList.contains("m-sb");
+  const right = document.body.classList.contains("m-rp");
+  if (mobile && !right && state.rpExpanded) {
+    state.rpExpanded = false;
+    emit("rp");
+  }
+  $("#sidebar")!.inert = mobile && !left;
+  $("#rp")!.inert = mobile && !right;
+  $("#center")!.inert = mobile && (left || right);
+  $("#btn-sb")!.setAttribute("aria-expanded", String(mobile ? left : state.sbOpen && !state.rpExpanded));
+  $("#btn-rp")!.setAttribute("aria-expanded", String(mobile ? right : state.rpOpen && state.view === "chat"));
+  $("#btn-rp")!.toggleAttribute("disabled", state.view !== "chat");
+}
+new MutationObserver(syncDrawers).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+window.matchMedia("(max-width: 860px)").addEventListener("change", syncDrawers);
+syncDrawers();
+
+// Keep each preferred width independent of temporary constraints on smaller screens.
+function initSplitter(side: "sb" | "rp"): void {
+  const separator = document.getElementById(side + "-resizer")!;
+  const leading = side === "sb";
+  const resize = (target: number) => {
+    const next = clamp(Math.round(target), Number(separator.ariaValueMin), Number(separator.ariaValueMax));
+    if (leading) sidebarWidth = next;
+    else { state.rpWidth = next; lsSet("vc.rpManual", 1); }
+    layoutPanes(); fitAll(); notifyBrowserResize();
   };
-  const up = () => { rz.classList.remove("drag"); rz.removeEventListener("pointermove", move); rz.removeEventListener("pointerup", up); persist(); fitAll(); notifyBrowserResize(); };
-  rz.addEventListener("pointermove", move); rz.addEventListener("pointerup", up);
-});
-rz.addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-  state.rpWidth = Math.min(maxRp(), Math.max(300, state.rpWidth + (e.key === "ArrowLeft" ? 16 : -16)));
-  document.documentElement.style.setProperty("--rpw", `${state.rpWidth}px`); persist();
-  fitAll(); notifyBrowserResize();
-});
+  const saveWidth = () => leading ? lsSet("vc.sbWidth", sidebarWidth) : persist();
+  separator.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || separator.classList.contains("drag")) return;
+    event.preventDefault();
+    separator.setPointerCapture(event.pointerId);
+    separator.classList.add("drag");
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId === event.pointerId) resize(leading ? ev.clientX : window.innerWidth - ev.clientX);
+    };
+    const end = () => {
+      separator.classList.remove("drag");
+      separator.removeEventListener("pointermove", move);
+      saveWidth();
+    };
+    separator.addEventListener("pointermove", move);
+    separator.addEventListener("lostpointercapture", end, { once: true });
+  });
+  separator.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const direction = (event.key === "ArrowRight") === leading ? 1 : -1;
+    resize(Number(separator.ariaValueNow) + 16 * direction);
+    saveWidth();
+  });
+  separator.addEventListener("dblclick", () => {
+    if (leading) sidebarWidth = 0;
+    else { state.rpWidth = defaultPanelWidth(); lsSet("vc.rpManual", 0); }
+    saveWidth(); layoutPanes(); fitAll(); notifyBrowserResize();
+  });
+}
+initSplitter("sb"); initSplitter("rp");
+window.addEventListener("resize", layoutPanes);
 document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], .overlay-bg, #settings-layer:not([hidden])")) return;
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "." || e.key === ">")) {
     e.preventDefault(); (acts["toggle-rp-expand"] as any)(document.body, e);
   } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === ".") {
     e.preventDefault(); (acts["toggle-rp"] as any)(document.body, e);
-  } else if (e.key === "Escape" && state.rpExpanded) {
+  } else if (e.key === "Escape") {
+    if (document.querySelector(".pop, .menu.open")) return;
     const activeEl = document.activeElement as HTMLElement | null;
     const busyEl = !!activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName);
-    if (!busyEl && !document.querySelector(".overlay-bg, .pop, .menu.open")) {
+    if (state.rpExpanded && !busyEl) {
       state.rpExpanded = false; persist(); emit("rp");
       requestAnimationFrame(() => { fitAll(); notifyBrowserResize(); });
+    } else if (isMobile() && document.body.matches(".m-sb, .m-rp")) {
+      const target = document.body.classList.contains("m-sb") ? "#btn-sb" : "#btn-rp";
+      document.body.classList.remove("m-sb", "m-rp");
+      $(target)?.focus();
+    } else if (state.view !== "chat" && (!busyEl || activeEl?.id === "settings-search")) {
+      state.view = "chat";
+      emit("nav");
+      $("#prompt")?.focus();
+    } else if (state.view === "chat" && ox.big && !busyEl) {
+      ox.big = false;
+      emit("nav", "rp");
+      $("#prompt")?.focus();
     }
   }
 });
@@ -142,7 +237,8 @@ document.addEventListener("contextmenu", (e) => {
 
 applyChrome();
 renderSidebar(); renderCenter(); renderRight(); initI18n();
-void boot().then(() => {
+void boot().then(async () => {
+  await recoverDrafts();
   void loadComments(); void refreshVoice(); void loadCaps();
   void handleGithubRedirectOnBoot(); void refreshGithubStatus(); void refreshVaultData(); void refreshConnectors();
   applyChrome(); applyDensity(); renderSidebar(); renderCenter(); renderRight(); initialPanelLoad(); emit("composer");

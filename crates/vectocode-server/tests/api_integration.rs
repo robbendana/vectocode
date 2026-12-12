@@ -39,7 +39,13 @@ fn init_test_repo() -> PathBuf {
         "---\nname: demo-skill\ndescription: Verifies skill discovery\n---\nBody",
     )
     .unwrap();
-    run_git(&["add", "README.md", "AGENTS.md", ".gitignore", ".worktreeinclude"]);
+    run_git(&[
+        "add",
+        "README.md",
+        "AGENTS.md",
+        ".gitignore",
+        ".worktreeinclude",
+    ]);
     run_git(&["commit", "-m", "initial commit"]);
     dir
 }
@@ -60,6 +66,472 @@ async fn spawn_test_server() -> (String, PathBuf) {
         let _ = axum::serve(listener, app).await;
     });
     (format!("http://{addr}"), data_dir)
+}
+
+#[tokio::test]
+async fn checkout_safety_registers_a_physical_folder_once_and_retains_unmanaged_copies() {
+    use vectocode_core::git::run_git;
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let client = reqwest::Client::new();
+    let projects = format!("{base}/api/projects");
+    let register = |path: PathBuf| {
+        client
+            .post(&projects)
+            .json(&json!({ "name": "Fixture", "path": path }))
+    };
+    for path in [PathBuf::new(), repo.join("README.md"), repo.join("missing")] {
+        assert_eq!(register(path).send().await.unwrap().status(), 400);
+    }
+    let alias = repo.join(".vectocode").join("..");
+    let (one, two) = tokio::join!(register(repo.clone()).send(), register(alias).send());
+    let (one, two) = (one.unwrap(), two.unwrap());
+    let mut codes = [one.status().as_u16(), two.status().as_u16()];
+    codes.sort();
+    assert_eq!(codes, [200, 201]);
+    let first: Value = one.json().await.unwrap();
+    let second: Value = two.json().await.unwrap();
+    let id = first["project"]["id"].as_str().unwrap();
+    assert_eq!(second["project"]["id"], id);
+    assert!(first["alreadyOpen"] == true || second["alreadyOpen"] == true);
+    let outside = data_dir.join("unmanaged");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "worktree/external",
+            outside.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    let result = client
+        .delete(format!("{projects}/{id}/worktrees/wt_external"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(result.status(), 403);
+    assert!(outside.join("README.md").is_file());
+    let folder = data_dir.join("plain");
+    std::fs::create_dir(&folder).unwrap();
+    let plain: Value = register(folder).send().await.unwrap().json().await.unwrap();
+    let pid = plain["project"]["id"].as_str().unwrap();
+    let copies: Value = client
+        .get(format!("{projects}/{pid}/worktrees"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(copies["worktrees"].as_array().unwrap().len(), 1);
+    assert!(
+        client
+            .get(format!("{projects}/{pid}/diff"))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_client_error()
+    );
+    assert!(
+        client
+            .get(format!("{projects}/{pid}/checkpoints"))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_client_error()
+    );
+    std::fs::remove_dir_all(repo).unwrap();
+    std::fs::remove_dir_all(data_dir).unwrap();
+}
+
+#[tokio::test]
+async fn checkout_safety_failed_clone_registration_keeps_the_local_folder_and_rolls_back() {
+    let (base, data_dir) = spawn_test_server().await;
+    let db = rusqlite::Connection::open(data_dir.join("vectocode.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER simulate_out_of_space BEFORE INSERT ON github_project_links
+                      BEGIN SELECT RAISE(ABORT, 'simulated disk full'); END;",
+    )
+    .unwrap();
+    let dest = data_dir.join("repos").join("copy");
+    let client = reqwest::Client::new();
+    let clone = || {
+        client
+            .post(format!("{base}/api/github/projects"))
+            .json(&json!({"repo":"fixture/copy"}))
+    };
+    let response = clone().send().await.unwrap();
+    assert_eq!(response.status(), 500);
+    assert!(response.text().await.unwrap().contains("Open that folder"));
+    assert!(dest.join(".git").is_dir());
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM projects WHERE name='copy'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    std::fs::write(dest.join("notes"), "do not replace").unwrap();
+    assert_eq!(clone().send().await.unwrap().status(), 409);
+    assert_eq!(
+        std::fs::read_to_string(dest.join("notes")).unwrap(),
+        "do not replace"
+    );
+    drop(db);
+    std::fs::remove_dir_all(data_dir).unwrap();
+}
+
+#[tokio::test]
+async fn checkout_safety_is_shared_by_the_panel_and_slash_commands() {
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let client = reqwest::Client::new();
+    for name in [".orca-preparing", ".vectocode-preparing"] {
+        std::fs::create_dir(repo.join(name)).unwrap();
+        std::fs::write(repo.join(name).join("notes.txt"), "preserve").unwrap();
+    }
+    let project: Value = client
+        .post(format!("{base}/api/projects"))
+        .json(&json!({ "name": "Fixture", "path": repo }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = project["project"]["id"].as_str().unwrap();
+    let url = format!("{base}/api/projects/{id}");
+    for name in [".orca-preparing", ".vectocode-preparing"] {
+        assert!(repo.join(name).join("notes.txt").exists());
+    }
+    let mut copies = Vec::new();
+    for name in ["first", "other"] {
+        let body: Value = client
+            .post(format!("{url}/worktrees"))
+            .json(&json!({ "name": name, "runSetup": false }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        copies.push(PathBuf::from(body["worktree"]["path"].as_str().unwrap()));
+    }
+    let readme = copies[0].join("README.md");
+    let saved: Value = client
+        .post(format!("{url}/checkpoints"))
+        .json(&json!({ "worktree": "first", "message": "before" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let checkpoint = saved["checkpoint"]["id"].as_str().unwrap();
+    std::fs::write(&readme, "later").unwrap();
+    std::fs::write(copies[0].join("new.txt"), "mine").unwrap();
+    std::fs::write(copies[1].join("README.md"), "independent").unwrap();
+    for wt in ["other", "main"] {
+        let panel: Value = client
+            .get(format!("{url}/checkpoints?worktree={wt}"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(panel["checkpoints"].as_array().unwrap().is_empty());
+        let mismatch = client
+            .post(format!("{url}/rewind"))
+            .json(&json!({
+                "worktree": wt, "checkpointId": checkpoint, "confirmed": true,
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mismatch.status(), 404);
+    }
+    let unconfirmed = client
+        .post(format!("{url}/rewind"))
+        .json(&json!({ "worktree": "first", "checkpointId": checkpoint }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unconfirmed.status(), 409);
+    let command = |input: String| {
+        client
+            .post(format!("{base}/api/commands/execute"))
+            .json(&json!({ "projectId": id, "worktree": "first", "input": input }))
+    };
+    let preview: Value = command(format!("/rewind {checkpoint}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(preview["kind"], "rewind_confirmation_required");
+    assert_eq!(std::fs::read_to_string(&readme).unwrap(), "later");
+    let reverted: Value = command(preview["data"]["confirmCommand"].as_str().unwrap().into())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reverted["kind"], "rewound");
+    assert!(std::fs::read_to_string(&readme).unwrap().contains("hello"));
+    let recovery = &reverted["data"]["recoveryCheckpoint"]["id"];
+    let list: Value = command("/rewind".into())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(&list["data"]["checkpoints"][0]["id"], recovery);
+    let restore: Value = client
+        .post(format!("{url}/rewind"))
+        .json(&json!({
+            "worktree": "wt_first", "checkpointId": recovery, "confirmed": true,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(restore["ok"], true);
+    assert!(restore["recoveryCheckpoint"]["id"].is_string());
+    assert_eq!(std::fs::read_to_string(readme).unwrap(), "later");
+    assert_eq!(
+        std::fs::read_to_string(copies[0].join("new.txt")).unwrap(),
+        "mine"
+    );
+    assert_eq!(
+        std::fs::read_to_string(copies[1].join("README.md")).unwrap(),
+        "independent"
+    );
+    assert!(
+        std::fs::read_to_string(repo.join("README.md"))
+            .unwrap()
+            .contains("hello")
+    );
+    std::fs::remove_dir_all(repo).unwrap();
+    std::fs::remove_dir_all(data_dir).unwrap();
+}
+
+#[tokio::test]
+async fn checkout_safety_hunk_actions_and_manual_lease_lifecycle() {
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let client = reqwest::Client::new();
+    let project: Value = client
+        .post(format!("{base}/api/projects"))
+        .json(&json!({ "name": "Fixture", "path": repo }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = project["project"]["id"].as_str().unwrap();
+    let url = format!("{base}/api/projects/{id}/diff");
+    let readme = repo.join("README.md");
+    let original = std::fs::read(&readme).unwrap();
+    std::fs::write(&readme, "edited\n").unwrap();
+    for (op, staged) in [("stage", false), ("unstage", true), ("revert", false)] {
+        let diff: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
+        assert!(diff["untrackedCount"].as_u64().unwrap() > 0);
+        let file = &diff["files"][0];
+        let hunk = &file["hunks"][0];
+        assert_eq!(hunk["staged"], staged);
+        let apply = || {
+            client.post(format!("{url}/{op}-hunk")).json(&json!({
+                "worktree": "main", "path": file["path"], "patch": hunk["patch"],
+            }))
+        };
+        assert_eq!(apply().send().await.unwrap().status(), 200);
+        assert!(apply().send().await.unwrap().status().is_client_error());
+        if op != "revert" {
+            assert_eq!(std::fs::read_to_string(&readme).unwrap(), "edited\n");
+        }
+    }
+    assert_eq!(std::fs::read(readme).unwrap(), original);
+
+    let leases = format!("{base}/api/hive/leases");
+    let acquire = || {
+        client.post(&leases).json(&json!({
+            "projectId": id, "pathPrefix": "src", "worktree": "main", "owner": "fixture",
+        }))
+    };
+    let first: Value = acquire().send().await.unwrap().json().await.unwrap();
+    let manual = first["lease"]["id"].as_str().unwrap();
+    let release = |lease: &str| client.delete(format!("{leases}/{lease}"));
+    assert_eq!(release(manual).send().await.unwrap().status(), 200);
+
+    let second: Value = acquire().send().await.unwrap().json().await.unwrap();
+    let team = second["lease"]["id"].as_str().unwrap();
+    rusqlite::Connection::open(data_dir.join("vectocode.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE folder_leases SET run_id = 'in-progress' WHERE id = ?1",
+            [team],
+        )
+        .unwrap();
+    assert_eq!(release(manual).send().await.unwrap().status(), 404);
+    assert_eq!(release(team).send().await.unwrap().status(), 409);
+    let active: Value = client
+        .get(format!("{leases}?project_id={id}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(active["leases"][0]["runId"], "in-progress");
+    std::fs::remove_dir_all(repo).unwrap();
+    std::fs::remove_dir_all(data_dir).unwrap();
+}
+
+#[tokio::test]
+async fn checkout_safety_github_uses_the_displayed_branch_and_refuses_stale_actions() {
+    use vectocode_core::git::run_git;
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let client = reqwest::Client::new();
+    // This URL is test metadata only. No fetch, push or GitHub request is made.
+    run_git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/octo-demo/fixture.git",
+        ],
+    )
+    .unwrap();
+    let project: Value = client
+        .post(format!("{base}/api/projects"))
+        .json(&json!({ "name": "Fixture", "path": repo }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = project["project"]["id"].as_str().unwrap();
+    let url = format!("{base}/api/projects/{id}");
+    let body: Value = client
+        .post(format!("{url}/worktrees"))
+        .json(&json!({ "name": "feature", "runSetup": false }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let path = PathBuf::from(body["worktree"]["path"].as_str().unwrap());
+    for (label, branch) in [("main", "main"), ("feature", "worktree/feature")] {
+        let details: Value = client
+            .get(format!("{url}/github?worktree={label}"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(details["branch"], branch);
+    }
+    let request = |action: &str, branch: &str| {
+        client.post(format!("{url}/github/{action}"))
+        .json(&json!({
+            "worktree": "feature", "head": branch, "branch": branch, "ownerRepo": "octo-demo/fixture",
+            "base": "main", "title": "Test review", "body": "Verify the selected copy",
+        }))
+    };
+    for action in ["pr", "latest", "push"] {
+        let stale = request(action, "main").send().await.unwrap();
+        assert_eq!(stale.status(), 409);
+        assert!(stale.text().await.unwrap().contains("branch changed"));
+    }
+    assert_eq!(
+        request("pr", "worktree/feature")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    run_git(
+        &path,
+        &["update-ref", "refs/remotes/origin/worktree/feature", "HEAD"],
+    )
+    .unwrap();
+    for (title, target) in [(" ", "main"), ("Review", "worktree/feature")] {
+        let response = client
+            .post(format!("{url}/github/pr"))
+            .json(&json!({
+                "worktree": "feature", "head": "worktree/feature", "base": target,
+                "title": title, "body": "Check invalid input",
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 409);
+    }
+    let opened: Value = request("pr", "worktree/feature")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(opened["pullRequest"]["headBranch"], "worktree/feature");
+    assert_eq!(opened["pullRequest"]["baseBranch"], "main");
+    assert_eq!(
+        run_git(&repo, &["branch", "--show-current"])
+            .unwrap()
+            .trim(),
+        "main"
+    );
+    run_git(
+        &repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/private-fixture.git",
+        ],
+    )
+    .unwrap();
+    let other: Value = client
+        .get(format!("{url}/github?worktree=feature"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(other["hasOrigin"], true);
+    assert_eq!(other["isGithub"], false);
+    assert_eq!(other["reviewsAvailable"], false);
+    assert!(!other.to_string().contains("private-fixture"));
+    assert_eq!(
+        request("pr", "worktree/feature")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    std::fs::remove_dir_all(repo).unwrap();
+    std::fs::remove_dir_all(data_dir).unwrap();
 }
 
 #[tokio::test]
@@ -125,7 +597,7 @@ async fn full_api_contract_end_to_end() {
         .await
         .unwrap();
     assert_eq!(schema["settings"].as_array().unwrap().len(), 50);
-    assert_eq!(schema["slashCommands"].as_array().unwrap().len(), 35);
+    assert_eq!(schema["slashCommands"].as_array().unwrap().len(), 36);
 
     let bad_zero = client
         .put(format!("{base}/api/settings/global"))
@@ -170,7 +642,13 @@ async fn full_api_contract_end_to_end() {
         .await
         .unwrap();
     assert_eq!(put_proj["effective"]["env"]["DEMO_ENV"], "project");
-    assert_eq!(put_proj["effective"]["permissions"]["allow"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        put_proj["effective"]["permissions"]["allow"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 
     // Clearing project override via null restores global value
     let clear_proj: Value = client
@@ -225,14 +703,21 @@ async fn full_api_contract_end_to_end() {
         .unwrap();
     assert_eq!(wt_resp.status(), 201);
     let wt_body: Value = wt_resp.json().await.unwrap();
-    assert!(wt_body["copiedIncludes"].as_array().unwrap().contains(&json!(".env.example")));
+    assert!(
+        wt_body["copiedIncludes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(".env.example"))
+    );
     assert_eq!(wt_body["hookResults"][0]["exitCode"], 0);
     let wt_id = wt_body["worktree"]["id"].as_str().unwrap().to_string();
     let wt_path = PathBuf::from(wt_body["worktree"]["path"].as_str().unwrap());
 
     // Blocked .env read returns 403
     let env_read = client
-        .get(format!("{base}/api/projects/{pid}/file-content?worktree=main&path=.env"))
+        .get(format!(
+            "{base}/api/projects/{pid}/file-content?worktree=main&path=.env"
+        ))
         .send()
         .await
         .unwrap();
@@ -263,7 +748,7 @@ async fn full_api_contract_end_to_end() {
 
     let rew: Value = client
         .post(format!("{base}/api/projects/{pid}/rewind"))
-        .json(&json!({ "worktree": "feat-api", "checkpointId": ckpt_id }))
+        .json(&json!({ "worktree": "feat-api", "checkpointId": ckpt_id, "confirmed": true }))
         .send()
         .await
         .unwrap()
@@ -271,7 +756,11 @@ async fn full_api_contract_end_to_end() {
         .await
         .unwrap();
     assert_eq!(rew["ok"], true);
-    assert!(std::fs::read_to_string(wt_path.join("README.md")).unwrap().contains("hello"));
+    assert!(
+        std::fs::read_to_string(wt_path.join("README.md"))
+            .unwrap()
+            .contains("hello")
+    );
 
     // 6. Threads, messages, steering, auto-compacting, context
     let thr_resp: Value = client
@@ -353,7 +842,12 @@ async fn full_api_contract_end_to_end() {
         .json()
         .await
         .unwrap();
-    assert!(exec_custom["message"].as_str().unwrap().contains("Checking release for v1"));
+    assert!(
+        exec_custom["message"]
+            .as_str()
+            .unwrap()
+            .contains("Checking release for v1")
+    );
 
     let exec_shell: Value = client
         .post(format!("{base}/api/commands/execute"))
@@ -364,10 +858,17 @@ async fn full_api_contract_end_to_end() {
         .json()
         .await
         .unwrap();
-    assert!(!exec_shell["message"].as_str().unwrap().contains("top-secret-xyz-999"));
+    assert!(
+        !exec_shell["message"]
+            .as_str()
+            .unwrap()
+            .contains("top-secret-xyz-999")
+    );
 
     let mentions: Value = client
-        .get(format!("{base}/api/mentions?project_id={pid}&worktree=main&q="))
+        .get(format!(
+            "{base}/api/mentions?project_id={pid}&worktree=main&q="
+        ))
         .send()
         .await
         .unwrap()
@@ -397,7 +898,13 @@ async fn full_api_contract_end_to_end() {
         .json()
         .await
         .unwrap();
-    assert!(skills["skills"].as_array().unwrap().iter().any(|s| s["name"] == "demo-skill"));
+    assert!(
+        skills["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "demo-skill")
+    );
 
     let hook_block: Value = client
         .post(format!("{base}/api/hooks/test"))
@@ -472,7 +979,9 @@ async fn phase2_interactive_review_preview_media_and_browser() {
     // Seed secret for masking verification across raw preview & comments
     client
         .post(format!("{base}/api/vault/secrets"))
-        .json(&json!({ "name": "P2_SECRET", "value": "phase2-secret-value-888", "scope": "global" }))
+        .json(
+            &json!({ "name": "P2_SECRET", "value": "phase2-secret-value-888", "scope": "global" }),
+        )
         .send()
         .await
         .unwrap();
@@ -581,6 +1090,17 @@ async fn phase2_interactive_review_preview_media_and_browser() {
         .unwrap();
     let rc3 = q1["comment"]["id"].as_str().unwrap().to_string();
 
+    assert_eq!(p1["comment"]["worktree"], "main");
+    for (ids, status) in [(json!([rc1, rc1]), 400), (json!([rc1, "missing"]), 409)] {
+        let rejected = client
+            .post(format!("{base}/api/review/comments/send-batch"))
+            .json(&json!({ "threadId": tid, "commentIds": ids }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), status);
+    }
+
     // Send batch into thread
     let batch: Value = client
         .post(format!("{base}/api/review/comments/send-batch"))
@@ -602,6 +1122,14 @@ async fn phase2_interactive_review_preview_media_and_browser() {
     assert!(msg_text.contains("Pin #2"));
     assert!(msg_text.contains("use SQLite WAL"));
 
+    let replay = client
+        .post(format!("{base}/api/review/comments/send-batch"))
+        .json(&json!({ "threadId": tid, "commentIds": [rc1] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 409);
+
     // Verify thread messages contain the review feedback message
     let msgs: Value = client
         .get(format!("{base}/api/threads/{tid}/messages"))
@@ -619,10 +1147,27 @@ async fn phase2_interactive_review_preview_media_and_browser() {
             .any(|m| m["kind"] == "review_feedback")
     );
 
+    for (request, status) in [
+        (json!({ "decision": "approved" }), 400),
+        (json!({ "decision": "approved", "expectedVersion": 2 }), 409),
+        (
+            json!({ "decision": "approved", "expectedVersion": 1, "expectedStatus": "rejected" }),
+            409,
+        ),
+    ] {
+        let rejected = client
+            .post(format!("{base}/api/artifacts/{aid}/decision"))
+            .json(&request)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), status);
+    }
+
     // Artifact decision: changes_requested without note -> 400; with note -> 200; approve -> 200
     let bad_dec = client
         .post(format!("{base}/api/artifacts/{aid}/decision"))
-        .json(&json!({ "decision": "changes_requested", "note": "", "threadId": tid }))
+        .json(&json!({ "expectedVersion": 1, "decision": "changes_requested", "note": "", "threadId": tid }))
         .send()
         .await
         .unwrap();
@@ -630,7 +1175,7 @@ async fn phase2_interactive_review_preview_media_and_browser() {
 
     let req_chg: Value = client
         .post(format!("{base}/api/artifacts/{aid}/decision"))
-        .json(&json!({ "decision": "changes_requested", "note": "Fix mobile header", "threadId": tid }))
+        .json(&json!({ "expectedVersion": 1, "decision": "changes_requested", "note": "Fix mobile header", "threadId": tid }))
         .send()
         .await
         .unwrap()
@@ -641,7 +1186,7 @@ async fn phase2_interactive_review_preview_media_and_browser() {
 
     let approved: Value = client
         .post(format!("{base}/api/artifacts/{aid}/decision"))
-        .json(&json!({ "decision": "approved", "note": "Ship it", "threadId": tid }))
+        .json(&json!({ "expectedVersion": 1, "decision": "approved", "note": "Ship it", "threadId": tid }))
         .send()
         .await
         .unwrap()
@@ -649,6 +1194,7 @@ async fn phase2_interactive_review_preview_media_and_browser() {
         .await
         .unwrap();
     assert_eq!(approved["artifact"]["status"], "approved");
+    assert_eq!(approved["decision"]["version"], 1);
 
     // Preview URL allowlist validation
     let ok_url: Value = client
@@ -703,7 +1249,9 @@ async fn phase2_interactive_review_preview_media_and_browser() {
     assert_eq!(range_resp.bytes().await.unwrap().as_ref(), b"0123456789");
 
     let env_stream = client
-        .get(format!("{base}/api/media/stream?project_id={pid}&worktree=main&path=.env"))
+        .get(format!(
+            "{base}/api/media/stream?project_id={pid}&worktree=main&path=.env"
+        ))
         .send()
         .await
         .unwrap();
@@ -735,7 +1283,9 @@ async fn phase2_interactive_review_preview_media_and_browser() {
 
     let brw_bad = client
         .post(format!("{base}/api/browser/session"))
-        .json(&json!({ "projectId": pid, "url": "https://untrusted.example.com", "task": "Blocked" }))
+        .json(
+            &json!({ "projectId": pid, "url": "https://untrusted.example.com", "task": "Blocked" }),
+        )
         .send()
         .await
         .unwrap();
@@ -804,7 +1354,10 @@ async fn phase3_voice_command_center_and_media_extract() {
         .await
         .unwrap();
     assert_eq!(st0["state"]["sessionState"], "idle");
-    assert_eq!(st0["config"]["keychainConfigured"]["local_whisper_piper"], true);
+    assert_eq!(
+        st0["config"]["keychainConfigured"]["local_whisper_piper"],
+        true
+    );
 
     let ssrf_bad = client
         .put(format!("{base}/api/voice/config"))
@@ -821,7 +1374,7 @@ async fn phase3_voice_command_center_and_media_extract() {
         .json(&json!({
             "provider": "local_whisper_piper",
             "duplex": true,
-            "speaker": "Kore",
+            "speaker": "af_heart",
             "speed": 1.15
         }))
         .send()
@@ -888,7 +1441,12 @@ async fn phase3_voice_command_center_and_media_extract() {
         .unwrap();
     assert_eq!(gated["action"], "needs_ok_gated");
     assert_eq!(gated["triageItem"]["bucket"], "Needs OK");
-    assert!(!gated["triageItem"]["summary"].as_str().unwrap().contains("p3-secret-voice-555"));
+    assert!(
+        !gated["triageItem"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("p3-secret-voice-555")
+    );
 
     // 5. Cross-project snapshot reflects the Needs OK item
     let snap: Value = client
@@ -933,18 +1491,17 @@ async fn phase3_voice_command_center_and_media_extract() {
     assert_eq!(stopped["state"]["active"], false);
     assert_eq!(stopped["state"]["sessionState"], "idle");
 
-    // 8. POST /api/media/extract (video fallback + doc excerpt + 403 secret/traversal)
-    let ext_vid: Value = client
+    // The clip contains a dummy header. Never invent images for undecodable
+    // input. tests/media-windows.py exercises real ffmpeg windows and clips.
+    let ext_vid = client
         .post(format!("{base}/api/media/extract"))
         .json(&json!({ "projectId": pid, "worktree": "main", "path": "assets/clip.mp4", "maxFrames": 3 }))
         .send()
         .await
-        .unwrap()
-        .json()
-        .await
         .unwrap();
-    assert_eq!(ext_vid["kind"], "video");
-    assert!(!ext_vid["keyframes"].as_array().unwrap().is_empty());
+    assert_eq!(ext_vid.status(),400);
+    let error=ext_vid.json::<Value>().await.unwrap();
+    assert!(error.get("keyframes").is_none());
 
     let ext_doc: Value = client
         .post(format!("{base}/api/media/extract"))
@@ -956,7 +1513,12 @@ async fn phase3_voice_command_center_and_media_extract() {
         .await
         .unwrap();
     assert_eq!(ext_doc["kind"], "document");
-    assert!(ext_doc["transcriptExcerpt"].as_str().unwrap().contains("Demo"));
+    assert!(
+        ext_doc["transcriptExcerpt"]
+            .as_str()
+            .unwrap()
+            .contains("Demo")
+    );
 
     let ext_secret = client
         .post(format!("{base}/api/media/extract"))
@@ -983,7 +1545,10 @@ async fn phase4_desktop_and_phone_companion() {
     let (base, data_dir) = spawn_test_server().await;
     let repo = init_test_repo();
     unsafe {
-        std::env::set_var("VECTOCODE_TEST_PICK_FOLDER", repo.to_string_lossy().as_ref());
+        std::env::set_var(
+            "VECTOCODE_TEST_PICK_FOLDER",
+            repo.to_string_lossy().as_ref(),
+        );
     }
     let client = reqwest::Client::new();
 
@@ -1097,7 +1662,10 @@ async fn phase4_desktop_and_phone_companion() {
         .json()
         .await
         .unwrap();
-    let tri_id = rev["data"]["triageItem"]["id"].as_str().unwrap().to_string();
+    let tri_id = rev["data"]["triageItem"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // 4. Phone Companion auth gate: 401 without token
     let unauth = client
@@ -1142,13 +1710,157 @@ async fn phase4_desktop_and_phone_companion() {
     let ov_txt = ov_resp.text().await.unwrap();
     assert!(!ov_txt.contains("companion-secret-404"));
     let ov: Value = serde_json::from_str(&ov_txt).unwrap();
-    assert!(ov["needsOk"].as_array().unwrap().iter().any(|i| i["id"] == tri_id));
+    assert!(
+        ov["needsOk"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == tri_id)
+    );
 
-    // Approve triage item via companion
+    // Short pairing codes can view pending revisions, but only the token can write.
+    let review: Value = client
+        .post(format!("{base}/api/artifacts"))
+        .json(&json!({
+            "threadId": tid, "projectId": pid, "title": "Phone review",
+            "kind": "markdown", "content": "example", "version": 3
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let aid = review["artifact"]["id"].as_str().unwrap();
+    let read_only: Value = client
+        .get(format!("{base}/api/companion/overview"))
+        .header("X-Companion-Code", &code)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        read_only["pendingArtifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == aid && item["version"] == 3)
+    );
+    for (path, body) in [
+        (
+            format!("triage/{tri_id}/action"),
+            json!({"action": "approve"}),
+        ),
+        (
+            format!("triage/{aid}/action"),
+            json!({"action": "approve", "kind": "artifact", "expectedVersion": 3}),
+        ),
+        (
+            String::from("steer"),
+            json!({"threadId": tid, "content": "Short code"}),
+        ),
+    ] {
+        let denied = client
+            .post(format!("{base}/api/companion/{path}"))
+            .header("X-Companion-Code", &code)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 401);
+    }
+    for (version, status) in [(2, 409), (3, 200), (3, 409)] {
+        let result = client
+            .post(format!("{base}/api/companion/triage/{aid}/action"))
+            .bearer_auth(&token)
+            .json(&json!({"action": "approve", "kind": "artifact", "expectedVersion": version}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status(), status);
+    }
+
+    // A stale review cannot be accepted after even a one-byte edit.
+    let shown = ov["needsOk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == tri_id)
+        .unwrap()["reviewToken"]
+        .as_str()
+        .unwrap();
+    assert_eq!(shown.len(), 64);
+    let readme = repo.join("README.md");
+    let mut bytes = std::fs::read(&readme).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(&readme, bytes).unwrap();
+    for channel in ["work", "companion"] {
+        for body in [
+            json!({"action":"approve"}),
+            json!({"action":"approve","reviewToken":shown}),
+        ] {
+            let stale = client
+                .post(format!("{base}/api/{channel}/triage/{tri_id}/action"))
+                .bearer_auth(&token)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(stale.status(), 409);
+        }
+    }
+    let current: Value = client
+        .get(format!("{base}/api/work/triage?project_id={pid}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let current = current["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == tri_id)
+        .unwrap();
+    assert_eq!(current["status"], "pending");
+    assert_ne!(current["reviewToken"], shown);
+    let extra = repo.join(".vectocode/commands/ship-check.md");
+    let mut bytes = std::fs::read(&extra).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(&extra, bytes).unwrap();
+    let stale = client
+        .post(format!("{base}/api/work/triage/{tri_id}/action"))
+        .json(&json!({"action":"approve", "reviewToken":current["reviewToken"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), 409);
+    let fresh: Value = client
+        .get(format!("{base}/api/companion/overview"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let fresh = fresh["needsOk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == tri_id)
+        .unwrap();
+    assert_eq!(fresh["status"], "pending");
+    assert_ne!(current["reviewToken"], fresh["reviewToken"]);
+
+    // Approve the newly inspected revision via companion.
     let act: Value = client
         .post(format!("{base}/api/companion/triage/{tri_id}/action"))
         .header("Authorization", format!("Bearer {token}"))
-        .json(&json!({ "action": "approve", "note": "" }))
+        .json(&json!({ "action": "approve", "note": "", "reviewToken": fresh["reviewToken"] }))
         .send()
         .await
         .unwrap()
@@ -1157,6 +1869,22 @@ async fn phase4_desktop_and_phone_companion() {
         .unwrap();
     assert_eq!(act["ok"], true);
     assert_eq!(act["item"]["bucket"], "Ready to Ship");
+
+    let repeated = client
+        .post(format!("{base}/api/companion/triage/{tri_id}/action"))
+        .bearer_auth(&token)
+        .json(&json!({ "action": "reject" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(repeated.status(), 409);
+    let late_desktop_reject = client
+        .post(format!("{base}/api/work/triage/{tri_id}/action"))
+        .json(&json!({ "action": "reject" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(late_desktop_reject.status(), 409);
 
     // Steer via companion (202, masked)
     let steer_resp = client
@@ -1168,7 +1896,12 @@ async fn phase4_desktop_and_phone_companion() {
         .unwrap();
     assert_eq!(steer_resp.status(), 202);
     let steer_body: Value = steer_resp.json().await.unwrap();
-    assert!(!steer_body["queued"]["content"].as_str().unwrap().contains("companion-secret-404"));
+    assert!(
+        !steer_body["queued"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("companion-secret-404")
+    );
 
     // Revoke invalidates token immediately (401)
     let rev_resp: Value = client
@@ -1262,6 +1995,94 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
     assert!(workers.iter().any(|w| w["worker"] == "planner"));
     assert!(workers.iter().any(|w| w["worker"] == "executor"));
     assert!(completed_run["finalMessageId"].as_str().is_some());
+    assert_eq!(completed_run["worktree"], "main");
+    assert_eq!(completed_run["checkpointStage"], "building");
+    assert!(completed_run["checkpointAt"].as_str().is_some());
+    assert_eq!(
+        completed_run["requestMessageId"],
+        run_body["userMessage"]["id"]
+    );
+    let ended = client
+        .post(format!("{base}/api/threads/{tid}/runs/{run_id}/cancel"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ended.status(), 409);
+
+    let handoff = json!({
+        "content": "Review the earlier result", "model": "gpt-5-codex", "provider": "codex",
+        "handoff": { "sourceRunId": run_id, "requestId": uuid::Uuid::new_v4().to_string() }
+    });
+    let endpoint = format!("{base}/api/threads/{tid}/runs");
+    let follow_up = client.post(&endpoint).json(&handoff).send().await.unwrap();
+    assert_eq!(follow_up.status(), 202);
+    let accepted: Value = follow_up.json().await.unwrap();
+    assert_eq!(accepted["run"]["handoffSourceId"], run_id);
+    assert_eq!(accepted["run"]["provider"], "codex");
+    let repeated: Value = client
+        .post(&endpoint)
+        .json(&handoff)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(repeated["run"]["id"], accepted["run"]["id"]);
+    assert_eq!(repeated["run"]["reused"], true);
+    assert_eq!(repeated["userMessage"], Value::Null);
+    let mut handoff_completed = false;
+    for _ in 0..60 {
+        let saved: Value = client
+            .get(&endpoint)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if saved["runs"].as_array().unwrap().iter().any(|run| {
+            run["id"] == accepted["run"]["id"]
+                && run["handoffSourceId"] == run_id
+                && run["status"] == "completed"
+        }) {
+            handoff_completed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
+    assert!(
+        handoff_completed,
+        "follow-up did not finish with a persisted source run"
+    );
+
+    let missing_workspace: Value = client
+        .post(format!("{base}/api/threads"))
+        .json(&json!({ "projectId": pid, "worktree": "missing-worktree", "title": "Unavailable worktree" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let missing_id = missing_workspace["thread"]["id"].as_str().unwrap();
+    let missing_endpoint = format!("{base}/api/threads/{missing_id}/runs");
+    let run = client
+        .post(&missing_endpoint)
+        .json(&json!({ "content": "Run in the selected worktree" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(run.status(), 409);
+    let runs: Value = client
+        .get(&missing_endpoint)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(runs["runs"], json!([]));
 
     // 2. stream: true on /messages + immediate cancel
     let cancel_start = client
@@ -1283,8 +2104,17 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
         .unwrap();
     assert_eq!(canceled["ok"], true);
     assert_eq!(canceled["run"]["status"], "canceled");
+    let repeated_cancel: Value = client
+        .post(format!("{base}/api/threads/{tid}/runs/{c_run_id}/cancel"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(repeated_cancel["run"]["status"], "canceled");
 
-    // 3. VectoHive parallel runner: overlapping folders -> 409; disjoint -> 202 + @verifier -> Ready to Ship
+    // 3. VectoHive rejects overlapping folders and checks disjoint worker slices.
     let overlap_resp = client
         .post(format!("{base}/api/hive/runs"))
         .json(&json!({
@@ -1329,10 +2159,10 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
             .json()
             .await
             .unwrap();
-        if runs_res["runs"]
-            .as_array()
-            .is_some_and(|arr| arr.iter().any(|r| r["id"] == hive_run_id && r["status"] == "completed"))
-        {
+        if runs_res["runs"].as_array().is_some_and(|arr| {
+            arr.iter()
+                .any(|r| r["id"] == hive_run_id && r["status"] == "completed")
+        }) {
             hive_done = true;
             break;
         }
@@ -1348,13 +2178,12 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
         .json()
         .await
         .unwrap();
-    assert!(
-        posts["posts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|p| p["author"] == "verifier")
-    );
+    assert!(posts["posts"].as_array().unwrap().iter().any(|p| {
+        p["author"] == "local-checks"
+            && p["body"]
+                .as_str()
+                .is_some_and(|body| body.contains("passed their tracked Git diff checks"))
+    }));
 
     let triage: Value = client
         .get(format!("{base}/api/work/triage?project_id={pid}"))
@@ -1364,13 +2193,20 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
         .json()
         .await
         .unwrap();
-    assert!(
-        triage["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|i| i["bucket"] == "Ready to Ship")
-    );
+    let slices: Vec<_> = triage["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["threadId"] == tid)
+        .collect();
+    assert_eq!(slices.len(), 2);
+    assert!(slices.iter().all(|item| {
+        item["bucket"] == "Active"
+            && item["summary"]
+                .as_str()
+                .unwrap()
+                .contains("2 of 2 worker slices")
+    }));
 
     // 4. Voice status bridge diagnostics + session stop transcriptCard + GET /api/voice/sessions/:id/transcript
     let vst: Value = client
@@ -1409,8 +2245,19 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(stop_body["transcriptCard"]["turns"].as_array().unwrap().len() >= 2);
-    assert!(!stop_body["transcriptCard"]["bullets"].as_array().unwrap().is_empty());
+    assert!(
+        stop_body["transcriptCard"]["turns"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 2
+    );
+    assert!(
+        !stop_body["transcriptCard"]["bullets"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 
     let fetched_tr: Value = client
         .get(format!("{base}/api/voice/sessions/{vsid}/transcript"))
@@ -1431,8 +2278,16 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
         .await
         .unwrap();
     let msg_arr = msgs_after_stop["messages"].as_array().unwrap();
-    assert!(msg_arr.iter().any(|m| m["kind"] == "voice_divider" && m["meta"]["event"] == "start"));
-    assert!(msg_arr.iter().any(|m| m["kind"] == "voice_divider" && m["meta"]["event"] == "stop"));
+    assert!(
+        msg_arr
+            .iter()
+            .any(|m| m["kind"] == "voice_divider" && m["meta"]["event"] == "start")
+    );
+    assert!(
+        msg_arr
+            .iter()
+            .any(|m| m["kind"] == "voice_divider" && m["meta"]["event"] == "stop")
+    );
     assert!(msg_arr.iter().any(|m| m["kind"] == "voice_transcript"));
 
     let _ = std::fs::remove_dir_all(&repo);
@@ -1505,7 +2360,10 @@ async fn desktop_focus_requires_matching_instance_token() {
         .await
         .unwrap();
     assert_eq!(ok.status(), reqwest::StatusCode::OK);
-    assert!(rx.try_recv().is_ok(), "Valid focus request must signal desktop window wake-up");
+    assert!(
+        rx.try_recv().is_ok(),
+        "Valid focus request must signal desktop window wake-up"
+    );
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -1578,7 +2436,12 @@ async fn github_vault_detect_verify_and_quota_refresh_endpoints_work() {
         .unwrap();
     assert_eq!(setup_resp.status(), 200);
     let setup_body: Value = setup_resp.json().await.unwrap();
-    assert!(setup_body["manifest"].as_str().unwrap().contains("VectoCode "));
+    assert!(
+        setup_body["manifest"]
+            .as_str()
+            .unwrap()
+            .contains("VectoCode ")
+    );
 
     let repos_body: Value = client
         .get(format!("{base}/api/github/repos"))
@@ -1609,12 +2472,38 @@ async fn github_vault_detect_verify_and_quota_refresh_endpoints_work() {
         .json()
         .await
         .unwrap();
-    assert_eq!(ov["isGitHub"].as_bool().or(ov["isGithub"].as_bool()), Some(true));
+    assert_eq!(
+        ov["isGitHub"].as_bool().or(ov["isGithub"].as_bool()),
+        Some(true)
+    );
     assert_eq!(ov["ownerRepo"], "octo-demo/vectocode-app");
 
+    let selected: Value = client
+        .post(format!("{base}/api/projects/{pid}/worktrees"))
+        .json(&json!({ "name": "settings-fix", "runSetup": false }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let path = PathBuf::from(selected["worktree"]["path"].as_str().unwrap());
+    // The test adapter has no network. Mark this checkout's commit as published locally.
+    vectocode_core::git::run_git(
+        &path,
+        &[
+            "update-ref",
+            "refs/remotes/origin/worktree/settings-fix",
+            "HEAD",
+        ],
+    )
+    .unwrap();
     let pr: Value = client
         .post(format!("{base}/api/projects/{pid}/github/pr"))
-        .json(&json!({ "title": "Add Settings UI", "body": "Cleaned up Settings." }))
+        .json(&json!({
+            "title": "Add Settings UI", "body": "Cleaned up Settings.",
+            "worktree": "settings-fix", "head": "worktree/settings-fix",
+        }))
         .send()
         .await
         .unwrap()
@@ -1622,6 +2511,7 @@ async fn github_vault_detect_verify_and_quota_refresh_endpoints_work() {
         .await
         .unwrap();
     assert_eq!(pr["pullRequest"]["number"], 99);
+    assert_eq!(pr["pullRequest"]["headBranch"], "worktree/settings-fix");
 
     let qref: Value = client
         .post(format!("{base}/api/quota/refresh"))
@@ -2106,7 +2996,10 @@ async fn computer_use_connectors_and_builtin_mcp_routes() {
         .text()
         .await
         .unwrap();
-    assert!(mcp_click_text.contains("\"needsConfirmation\":true") || mcp_click_text.contains("needsConfirmation"));
+    assert!(
+        mcp_click_text.contains("\"needsConfirmation\":true")
+            || mcp_click_text.contains("needsConfirmation")
+    );
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }
@@ -2179,24 +3072,52 @@ async fn orchestrator_gear_three_stage_run_and_voice_dispatch() {
 
     // Collect broadcast events until run.completed
     let mut tool_names: Vec<String> = Vec::new();
-    let mut completed = false;
+    // A local Git check can be quiet for more than half a second on a busy
+    // builder. Keep the absolute deadline, and verify both the event and the
+    // committed run so that a missing event never counts as success.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-    while tokio::time::Instant::now() < deadline && !completed {
-        match tokio::time::timeout(std::time::Duration::from_millis(500), ev_rx.recv()).await {
-            Ok(Ok(ev)) => {
-                if ev["type"] == "run.tool" && ev["runId"] == run_id {
-                    if let Some(name) = ev["name"].as_str() {
-                        tool_names.push(name.to_string());
-                    }
-                }
-                if ev["type"] == "run.completed" && ev["runId"] == run_id {
-                    completed = true;
+    let terminal = loop {
+        let ev = match tokio::time::timeout_at(deadline, ev_rx.recv()).await {
+            Ok(Ok(event)) => event,
+            Ok(Err(error)) => panic!("Run {run_id} event stream closed or lost events: {error}"),
+            Err(_) => break "timeout".to_string(),
+        };
+        if ev["runId"] != run_id {
+            continue;
+        }
+        match ev["type"].as_str() {
+            Some("run.tool") => {
+                if let Some(name) = ev["name"].as_str() {
+                    tool_names.push(name.to_string());
                 }
             }
-            _ => break,
+            Some(kind @ ("run.completed" | "run.error" | "run.canceled")) => {
+                break kind.to_string();
+            }
+            _ => {}
         }
-    }
-    assert!(completed, "Orchestrator run did not emit run.completed");
+    };
+    let saved: Value = client
+        .get(format!("{base}/api/threads/{tid}/runs"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let run = saved["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|run| run["id"] == run_id)
+        .expect("accepted run must be persisted");
+    assert_eq!(
+        terminal, "run.completed",
+        "Expected a completion event. Stored status {}, stage {}, tools {tool_names:?}",
+        run["status"], run["checkpointStage"]
+    );
+    assert_eq!(run["status"], "completed");
+    assert!(run["finalMessageId"].is_string());
     let plan_idx = tool_names
         .iter()
         .position(|n| n == "orchestrator.plan")
@@ -2254,4 +3175,752 @@ async fn orchestrator_gear_three_stage_run_and_voice_dispatch() {
 
     let _ = std::fs::remove_dir_all(&repo);
     let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+async fn wait_for_run(client: &reqwest::Client, endpoint: &str, id: &str) -> Value {
+    for _ in 0..160 {
+        let saved: Value = client
+            .get(endpoint)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(found) = saved["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            && found["status"] != "running"
+        {
+            return found.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("Run {id} did not finish");
+}
+
+#[tokio::test]
+async fn same_task_handoff_keeps_prior_check_separate_and_rechecks_updated_worktree() {
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let client = reqwest::Client::new();
+    let project: Value = client
+        .post(format!("{base}/api/projects"))
+        .json(&json!({"name":"evidence", "path":repo}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pid = project["project"]["id"].as_str().unwrap();
+    let thread: Value = client
+        .post(format!("{base}/api/threads"))
+        .json(&json!({"projectId":pid, "title":"Check tracked changes", "gear":"Orchestrator"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let tid = thread["thread"]["id"].as_str().unwrap();
+    let endpoint = format!("{base}/api/threads/{tid}/runs");
+    // Include the fixture's local agents and commands in the index.
+    vectocode_core::git::run_git(&repo, &["add", ".vectocode"]).unwrap();
+    std::fs::write(repo.join("README.md"), "Bad spacing.  \n").unwrap();
+    let first: Value = client.post(&endpoint)
+        .json(&json!({"content":"Inspect the README", "provider":"claude", "model":"claude-sonnet-4-6"}))
+        .send().await.unwrap().json().await.unwrap();
+    let first_id = first["run"]["id"].as_str().unwrap();
+    let run = wait_for_run(&client, &endpoint, first_id).await;
+    assert_eq!(run["status"], "completed");
+    let check = &run["gitEvidence"];
+    assert_eq!(check["status"], "failed");
+    assert!(check["summary"].as_str().unwrap().contains("README.md:1"));
+    let source = format!("{endpoint}/{first_id}/evidence");
+    let current: Value = client
+        .get(&source)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(current["freshness"], "current");
+    assert_eq!(current["gitEvidence"], *check);
+    let other = client
+        .get(format!("{base}/api/threads/other/runs/{first_id}/evidence"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other.status(), 404);
+    std::fs::write(repo.join("README.md"), "Correct spacing.\n").unwrap();
+    let changed: Value = client
+        .get(&source)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(changed["freshness"], "stale");
+    assert_eq!(changed["gitEvidence"], *check);
+    let handoff = json!({
+        "content":"Check the correction", "provider":"codex", "model":"gpt-5-codex",
+        "handoff":{"sourceRunId":first_id, "requestId":uuid::Uuid::new_v4().to_string()}
+    });
+    let second: Value = client
+        .post(&endpoint)
+        .json(&handoff)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let second_id = second["run"]["id"].as_str().unwrap();
+    let run = wait_for_run(&client, &endpoint, second_id).await;
+    assert_eq!(run["status"], "completed");
+    assert_eq!(run["handoffSourceId"], first_id);
+    assert_eq!(run["gitEvidence"]["status"], "passed");
+    assert_eq!(run["gitEvidence"]["baseCommit"], check["baseCommit"]);
+    assert_ne!(run["gitEvidence"]["candidate"], check["candidate"]);
+    assert_eq!(run["workerEvents"][0]["worker"], "handoff");
+    assert_eq!(run["workerEvents"][1]["worker"], "handoff.verify");
+    // Deterministic local adapter echoes the actual prompt delivered to the second provider.
+    let prompt = run["outputText"].as_str().unwrap();
+    assert!(prompt.contains("\"freshness\":\"stale\""));
+    assert!(prompt.contains("README.md:1"));
+    assert!(prompt.contains("Check the correction"));
+    assert!(!prompt.contains("Bad spacing."));
+    let repeated: Value = client
+        .post(&endpoint)
+        .json(&handoff)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(repeated["run"]["id"], second_id);
+    assert_eq!(repeated["run"]["reused"], true);
+    std::fs::remove_dir_all(repo).unwrap();
+    std::fs::remove_dir_all(data_dir).unwrap();
+}
+
+#[tokio::test]
+async fn team_rejects_cross_project_and_failed_worktree_creation_before_dispatch() {
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let client = reqwest::Client::new();
+    let project: Value = client
+        .post(format!("{base}/api/projects"))
+        .json(&json!({"name":"isolated", "path":repo}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pid = project["project"]["id"].as_str().unwrap();
+    let thread: Value = client
+        .post(format!("{base}/api/threads"))
+        .json(&json!({"projectId":pid, "title":"Isolation failure", "gear":"VectoHive"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let tid = thread["thread"]["id"].as_str().unwrap();
+    let endpoint = format!("{base}/api/hive/runs");
+    let mut req = json!({"projectId":pid,"threadId":"missing","goal":"Work in isolation",
+        "workers":[{"name":"test","folder":"src","provider":"claude"}]});
+    let other = client.post(&endpoint).json(&req).send().await.unwrap();
+    assert_eq!(other.status(), 409);
+    req["threadId"] = json!(tid);
+    // A file in place of the worktree directory makes checkout creation fail reliably.
+    let parent = data_dir.join("worktrees");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::fs::write(parent.join(pid), "blocked").unwrap();
+    let failed = client.post(&endpoint).json(&req).send().await.unwrap();
+    assert_eq!(failed.status(), 409);
+    assert!(failed.text().await.unwrap().contains("No worker started"));
+    let runs: Value = client
+        .get(format!("{base}/api/threads/{tid}/runs"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(runs["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(runs["runs"][0]["status"], "error");
+    assert_eq!(runs["runs"][0]["finalMessageId"], Value::Null);
+    for resource in ["leases", "posts"] {
+        let response: Value = client
+            .get(format!("{base}/api/hive/{resource}?project_id={pid}"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(response[resource], json!([]));
+    }
+    assert_eq!(vectocode_core::git::list_worktrees(&repo).unwrap().len(), 1);
+    std::fs::remove_dir_all(repo).unwrap();
+    std::fs::remove_dir_all(data_dir).unwrap();
+}
+
+#[tokio::test]
+async fn schedules_require_fresh_consent_and_only_tick_for_the_owning_session() {
+    let (base, data_dir) = spawn_test_server().await;
+    let client = reqwest::Client::new();
+    let url = format!("{base}/api/schedules");
+    let create = |name, worktree| {
+        client.post(&url).json(&json!({
+        "projectId":"default","name":name, "prompt":"Summarize the current task", "worktree":worktree,
+        "kind":"loop","intervalSecs":5,"maxIterations":1,"enabled":true,
+    })).send()
+    };
+    let stored: Value = create("Old enabled task", "main")
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let item = &stored["schedule"];
+    let id = item["id"].as_str().unwrap();
+    let action = |body: Value| client.post(format!("{url}/{id}/action")).json(&body).send();
+    let request =
+        json!({"action":"start","expected":item,"confirmed":true,"model":"local:fixture"});
+    let list: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
+    assert!(
+        list["activity"][id]["timer"].is_null(),
+        "old enabled rows never launch by themselves"
+    );
+    for (field, value) in [
+        ("confirmed", json!(false)),
+        ("model", json!("claude:test")),
+        ("model", json!("local:")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = value;
+        assert_eq!(action(invalid).await.unwrap().status(), 409);
+    }
+    let mut stale = request.clone();
+    stale["expected"]["prompt"] = json!("Earlier task");
+    assert_eq!(action(stale).await.unwrap().status(), 409);
+    let reply: Value = action(request.clone()).await.unwrap().json().await.unwrap();
+    let owner = reply["owner"].as_str().unwrap();
+    let poll = json!({"action":"poll","owner":owner});
+    assert_eq!(action(request.clone()).await.unwrap().status(), 409);
+    assert_eq!(
+        action(json!({"action":"poll","owner":"other"}))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    let early: Value = action(poll.clone()).await.unwrap().json().await.unwrap();
+    assert!(early["run"].is_null());
+    assert!(
+        action(json!({"action":"stop","owner":owner}))
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert_eq!(action(poll).await.unwrap().status(), 409);
+    let reply: Value = action(request.clone()).await.unwrap().json().await.unwrap();
+    let poll = json!({"action":"poll","owner":reply["owner"]});
+    tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
+    let (one, two) = tokio::join!(action(poll.clone()), action(poll.clone()));
+    let pair = [
+        one.unwrap().json::<Value>().await.unwrap(),
+        two.unwrap().json::<Value>().await.unwrap(),
+    ];
+    assert_eq!(
+        pair.iter().filter(|r| r["run"]["id"].is_string()).count(),
+        1,
+        "{pair:?}"
+    );
+    for _ in 0..50 {
+        let result: Value = action(poll.clone()).await.unwrap().json().await.unwrap();
+        if result["timer"].is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let list: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
+    let history = list["activity"][id]["history"].as_array().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["model"], "local:fixture");
+    assert_eq!(history[0]["status"], "completed", "{list}");
+    assert_eq!(list["schedules"][0]["runCount"], 1);
+    assert!(list["activity"][id]["timer"].is_null());
+    assert_eq!(action(poll).await.unwrap().status(), 409);
+    let mut manual = json!({"action":"run","expected":list["schedules"][0],"model":"local:fixture","shield":"Plan","confirmed":true});
+    let started: Value = action(manual.clone()).await.unwrap().json().await.unwrap();
+    assert!(started["run"]["threadId"].is_string(), "{started}");
+    assert_eq!(action(manual.clone()).await.unwrap().status(), 409);
+    let wrong: Value = create("Missing worktree", "unknown")
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    manual["expected"] = wrong["schedule"].clone();
+    let wrong_id = wrong["schedule"]["id"].as_str().unwrap();
+    assert!(
+        !client
+            .post(format!("{url}/{wrong_id}/action"))
+            .json(&manual)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    let _ = std::fs::remove_dir_all(data_dir);
+}
+
+#[tokio::test]
+async fn project_plugin_install_review_draft_disable_update_and_remove() {
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let client = reqwest::Client::new();
+    let project: Value = client
+        .post(format!("{base}/api/projects"))
+        .json(&json!({"name":"plugin test", "path":repo}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pid = project["project"]["id"].as_str().unwrap();
+    let url = format!("{base}/api/extensions/plugins");
+    let manifest = json!({"format":1,"id":"studio","name":"Studio review",
+        "commands":[{"name":"check","description":"Check design","prompt":"Inspect $ARGUMENTS"}],
+        "skills":[{"name":"brief","description":"Write brief","prompt":"Create a plain-language brief."}]});
+    let save = json!({"projectId":pid,"id":"studio","scope":"project","action":"save","manifest":manifest});
+    let get = || client.get(&url).query(&[("project_id", pid)]).send();
+    let update = |action: &str, revision: &str| {
+        client
+            .post(&url)
+            .json(
+                &json!({"projectId":pid,"id":"studio","scope":"project","action":action,"expectedRevision":revision}),
+            )
+            .send()
+    };
+    let cmd = |project: &str, input: &str| {
+        client
+            .post(format!("{base}/api/commands/execute"))
+            .json(&json!({"projectId":project,"input":input}))
+            .send()
+    };
+    let mut bad = save.clone();
+    bad["manifest"]["scripts"] = json!({"install":"unsupported"});
+    assert_eq!(
+        client.post(&url).json(&bad).send().await.unwrap().status(),
+        400
+    );
+    assert_eq!(
+        client.post(&url).json(&save).send().await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        client.post(&url).json(&save).send().await.unwrap().status(),
+        409
+    );
+    let a: Value = get().await.unwrap().json().await.unwrap();
+    assert_eq!(a["plugins"][0]["enabled"], false);
+    assert_eq!(cmd(pid, "/studio:check UI").await.unwrap().status(), 400);
+    let v = a["plugins"][0]["revision"].as_str().unwrap();
+    assert_eq!(update("enable", v).await.unwrap().status(), 200);
+    assert_eq!(update("remove", v).await.unwrap().status(), 409);
+    let commands: Value = client
+        .get(format!("{base}/api/commands"))
+        .query(&[("project_id", pid)])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        commands["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["source"] == "project_plugin")
+            .count(),
+        2
+    );
+    let draft: Value = cmd(pid, "/studio:check UI")
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(draft["kind"], "plugin_draft");
+    assert_eq!(draft["data"]["draft"], "Inspect UI");
+    let brief: Value = cmd(pid, "/studio:brief")
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(brief["data"]["draft"], "Create a plain-language brief.");
+    assert_eq!(
+        cmd("default", "/studio:check UI").await.unwrap().status(),
+        400
+    );
+    let b: Value = get().await.unwrap().json().await.unwrap();
+    let vb = b["plugins"][0]["revision"].as_str().unwrap();
+    assert_eq!(update("disable", vb).await.unwrap().status(), 200);
+    assert_eq!(cmd(pid, "/studio:check UI").await.unwrap().status(), 400);
+    let c: Value = get().await.unwrap().json().await.unwrap();
+    let vc = c["plugins"][0]["revision"].as_str().unwrap();
+    assert_eq!(update("enable", vc).await.unwrap().status(), 200);
+    let d: Value = get().await.unwrap().json().await.unwrap();
+    let mut edit = save.clone();
+    edit["expectedRevision"] = d["plugins"][0]["revision"].clone();
+    edit["manifest"]["commands"][0]["prompt"] = json!("Check again");
+    assert_eq!(
+        client.post(&url).json(&edit).send().await.unwrap().status(),
+        200
+    );
+    let e: Value = get().await.unwrap().json().await.unwrap();
+    assert_eq!(e["plugins"][0]["enabled"], false);
+    assert_eq!(
+        update("remove", e["plugins"][0]["revision"].as_str().unwrap())
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let f: Value = get().await.unwrap().json().await.unwrap();
+    assert_eq!(f["plugins"], json!([]));
+    std::fs::remove_dir_all(repo).unwrap();
+    std::fs::remove_dir_all(data_dir).unwrap();
+}
+
+#[tokio::test]
+async fn compaction_context_api_covers_direct_stream_team_and_disabled_turns() {
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let client = reqwest::Client::new();
+    let project: Value = client
+        .post(format!("{base}/api/projects"))
+        .json(&json!({"name":"Context","path":repo}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pid = project["project"]["id"].as_str().unwrap();
+    let thread: Value = client
+        .post(format!("{base}/api/threads"))
+        .json(&json!({"projectId":pid,"model":"local:fixture","gear":"Quick"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let tid = thread["thread"]["id"].as_str().unwrap();
+    let chat = format!("{base}/api/threads/{tid}");
+    let command = |input: &str| {
+        client
+            .post(format!("{base}/api/commands/execute"))
+            .json(&json!({"input":input,"threadId":tid,"projectId":pid,"worktree":"main"}))
+    };
+    let metrics = || client.get(format!("{chat}/context"));
+    let direct = |input: &str, simulated: i64| {
+        client
+            .post(format!("{chat}/messages"))
+            .json(&json!({"content":input,"simulateTokens":simulated}))
+    };
+    let m: Value = metrics().send().await.unwrap().json().await.unwrap();
+    assert_eq!(m["provider"], "local");
+    assert_eq!(m["model"], "local:fixture");
+    assert_eq!(m["usageSource"], "estimated");
+    assert_eq!(m["budgetSource"], "app_default");
+    assert_eq!(m["tokenBudget"], 200000);
+    assert_eq!(m["providerContextWindow"], Value::Null);
+    assert_eq!(m["autoCompact"]["effectiveCeilingTokens"], 160000);
+    assert_eq!(m["breakdown"]["filesTokens"], Value::Null);
+    assert_eq!(m["breakdown"]["toolsTokens"], Value::Null);
+    assert!(
+        m["envVars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["value"] == "***")
+    );
+    assert_eq!(
+        command("/autocompact 4k").send().await.unwrap().status(),
+        200
+    );
+    let first: Value = direct("Track the violet layout", 4100)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["autoCompacted"], true, "{first}");
+    assert_eq!(
+        first["thread"]["tokenCount"],
+        first["compaction"]["afterTokens"]
+    );
+    let info: Value = metrics().send().await.unwrap().json().await.unwrap();
+    assert_eq!(info["autoCompact"]["effectiveCeilingTokens"], 4000);
+    assert_eq!(info["lastCompaction"]["id"], first["compaction"]["id"]);
+    assert_eq!(info["lastCompaction"]["reason"], "auto");
+    assert_eq!(info["tokenCount"], info["breakdown"]["chatTokens"]);
+    assert_eq!(
+        client
+            .post(format!("{chat}/compact"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    let second: Value = direct("Only phones", 0)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let answer = second["assistantMessage"]["content"].as_str().unwrap();
+    assert!(answer.contains("Track the violet layout") && answer.contains("Only phones"));
+    assert_eq!(answer.matches("Previous conversation excerpts").count(), 1);
+    let runs = format!("{chat}/runs");
+    let stream: Value = client
+        .post(&runs)
+        .json(&json!({"content":"Verify the form","simulateTokens":4300}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let completed = wait_for_run(&client, &runs, stream["run"]["id"].as_str().unwrap()).await;
+    assert_eq!(completed["status"], "completed");
+    let wait_checkpoint = |old: Value| {
+        let client = client.clone();
+        let url = format!("{chat}/context");
+        async move {
+            for _ in 0..80 {
+                let m: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
+                if m["lastCompaction"]["id"] != old && m["lastCompaction"]["id"].is_string() {
+                    assert_eq!(m["running"], false);
+                    return m;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            panic!("No automatic checkpoint after {old}");
+        }
+    };
+    let streamed = wait_checkpoint(first["compaction"]["id"].clone()).await;
+    assert!(streamed["lastCompaction"]["beforeTokens"].as_i64().unwrap() > 4000);
+    let history: Value = client
+        .get(format!("{chat}/messages"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let messages = history["messages"].as_array().unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| m["kind"] == "compaction")
+            .count(),
+        2
+    );
+    let response = messages
+        .iter()
+        .find(|m| m["id"] == completed["finalMessageId"])
+        .unwrap();
+    assert!(
+        response["content"]
+            .as_str()
+            .unwrap()
+            .contains("Only phones")
+    );
+    assert_eq!(
+        command("/autocompact off").send().await.unwrap().status(),
+        200
+    );
+    let disabled: Value = direct("Preserve the original prompt", 4400)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(disabled["autoCompacted"], false);
+    assert!(disabled["thread"]["tokenCount"].as_i64().unwrap() > 4000);
+    assert_eq!(
+        command("/autocompact 4k").send().await.unwrap().status(),
+        200
+    );
+    let team: Value = client.post(format!("{base}/api/hive/runs")).json(&json!({
+        "threadId":tid,"projectId":pid,"goal":"Check separate module docs",
+        "workers":[{"name":"docs","provider":"claude","folder":"docs"},{"name":"tests","provider":"agy","folder":"tests"}]
+    })).send().await.unwrap().json().await.unwrap();
+    let done = wait_for_run(&client, &runs, team["run"]["id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "completed");
+    let after_team = wait_checkpoint(streamed["lastCompaction"]["id"].clone()).await;
+    assert!(after_team["tokenCount"].as_i64().unwrap() < 4000);
+    let resumed: Value = direct("Return to the layout", 0)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        resumed["assistantMessage"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Check separate module docs")
+    );
+    let changed: Value = client
+        .post(format!("{chat}/messages"))
+        .json(&json!({"content":"A new scope","model":"local:different"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = changed["assistantMessage"]["content"].as_str().unwrap();
+    assert!(
+        !other.contains("violet")
+            && !other.contains("Only phones")
+            && !other.contains("Previous conversation")
+    );
+    assert_eq!(changed["thread"]["contextModel"], "local:different");
+    let _ = std::fs::remove_dir_all(data_dir);
+    let _ = std::fs::remove_dir_all(repo);
+}
+
+#[tokio::test]
+async fn workspace_plugins_inherit_with_local_exclusions_and_recheck_before_use() {
+    let (base, data_dir) = spawn_test_server().await;
+    let repo = init_test_repo();
+    let other_repo = init_test_repo();
+    let client = reqwest::Client::new();
+    let url = format!("{base}/api/extensions/plugins");
+    let command = format!("{base}/api/commands/execute");
+    let project = |folder: &std::path::Path| {
+        client
+            .post(format!("{base}/api/projects"))
+            .json(&json!({"name":"plugin scope","path":folder}))
+            .send()
+    };
+    let a: Value = project(&repo).await.unwrap().json().await.unwrap();
+    let first = a["project"]["id"].as_str().unwrap();
+    let manifest = json!({"format":1,"id":"release","name":"Release checklist",
+        "commands":[{"name":"check","description":"Inspect changes","prompt":"Check $ARGUMENTS"}]});
+    let save = |pid: &str, scope: &str| {
+        client.post(&url)
+        .json(&json!({"projectId":pid,"id":"release","scope":scope,"action":"save","manifest":manifest})).send()
+    };
+    let list = |pid: &str| client.get(&url).query(&[("project_id", pid)]).send();
+    let run = |pid: &str| {
+        client
+            .post(&command)
+            .json(&json!({"projectId":pid,"input":"/release:check latest"}))
+            .send()
+    };
+    let toggle = |pid: &str, action: &str, v: &Value| {
+        client.post(&url)
+        .json(&json!({"projectId":pid,"id":"release","scope":"workspace","action":action,"expectedRevision":v["plugins"][0]["revision"]})).send()
+    };
+    assert_eq!(save("default", "project").await.unwrap().status(), 400);
+    assert_eq!(save("default", "workspace").await.unwrap().status(), 200);
+    let off: Value = list("default").await.unwrap().json().await.unwrap();
+    assert_eq!(off["plugins"][0]["scope"], "workspace");
+    assert_eq!(run(first).await.unwrap().status(), 400);
+    assert_eq!(
+        toggle("default", "enable", &off).await.unwrap().status(),
+        200
+    );
+    assert_eq!(save(first, "project").await.unwrap().status(), 409);
+    let b: Value = project(&other_repo).await.unwrap().json().await.unwrap();
+    let second = b["project"]["id"].as_str().unwrap();
+    for pid in [first, second, "default"] {
+        let result: Value = run(pid).await.unwrap().json().await.unwrap();
+        assert_eq!(result["data"]["draft"], "Check latest");
+        assert_eq!(result["data"]["scope"], "workspace");
+    }
+    let on: Value = list(first).await.unwrap().json().await.unwrap();
+    assert_eq!(toggle(first, "exclude", &on).await.unwrap().status(), 200);
+    assert_eq!(run(first).await.unwrap().status(), 400);
+    assert_eq!(run(second).await.unwrap().status(), 200);
+    assert_eq!(run("default").await.unwrap().status(), 200);
+    let excluded: Value = list(first).await.unwrap().json().await.unwrap();
+    assert_eq!(excluded["plugins"][0]["excluded"], true);
+    let update = json!({"projectId":second,"id":"release","scope":"workspace","action":"save",
+        "manifest":manifest,"expectedRevision":excluded["plugins"][0]["revision"]});
+    assert_eq!(
+        client
+            .post(&url)
+            .json(&update)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(run(second).await.unwrap().status(), 400);
+    assert_eq!(
+        toggle(first, "inherit", &excluded).await.unwrap().status(),
+        409
+    );
+    let edited: Value = list(second).await.unwrap().json().await.unwrap();
+    assert_eq!(
+        toggle(second, "enable", &edited).await.unwrap().status(),
+        200
+    );
+    assert_eq!(run(first).await.unwrap().status(), 400);
+    let blocked: Value = list(first).await.unwrap().json().await.unwrap();
+    assert_eq!(
+        toggle(first, "inherit", &blocked).await.unwrap().status(),
+        200
+    );
+    assert_eq!(run(first).await.unwrap().status(), 200);
+    let enabled: Value = list(first).await.unwrap().json().await.unwrap();
+    assert_eq!(
+        toggle(first, "disable", &enabled).await.unwrap().status(),
+        200
+    );
+    for pid in [first, second, "default"] {
+        assert_eq!(run(pid).await.unwrap().status(), 400);
+    }
+    let disabled: Value = list(first).await.unwrap().json().await.unwrap();
+    assert_eq!(
+        toggle(first, "remove", &disabled).await.unwrap().status(),
+        200
+    );
+    assert_eq!(save(first, "project").await.unwrap().status(), 200);
+    assert_eq!(save(second, "project").await.unwrap().status(), 200);
+    assert_eq!(save("default", "workspace").await.unwrap().status(), 409);
+    std::fs::remove_dir_all(repo).unwrap();
+    std::fs::remove_dir_all(other_repo).unwrap();
+    std::fs::remove_dir_all(data_dir).unwrap();
 }

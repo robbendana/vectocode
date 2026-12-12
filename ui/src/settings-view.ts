@@ -1,72 +1,84 @@
 import { esc, icon, $, $$ } from "./dom";
+import "./settings-usage.css";
+import { initializeAppearance, appearanceEditorHtml } from "./appearance";
+import "./appearance.css";
+import "./settings-dialog.css";
+import "./settings-voice.css";
+import "./settings-pages.css";
 import { state, emit, on, toast, activeProject, activeThread } from "./state";
-import { get, post, put, tryGet, ApiError } from "./api";
+import { get, post, tryGet, ApiError } from "./api";
+import { loadQuota } from "./data";
 import { acts } from "./actions";
+import { confirmBox } from "./overlays";
 import { PARITY_SETTINGS, PARITY_COMMANDS, type SettingDef } from "./generated/parity";
 import {
-  sdata, effectiveOf, layerValue, saveSetting, saveSettingsBatch, resetSetting, scopeAllowed, scopeLabel, readKey,
+  sdata, effectiveOf, layerValue, saveSetting, saveSettingsBatch, resetSetting, scopeAllowed, scopeLabel, readKey, settingsReady, loadSettings,
 } from "./settings-store";
 import type { Scope, Provider, Quota, LocalEndpoint, SysInfo } from "./types";
 import { getLang, setLang } from "./i18n";
-import { voiceSettingsHtml, refreshVoice } from "./voice";
-import { companionSettingsHtml, loadCompanionStatus } from "./companion";
+import { voiceSettingsHtml, refreshVoice, resetVoiceSettingsDraft, syncVoiceSettingsDraft } from "./voice";
+import { modeLabel } from "./modes";
+import { companionSettingsHtml } from "./companion";
 import { isDesktop, loadCaps, native } from "./native";
 import { githubSettingsHtml, refreshGithubStatus } from "./github";
-import { vaultSettingsHtml, refreshVaultData, openVaultTab } from "./vault-view";
+import { vaultSettingsHtml, refreshVaultData, openVaultTab, concealVaultPasswords } from "./vault-view";
+import { connectorAccessHtml, initConnectorAccess } from "./connector-access";
 import { connectorsSettingsHtml, refreshConnectors } from "./connectors-view";
 
 interface Sec { id: string; group: string; title: string; blurb: string; ui: string[] }
 const SECTIONS: Sec[] = [
-  { id: "general", group: "Core", title: "General", blurb: "Pick your default AI helper and how deeply it thinks.", ui: ["general"] },
-  { id: "appearance", group: "Core", title: "Appearance", blurb: "Layout spacing, language, notifications and background mode.", ui: ["appearance"] },
-  { id: "providers", group: "Core", title: "AI plans & usage", blurb: "Your signed-in AI tools, remaining plan usage and offline helpers.", ui: ["providers"] },
-  { id: "connectors", group: "Connections", title: "Connectors", blurb: "Connect GitHub, Notion, Slack, Linear, web search and built-in tools.", ui: [] },
+  { id: "general", group: "Core", title: "General", blurb: "Choose defaults for new chats. Current conversations keep their own settings.", ui: ["general"] },
+  { id: "appearance", group: "Core", title: "Appearance", blurb: "Preview your theme, colors and type before applying them on this device.", ui: ["appearance"] },
+  { id: "voice", group: "Core", title: "Voice", blurb: "Choose how you talk with VectoCode.", ui: [] },
+  { id: "providers", group: "Connections", title: "AI plans & usage", blurb: "Compare recorded inference with your remaining plan allowances.", ui: ["providers"] },
+  { id: "connectors", group: "Connections", title: "Connectors", blurb: "Choose which models can use your tools, then manage individual service connections.", ui: [] },
   { id: "github", group: "Connections", title: "GitHub", blurb: "Link repositories, save changes and open review requests safely.", ui: [] },
-  { id: "voice", group: "Connections", title: "Live voice", blurb: "Talk to your assistant hands-free across any open project.", ui: [] },
   { id: "companion", group: "Connections", title: "Phone Companion", blurb: "Approve work and send quick notes from your phone. Off until you pair.", ui: [] },
-  { id: "extensions", group: "Connections", title: "Reuse CLI tools", blurb: "Use tools you already signed into from other apps. Off until you turn it on.", ui: ["extensions"] },
-  { id: "shield", group: "Workspace & Safety", title: "Safety & Shield", blurb: "Choose how much freedom your assistant has before asking for your OK.", ui: ["shield"] },
+  { id: "extensions", group: "Connections", title: "Reuse CLI tools", blurb: "Enable only sources you trust. Reuse can make native tools available to other models from that provider.", ui: ["extensions"] },
+  { id: "shield", group: "Workspace & Safety", title: "Safety & Shield", blurb: "Choose when your assistant should ask for approval.", ui: ["shield"] },
   { id: "vault", group: "Workspace & Safety", title: "Vault & passwords", blurb: "Saved website logins and sealed API keys stored safely on your computer.", ui: [] },
   { id: "git", group: "Workspace & Safety", title: "Git & safe copies", blurb: "Files copied into safe workspaces, commit credits and setup steps.", ui: ["git", "worktrees"] },
   { id: "browser", group: "Workspace & Safety", title: "Browser & memory", blurb: "Websites the built-in browser may open, plus chat memory settings.", ui: ["browser", "context"] },
-  { id: "workspace", group: "Workspace & Safety", title: "Workspace & schedules", blurb: "Time zone, hidden files and optional project settings.", ui: ["workspace", "environment", "schedules"] },
-  { id: "hooks", group: "Advanced (Developers)", title: "Automations", blurb: "One-click checks that run automatically when your assistant edits or finishes work.", ui: ["hooks"] },
-  { id: "parity", group: "Advanced (Developers)", title: "Diagnostics & parity", blurb: "System check confirming every setting and command is wired up.", ui: [] },
+  { id: "workspace", group: "Workspace & Safety", title: "Workspace", blurb: "Schedules, time zone, hidden files and optional project settings.", ui: ["workspace", "environment", "schedules"] },
+  { id: "hooks", group: "Advanced (Developers)", title: "Automations", blurb: "Review commands before saving. Automatic commands run in your workspace.", ui: ["hooks"] },
+  { id: "parity", group: "Advanced (Developers)", title: "Diagnostics & parity", blurb: "Checks whether settings and commands are listed. Runtime support can vary.", ui: [] },
 ];
 const GROUPS = ["Core", "Connections", "Workspace & Safety", "Advanced (Developers)"];
+const SECTION_ICONS: Record<string, string> = {
+  general: "gear", appearance: "theme", voice: "wave", providers: "chart",
+  connectors: "plug", github: "github", companion: "phone", extensions: "term",
+  shield: "shield", vault: "lock", git: "branch", browser: "globe", workspace: "folder",
+  hooks: "clock", parity: "speed",
+};
 const LEGACY_SEC: Record<string, string> = { worktrees: "git", context: "browser", environment: "workspace", schedules: "workspace" };
-const SCOPED_SECTIONS = new Set(["general", "extensions", "shield", "git", "browser", "workspace", "hooks"]);
+const SCOPED_SECTIONS = new Set(SECTIONS.filter((section) => PARITY_SETTINGS.some(
+  (d) => section.ui.includes(d.uiSection) && d.scopes.includes("project"),
+)).map((s) => s.id));
 
 const activeSec = (): string => {
   const s = LEGACY_SEC[state.settingsSection] ?? state.settingsSection;
   return SECTIONS.some((x) => x.id === s) ? s : "general";
 };
 
-const sectionForDef = (d: SettingDef): string =>
-  SECTIONS.find((s) => s.ui.includes(d.uiSection))?.id ?? d.uiSection;
-
-const scope = (): Scope => {
-  if (!state.projectId || !SCOPED_SECTIONS.has(activeSec())) return "global";
-  return state.settingsScope;
-};
-const scopeFor = (d: SettingDef): Scope => {
-  if (!state.projectId || !SCOPED_SECTIONS.has(sectionForDef(d))) return "global";
-  if (state.settingsScope !== "global" && scopeAllowed(d, state.settingsScope)) return state.settingsScope;
-  return "global";
-};
+// The requested scope remains selected even on rows that cannot use it.
+// Never widen a project or computer-only edit to all projects.
+const scope = (): Scope => state.projectId ? state.settingsScope : "global";
+const scopeFor = (_d: SettingDef): Scope => scope();
+const scopeHint = (d: SettingDef): string => scopeAllowed(d, scope()) ? ""
+  : `<span class="prec">${d.scopes.includes("project") ? "Choose this project or all projects" : "All projects only"}</span>`;
 const defs = (ui: string[]) => PARITY_SETTINGS.filter((s) => ui.includes(s.uiSection));
 const title = (k: string) => k.replace(/^(hooks|permissions|sandbox|browser|autoCompact|gitAttribution|cliInheritance)\./, "").replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
 
 const NICE: Record<string, string> = {
   model: "Default AI model",
-  effort: "How deeply to think",
+  effort: "Reasoning effort",
   shieldMode: "Safety level",
   "permissions.allow": "Always allow",
   "permissions.ask": "Always ask first",
   "permissions.deny": "Always block",
-  "sandbox.enabled": "Keep helpers inside your project folder",
-  "sandbox.allowWrite": "Extra folders helpers may edit",
-  "sandbox.allowedDomains": "Websites helpers may reach",
+  "sandbox.enabled": "Request a project folder boundary",
+  "sandbox.allowWrite": "Extra write locations",
+  "sandbox.allowedDomains": "Preferred domains for tools",
   nonWorkspaceFileAccess: "Files outside this project",
   internetAccess: "Internet access",
   "browser.allowlist": "Allowed websites for built-in browser",
@@ -74,7 +86,7 @@ const NICE: Record<string, string> = {
   "browser.linkHandling": "When clicking a link",
   "browser.saveHistory": "Save browser history",
   env: "Environment variables",
-  worktreeInclude: "Files copied into safe copies",
+  worktreeInclude: "Include local files",
   sharedCachePaths: "Shared cache folders",
   "hooks.WorktreeCreate": "When a safe copy is created",
   "hooks.WorktreeRemove": "Before a safe copy is removed",
@@ -94,9 +106,9 @@ const NICE: Record<string, string> = {
   "gitAttribution.commitTrailer": "Commit credit line",
   "gitAttribution.prFooter": "Review request footer",
   respectGitignore: "Hide ignored project files",
-  autoMemoryEnabled: "Remember project notes across chats",
+  autoMemoryEnabled: "Automatic project memory",
   includeGitInstructions: "Include safe Git guidance",
-  cleanupPeriodDays: "Clean up old temporary data after (days)",
+  cleanupPeriodDays: "Preferred retention (days)",
   workspaceDensity: "Layout spacing",
   keepAwake: "Keep this computer awake",
   runInBackground: "Keep running in the background",
@@ -104,54 +116,54 @@ const NICE: Record<string, string> = {
   statusLine: "Bottom bar layout",
   cronTz: "Schedule time zone",
   ramHeavyBuildCap: "Heavy tasks at once",
-  "cliInheritance.claude": "Use Claude CLI tools",
-  "cliInheritance.agy": "Use Antigravity CLI tools",
-  "cliInheritance.codex": "Use Codex CLI tools",
+  "cliInheritance.claude": "Claude Code",
+  "cliInheritance.agy": "Antigravity",
+  "cliInheritance.codex": "Codex",
   "cliInheritance.strictMcpConfig": "Only load approved external tools",
 };
 
 const PLAIN_DESC: Record<string, string> = {
-  model: "Which AI model handles your requests by default.",
-  effort: "Higher effort thinks longer on tricky tasks; lighter effort replies faster.",
+  model: "Choose a connected model or enter a custom ID.",
+  effort: "Higher effort can take longer. Available levels depend on your model.",
   shieldMode: "Choose whether helpers ask first, handle routine edits, or run on their own.",
   "permissions.allow": "Specific tools or commands helpers can run without asking.",
   "permissions.ask": "Tools or commands that always wait for your OK.",
   "permissions.deny": "Tools or files helpers are never allowed to touch.",
-  "sandbox.enabled": "Stops helpers from editing files outside the active project folder.",
-  "sandbox.allowWrite": "Optional extra folders helpers are allowed to write to.",
-  "sandbox.allowedDomains": "Trusted websites helpers may connect to while working.",
-  nonWorkspaceFileAccess: "What happens if a helper needs a file outside your current project.",
-  internetAccess: "Whether helpers can fetch web pages or packages from the internet.",
+  "sandbox.enabled": "Saved preference. Access still depends on the provider and Shield mode.",
+  "sandbox.allowWrite": "Save preferred locations. This list grants no additional file access.",
+  "sandbox.allowedDomains": "Saved preference for tools. Use the browser allowlist to control previews.",
+  nonWorkspaceFileAccess: "Saved preference. VectoCode does not enforce this across all tools.",
+  internetAccess: "Saved preference. This control cannot block network traffic across all tools.",
   "browser.allowlist": "Websites the built-in browser can visit automatically.",
-  "browser.downloadsPath": "Folder where built-in browser downloads are saved.",
-  "browser.linkHandling": "Choose where clicked links open.",
+  "browser.downloadsPath": "Saved with the browsing session. The browser may use its own download location.",
+  "browser.linkHandling": "Save a preferred destination. Some links follow the app or browser default.",
   "browser.saveHistory": "Keep a local history of pages visited in the built-in browser.",
   env: "Non-secret project settings passed to automated steps. Keep real keys in Vault.",
-  worktreeInclude: "Helpful local files copied automatically when you open a safe copy.",
+  worktreeInclude: "Bring selected files into each new safe copy. Keep private credentials out of this list.",
   sharedCachePaths: "Large dependency folders shared across safe copies to save disk space.",
   "hooks.WorktreeCreate": "Runs once whenever a new safe copy of your project is created.",
   "hooks.WorktreeRemove": "Runs right before a safe copy is cleaned up.",
   "hooks.Setup": "Runs after opening a safe copy or when you click Run setup script.",
-  "hooks.SessionStart": "Runs when a new conversation begins.",
-  "hooks.PreToolUse": "Runs before a helper uses a tool (exit code 2 stops the action).",
-  "hooks.PostToolUse": "Runs right after a helper finishes using a tool.",
-  "hooks.PreInvocation": "Runs before sending a prompt to an AI model.",
-  "hooks.PostInvocation": "Runs after an AI model finishes replying.",
-  "hooks.Stop": "Runs automatically when your assistant finishes a task.",
-  "hooks.CwdChanged": "Runs when you switch to a different folder or safe copy.",
-  "hooks.disableAllHooks": "Temporarily turn off every automatic check and custom command.",
+  "hooks.SessionStart": "Save a chat-start command for manual testing. Automatic dispatch is unavailable.",
+  "hooks.PreToolUse": "Runs before a tool that requests review. Exit code 2 blocks the action.",
+  "hooks.PostToolUse": "Runs after a tool that requests review. Plain commands match all tool names.",
+  "hooks.PreInvocation": "Save a pre-request command for manual testing. Automatic dispatch is unavailable.",
+  "hooks.PostInvocation": "Save a post-reply command for manual testing. Automatic dispatch is unavailable.",
+  "hooks.Stop": "Save a completion check for manual testing. Automatic dispatch is unavailable.",
+  "hooks.CwdChanged": "Save a folder-change command for manual testing. Automatic dispatch is unavailable.",
+  "hooks.disableAllHooks": "Pause automatic hooks and setup. Manual test buttons still execute commands.",
   "autoCompact.enabled": "Automatically summarizes older messages so long chats stay fast.",
   "autoCompact.windowPercent": "How full a chat gets before VectoCode summarizes earlier messages.",
   "autoCompact.windowTokens": "Optional fixed limit that overrides the percentage above.",
-  "gitAttribution.enabled": "Add a short VectoCode credit note to commits and review requests.",
-  "gitAttribution.commitTrailer": "Short line added to commit messages when credit is on.",
+  "gitAttribution.enabled": "Include a VectoCode credit in review requests.",
+  "gitAttribution.commitTrailer": "Saved text for commit credits. Add it to the commit message manually.",
   "gitAttribution.prFooter": "Short footer added to pull request summaries.",
   respectGitignore: "Skip files listed in .gitignore when searching or mentioning project files.",
-  autoMemoryEnabled: "Automatically save useful facts about your project for future chats.",
-  includeGitInstructions: "Remind helpers to use safe copies and save checkpoints before big edits.",
-  cleanupPeriodDays: "How many days to keep old transcripts and temporary files (minimum 1).",
+  autoMemoryEnabled: "Saved preference. Save important project notes manually to keep them across chats.",
+  includeGitInstructions: "Save a preference for safe Git guidance. Include critical requirements in your prompt.",
+  cleanupPeriodDays: "Save a retention period of at least one day. Automatic deletion is unavailable.",
   workspaceDensity: "Choose a compact workspace or extra breathing room.",
-  keepAwake: "Stop your computer from sleeping while tasks or schedules are running.",
+  keepAwake: "Keep a supported desktop awake while VectoCode is running, including idle time.",
   runInBackground: "Keep VectoCode ready in the background when you close the window.",
   notifications: "Show a notification when work needs your OK or finishes.",
   statusLine: "Customize what appears along the bottom status bar.",
@@ -160,7 +172,7 @@ const PLAIN_DESC: Record<string, string> = {
   "cliInheritance.claude": "Reuse connectors and plugins already configured in Claude CLI.",
   "cliInheritance.agy": "Reuse connectors and plugins already configured in Antigravity CLI.",
   "cliInheritance.codex": "Reuse connectors and plugins already configured in Codex CLI.",
-  "cliInheritance.strictMcpConfig": "Block unverified external tool configs when running CLI helpers.",
+  "cliInheritance.strictMcpConfig": "Claude Code always uses the approved server list. This protection stays on.",
 };
 
 const OPTION_LABELS: Record<string, Record<string, string>> = {
@@ -180,27 +192,27 @@ interface SafetyPreset {
 const SAFETY_PRESETS: SafetyPreset[] = [
   {
     id: "Guarded",
-    title: "Careful (ask me first)",
-    desc: "Asks for your OK before editing files or running commands.",
-    toast: "Safety set to Careful — helpers will ask first.",
+    title: "Careful",
+    desc: "Request approval before edits and commands.",
+    toast: "Saved Careful as the default for new chats.",
   },
   {
     id: "Balanced",
-    title: "Balanced (recommended)",
+    title: "Balanced",
     desc: "Edits files freely, asks before risky or external steps.",
-    toast: "Safety set to Balanced.",
+    toast: "Saved Balanced as the default for new chats.",
   },
   {
     id: "Full Auto",
-    title: "Full Auto (YOLO)",
-    desc: "Runs tools and computer actions on its own without pausing for approval.",
-    toast: "Safety set to Full Auto (YOLO).",
+    title: "Full Auto",
+    desc: "YOLO · Runs tools and computer actions without asking for approval.",
+    toast: "Saved Full Auto (YOLO) as the default for new chats.",
   },
   {
     id: "Plan",
-    title: "Plan (read-only)",
+    title: "Plan only",
     desc: "Explores and writes a plan for you to review without editing files.",
-    toast: "Safety set to Plan (read-only) — helpers will outline a plan without editing.",
+    toast: "Saved Plan as the default for new chats.",
   },
 ];
 
@@ -214,7 +226,7 @@ interface SafetyChip {
 const SAFETY_CHIPS: SafetyChip[] = [
   { id: "tests", label: "Allow running tests", key: "permissions.allow", rules: ["Bash(npm test *)", "Bash(cargo test *)"] },
   { id: "read", label: "Allow reading project files", key: "permissions.allow", rules: ["Read(**/*)"] },
-  { id: "secrets", label: "Always block .env & secret files", key: "permissions.deny", rules: ["Read(**/.env)", "Read(**/.env.*)"], protectedDefault: true },
+  { id: "secrets", label: "Block .env in tool review", key: "permissions.deny", rules: ["Read(**/.env)", "Read(**/.env.*)"], protectedDefault: true },
   { id: "git-push", label: "Always ask before pushing to GitHub", key: "permissions.ask", rules: ["Bash(git push *)"] },
 ];
 
@@ -226,10 +238,10 @@ interface AutoRecipe {
   command: string;
 }
 const AUTO_RECIPES: AutoRecipe[] = [
-  { id: "tests-stop", title: "Run tests before finishing", desc: "Runs your test suite whenever the assistant finishes a task.", key: "hooks.Stop", command: "npm test" },
-  { id: "format-edit", title: "Check formatting after edits", desc: "Checks code style right after files are changed.", key: "hooks.PostToolUse", command: "npm run lint" },
-  { id: "build-stop", title: "Verify project builds cleanly", desc: "Runs a quick build check before wrapping up.", key: "hooks.Stop", command: "npm run build" },
-  { id: "setup-install", title: "Install packages in safe copies", desc: "Sets up project dependencies when opening a new safe copy.", key: "hooks.Setup", command: "npm install" },
+  { id: "tests-stop", title: "Run tests", desc: "Manual completion check", key: "hooks.Stop", command: "npm test" },
+  { id: "format-edit", title: "Check formatting", desc: "After a tool requests review", key: "hooks.PostToolUse", command: "npm run lint" },
+  { id: "build-stop", title: "Build the project", desc: "Manual completion check", key: "hooks.Stop", command: "npm run build" },
+  { id: "setup-install", title: "Install dependencies", desc: "During setup of a safe copy", key: "hooks.Setup", command: "npm install" },
 ];
 
 const CHIP_ARRAY_CFG: Record<string, { presets: string[]; placeholder: string }> = {
@@ -263,7 +275,7 @@ let providers: Provider[] = [], quota: Quota | null = null, endpoints: LocalEndp
 let doctor: any = null;
 let hookOut: Record<string, string> = {};
 let searchQ = "";
-let customModelMode = false;
+let customModelMode: boolean | null = null;
 
 function prec(from: string): string {
   if (!from || from === "default") return "";
@@ -287,7 +299,7 @@ function hasLayerOverride(d: SettingDef, sc: Scope): boolean {
 
 function overrideControls(d: SettingDef, sc: Scope): string {
   if (!hasLayerOverride(d, sc)) return "";
-  return `<span class="prec ${esc(sc)}">Custom here</span><button type="button" class="btn-ghost btn-sm" data-act="reset-setting" data-sv="${esc(d.key)}" data-scope="${esc(sc)}" title="Use your All projects default">Reset</button>`;
+  return `<span class="prec ${esc(sc)}">Custom here</span><button type="button" class="btn-ghost btn-sm" data-act="reset-setting" data-sv="${esc(d.key)}" data-scope="${esc(sc)}" title="Remove this override and use the inherited value">Use inherited</button>`;
 }
 
 function scopeFoldHtml(s: Sec): string {
@@ -306,16 +318,15 @@ function scopeFoldHtml(s: Sec): string {
     : sc === "local"
       ? `Editing private overrides for <strong>${esc(projName)}</strong> saved <strong>just on this PC</strong>. ${activeCount} custom ${activeCount === 1 ? "setting" : "settings"} in this section.`
       : `Editing your defaults for <strong>all projects</strong>.${totalScopedCount ? ` ${totalScopedCount} project-specific ${totalScopedCount === 1 ? "override" : "overrides"} active.` : ""}`;
-  const summaryExtra = sc === "project" ? ` · editing ${projName} only`
-    : sc === "local" ? " · editing Just on this PC"
-    : activeCount > 0 ? ` · ${activeCount} custom here` : "";
+  const summaryExtra = sc === "project" ? projName
+    : sc === "local" ? `${projName} on this PC` : "All projects";
 
   return `<details class="adv-fold scope-fold" ${sc !== "global" ? "open" : ""}>
-    <summary>Customize just for ${esc(projName)} (optional)${esc(summaryExtra)}</summary>
-    <div class="chip-row" style="margin-top:10px" role="tablist" aria-label="Where changes apply">
-      <button type="button" role="tab" aria-selected="${sc === "global"}" class="chip-toggle ${sc === "global" ? "on" : ""}" data-act="scope" data-scope="global">All projects</button>
-      <button type="button" role="tab" aria-selected="${sc === "project"}" class="chip-toggle ${sc === "project" ? "on" : ""}" data-act="scope" data-scope="project">${esc(projName)} only</button>
-      <button type="button" role="tab" aria-selected="${sc === "local"}" class="chip-toggle ${sc === "local" ? "on" : ""}" data-act="scope" data-scope="local">Just on this PC</button>
+    <summary>${icon("folder",15)} <span>Editing · ${esc(summaryExtra)}</span> ${icon("chev",12)}</summary>
+    <div class="chip-row" style="margin-top:10px" role="group" aria-label="Where changes apply">
+      <button type="button" aria-pressed="${sc === "global"}" class="chip-toggle ${sc === "global" ? "on" : ""}" data-act="scope" data-scope="global">All projects</button>
+      <button type="button" aria-pressed="${sc === "project"}" class="chip-toggle ${sc === "project" ? "on" : ""}" data-act="scope" data-scope="project">${esc(projName)} only</button>
+      <button type="button" aria-pressed="${sc === "local"}" class="chip-toggle ${sc === "local" ? "on" : ""}" data-act="scope" data-scope="local" ${secDefs.some((d) => d.scopes.includes("local")) ? "" : "disabled"}>Just on this PC</button>
     </div>
     <div class="scope-banner ${bannerCls}">${bannerText}</div>
   </details>`;
@@ -347,9 +358,10 @@ export function expandStatusLine(tpl: string): string {
   const ctxPct = thr && thr.tokenBudget
     ? Math.min(100, Math.round(((thr.tokenCount ?? 0) / thr.tokenBudget) * 100))
     : 0;
-  return (tpl || "{branch} | {gear} | {shield} | {contextPct}%")
+  if (!tpl.trim()) return "Hidden";
+  return tpl.trim()
     .replace(/\{model\}/g, state.model || "claude-sonnet-4-6")
-    .replace(/\{gear\}/g, state.gear)
+    .replace(/\{gear\}/g, modeLabel(state.gear))
     .replace(/\{shield\}/g, state.shield)
     .replace(/\{contextPct\}/g, String(ctxPct))
     .replace(/\{worktree\}/g, wt?.branch || state.worktree || "main")
@@ -360,8 +372,8 @@ export function expandStatusLine(tpl: string): string {
 function modelControl(val: unknown, dis: string): string {
   const cur = String(val ?? "claude-sonnet-4-6");
   const provs = state.providers.length ? state.providers : providers;
-  const known = new Set(provs.flatMap((p) => p.models));
-  const useCustom = customModelMode || (cur !== "" && known.size > 0 && !known.has(cur));
+  const known = new Set(provs.flatMap((p) => p.modelItems?.length ? p.modelItems.map((m) => m.id) : p.models));
+  const useCustom = customModelMode ?? (cur !== "" && known.size > 0 && !known.has(cur));
   if (useCustom) {
     return `<div class="btn-row" style="gap:6px"><input class="field mono" type="text" data-sv="model" aria-label="Default AI model" value="${esc(cur)}" placeholder="provider:model-id" style="width:200px" ${dis}><button class="btn-ghost btn-sm" data-act="model-mode" data-custom="0" ${dis}>List</button></div>`;
   }
@@ -396,13 +408,13 @@ function chipArrayControl(d: SettingDef, cfg: { presets: string[]; placeholder: 
   }).join("");
 
   return `<div class="hrow set-row stack" data-setting-key="${key}" data-testid="${esc(d.testId)}">
-    <div class="txt"><div class="t">${esc(label)} ${badges}${allowed ? "" : '<span class="prec">All projects only</span>'}</div><div class="s">${esc(descOf(d))}</div></div>
+    <div class="txt"><div class="t">${esc(label)} ${badges}${scopeHint(d)}</div><div class="s">${esc(descOf(d))}</div></div>
     <div class="chip-row">${chipsHtml}</div>
     <div class="btn-row">
       <input class="field" type="text" data-chip-input="${key}" placeholder="${esc(cfg.placeholder)}" aria-label="Add to ${esc(label)}" style="flex:1;min-width:140px;max-width:260px" ${dis}>
       <button type="button" class="btn-sec btn-sm" data-act="chip-add" data-sv="${key}" ${dis}>+ Add</button>
     </div>
-    <details class="adv-fold"><summary>Advanced: edit raw list (${eff.length} active)</summary>
+    <details class="adv-fold"><summary>Edit list as text · ${own.length} here, ${eff.length} in effect</summary>
       <textarea class="field" rows="${Math.max(2, Math.min(6, own.length + 1))}" data-sv="${key}" aria-label="${esc(label)}" placeholder="One per line" ${dis}>${esc(own.join("\n"))}</textarea>
     </details>
   </div>`;
@@ -422,7 +434,9 @@ function control(d: SettingDef): string {
   const key = esc(d.key);
   const label = nameOf(d);
   let ctl = "";
-  if (d.key === "model") {
+  if (d.key === "cliInheritance.strictMcpConfig") {
+    ctl = `<button class="switch" role="switch" aria-label="${esc(label)}" aria-checked="true" data-sv="${key}" disabled></button>`;
+  } else if (d.key === "model") {
     ctl = modelControl(val, dis);
   } else if (d.key === "cronTz") {
     const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -437,12 +451,12 @@ function control(d: SettingDef): string {
         const opts = d.options ?? [];
         const totalLabelLen = opts.map((o) => optLabel(d.key, o)).join("").length;
         ctl = opts.length <= 4 && totalLabelLen < 42
-          ? `<div class="seg" role="group" aria-label="${esc(label)}" data-sv="${key}">${opts.map((o) => `<button class="${val === o ? "on" : ""}" data-act="set-enum" data-sv="${key}" data-val="${esc(o)}" ${dis}>${esc(optLabel(d.key, o))}</button>`).join("")}</div>`
+          ? `<div class="seg" role="group" aria-label="${esc(label)}" data-sv="${key}">${opts.map((o) => `<button class="${val === o ? "on" : ""}" aria-pressed="${val === o}" data-act="set-enum" data-sv="${key}" data-val="${esc(o)}" ${dis}>${esc(optLabel(d.key, o))}</button>`).join("")}</div>`
           : `<select class="field" data-sv="${key}" aria-label="${esc(label)}" ${dis}>${opts.map((o) => `<option value="${esc(o)}" ${val === o ? "selected" : ""}>${esc(optLabel(d.key, o))}</option>`).join("")}</select>`;
         break;
       }
       case "integer":
-        ctl = `<input class="field" type="number" inputmode="numeric" data-sv="${key}" aria-label="${esc(label)}" value="${val ?? ""}" style="width:96px" ${d.key === "cleanupPeriodDays" || d.key === "ramHeavyBuildCap" ? 'min="1"' : 'min="0"'} ${dis}>`;
+        ctl = `<input class="field" type="number" inputmode="numeric" data-sv="${key}" aria-label="${esc(label)}" value="${val ?? ""}" style="width:96px" ${d.key === "autoCompact.windowPercent" ? 'min="10" max="98"' : d.key === "ramHeavyBuildCap" ? 'min="1" max="16"' : 'min="1"'} ${dis}>`;
         break;
       case "integer_nullable":
         ctl = `<input class="field" type="number" inputmode="numeric" data-sv="${key}" aria-label="${esc(label)}" placeholder="Auto (%)" value="${val ?? ""}" style="width:120px" min="4000" ${dis}>`;
@@ -464,17 +478,17 @@ function control(d: SettingDef): string {
     }
   }
   const stack = d.type === "string_array" || d.type === "hook_array" || d.type === "key_value_map";
-  const ovCtl = overrideControls(d, sc);
+  const ovCtl = d.key==="cliInheritance.strictMcpConfig" ? '<small>Always on</small>' : overrideControls(d, sc);
   const badge = ovCtl || (merged
     ? (["global", "project", "local"] as Scope[]).filter((s) => { const v = layerValue(d, s); return v !== undefined && v !== null && (Array.isArray(v) ? v.length : Object.keys(v as object).length); }).map(prec).join(" ")
     : prec(eff.from));
   const effNote = merged && Array.isArray(eff.value) && (eff.value as unknown[]).length > 0
-    ? `<div class="s">${(eff.value as unknown[]).length} active across your saved settings.</div>`
+    ? `<div class="s">${(eff.value as unknown[]).length} listed across scopes.</div>`
     : "";
-  const slPrev = d.key === "statusLine" ? `<div class="s mono" data-testid="statusline-preview">Preview: ${esc(expandStatusLine(String(val ?? "")))}</div>` : "";
-  const test = d.type === "hook_array" ? `<div class="btn-row"><button class="btn-sec btn-sm" data-act="hook-test" data-sv="${key}">Test run</button></div>${hookOut[d.key] ? `<div class="viewer"><pre>${esc(hookOut[d.key])}</pre></div>` : ""}` : "";
+  const slPrev = d.key === "statusLine" ? `<div class="s mono" data-testid="statusline-preview">Preview · ${esc(expandStatusLine(String(val ?? "")))}</div>` : "";
+  const test = d.type === "hook_array" ? `<div class="btn-row"><button class="btn-sec btn-sm" data-act="hook-test" data-sv="${key}">Run first command</button></div>${hookOut[d.key] ? `<div class="viewer"><pre>${esc(hookOut[d.key])}</pre></div>` : ""}` : "";
   return `<div class="hrow set-row ${stack ? "stack" : ""}" data-setting-key="${key}" data-testid="${esc(d.testId)}">
-    <div class="txt"><div class="t">${esc(label)} ${badge}${allowed ? "" : '<span class="prec">All projects only</span>'}</div><div class="s">${esc(descOf(d))}</div>${effNote}${slPrev}</div><div class="ctl">${ctl}</div>${test}</div>`;
+    <div class="txt"><div class="t">${esc(label)} ${badge}${scopeHint(d)}</div><div class="s">${esc(descOf(d))}</div>${effNote}${slPrev}</div><div class="ctl">${ctl}</div>${test}</div>`;
 }
 
 function shieldSectionHtml(items: SettingDef[]): string {
@@ -487,7 +501,7 @@ function shieldSectionHtml(items: SettingDef[]): string {
   const presetCards = SAFETY_PRESETS.map((p) => {
     const on = effShield === p.id;
     return `<button type="button" class="preset-card ${on ? "on" : ""}" data-act="safety-preset" data-val="${esc(p.id)}" aria-pressed="${on}" ${dis}>
-      <div class="preset-t">${esc(p.title)}</div>
+      <div class="preset-t"><span class="set-radio" aria-hidden="true"></span>${esc(p.title)} ${p.id === "Balanced" ? '<small>Recommended</small>' : ""}</div>
       <div class="preset-s">${esc(p.desc)}</div>
     </button>`;
   }).join("");
@@ -507,7 +521,7 @@ function shieldSectionHtml(items: SettingDef[]): string {
     const own = asStringList(layerValue(d, sc));
     const colDis = scopeAllowed(d, sc) ? "" : "disabled";
     return `<div class="rule-col ${k}" data-setting-key="${d.key}" data-testid="${d.testId}">
-      <h4>${k === "allow" ? "Always allow" : k === "ask" ? "Always ask" : "Always block"} <span class="prec">${asStringList(effectiveOf(d).value).length} active</span> ${overrideControls(d, sc)}</h4>
+      <h4>${k === "allow" ? "Always allow" : k === "ask" ? "Always ask" : "Always block"} <span class="prec">${asStringList(effectiveOf(d).value).length} listed</span> ${overrideControls(d, sc)}</h4>
       <textarea class="field" data-sv="${d.key}" aria-label="${k} rules" placeholder="${ph[k]}" ${colDis}>${esc(own.join("\n"))}</textarea>
     </div>`;
   };
@@ -515,18 +529,18 @@ function shieldSectionHtml(items: SettingDef[]): string {
   const rest = items.filter((d) => d.key !== "shieldMode" && !d.key.startsWith("permissions."));
   return `<div class="hline-card">
     <div class="hrow set-row stack" data-setting-key="shieldMode" data-testid="${esc(shieldDef.testId)}">
-      <div class="txt"><div class="t">Safety preset ${shieldBadge}</div><div class="s">Pick one click to control how often helpers pause for your OK.</div></div>
+      <div class="txt"><div class="t">Default for new chats ${shieldBadge}</div><div class="s">Approval behavior depends on the provider.</div></div>
       <div class="preset-grid">${presetCards}</div>
     </div>
     <div class="hrow set-row stack">
-      <div class="txt"><div class="t">Quick safety rules</div><div class="s">Turn everyday permissions on or off with a single click.</div></div>
+      <div class="txt"><div class="t">Quick safety rules</div><div class="s">Save permission requests. Tool review checks .env rules, but providers may ignore other rules.</div></div>
       <div class="chip-row">${chipHtml}</div>
-      <details class="adv-fold"><summary>Advanced: custom permission rules</summary>
+      <details class="adv-fold"><summary>Custom permission rules</summary>
         <div class="s" style="margin-bottom:8px">One rule per line, such as <span class="mono">Bash(npm test *)</span> or <span class="mono">Read(**/.env)</span>.</div>
         <div class="rule-cols">${col("allow")}${col("ask")}${col("deny")}</div>
       </details>
     </div>
-    ${rest.map(control).join("")}
+    ${settingGroup("File and network preferences",rest)}
   </div>`;
 }
 
@@ -539,63 +553,103 @@ function hooksSectionHtml(items: SettingDef[]): string {
     const def = PARITY_SETTINGS.find((s) => s.key === r.key)!;
     const eff = asStringList(effectiveOf(def).value);
     const on = eff.includes(r.command);
-    return `<button type="button" class="preset-card ${on ? "on" : ""}" data-act="auto-recipe" data-recipe="${esc(r.id)}" aria-pressed="${on}">
-      <div class="preset-t">${esc(r.title)}</div>
-      <div class="preset-s">${esc(r.desc)}</div>
+    return `<button type="button" class="set-recipe" data-act="auto-recipe" data-recipe="${esc(r.id)}" aria-pressed="${on}">
+      <span><strong>${esc(r.title)}</strong><small>${esc(r.desc)}</small></span>
+      <code>${esc(r.command)}</code><span class="set-recipe-action">${on ? icon("check",14)+" Saved" : icon("plus",14)+" Add"}</span>
     </button>`;
   }).join("");
 
   return `<div class="hline-card">
     <div class="hrow set-row stack">
-      <div class="txt"><div class="t">One-click automations</div><div class="s">Turn on helpful checks that run automatically in the background.</div></div>
-      <div class="preset-grid">${recipes}</div>
+      <div class="txt"><div class="t">Suggested commands</div><div class="s">Add a command to an event. Manual checks run only when you choose Run first command.</div></div>
+      <div class="set-recipes">${recipes}</div>
     </div>
     ${disableDef ? control(disableDef) : ""}
     <div class="hrow stack" style="padding:12px 16px">
-      <details class="adv-fold"><summary>Advanced: custom commands${activeCount ? ` (${activeCount} active)` : ""}</summary>
+      <details class="adv-fold"><summary>Commands by event · ${activeCount} saved</summary>
         <div style="margin-top:8px">${hookDefs.map(control).join("")}</div>
       </details>
     </div>
   </div>`;
 }
 
-function gitSectionHtml(items: SettingDef[]): string {
-  const primaryKeys = new Set(["worktreeInclude", "gitAttribution.enabled", "includeGitInstructions"]);
-  const primary = items.filter((d) => primaryKeys.has(d.key));
-  const advanced = items.filter((d) => !primaryKeys.has(d.key));
+function settingGroup(name: string, items: SettingDef[]): string {
+  return items.length ? `<div class="setting-group"><h3>${esc(name)}</h3>${items.map(control).join("")}</div>` : "";
+}
+
+function advancedGroup(name: string, items: SettingDef[], extra = ""): string {
+  return items.length ? `<details class="adv-fold set-advanced"><summary>${esc(name)}</summary>${items.map(control).join("")}${extra}</details>` : "";
+}
+
+function generalSectionHtml(items: SettingDef[]): string {
+  const model = String(effectiveOf(items.find(d => d.key === "model")!).value ?? "");
+  const source = (state.providers.length ? state.providers : providers).find(p => p.models.includes(model) || p.modelItems?.some(m => m.id === model));
+  const status = source ? source.authenticated ? "Signed in" : source.installed ? "Sign-in needed" : "Not installed" : "";
   return `<div class="hline-card">
-    ${primary.map(control).join("")}
-    <div class="hrow set-row"><div class="txt"><div class="t">Run project setup</div><div class="s">Runs your saved setup commands in the current workspace folder.</div></div><div class="ctl"><button class="btn-sec btn-sm" data-act="run-setup">Run setup now</button></div></div>
-    ${advanced.length ? `<div class="hrow stack" style="padding:12px 16px"><details class="adv-fold"><summary>Advanced: custom Git labels &amp; shared caches</summary><div style="margin-top:8px">${advanced.map(control).join("")}</div></details></div>` : ""}
+    ${settingGroup("New chats",items)}
+    <div class="set-link-row set-row">
+      ${icon("chart",19)}<div><strong>${source ? esc(source.name) : "Model availability"}</strong>
+      <p>${source ? `${status} · ${esc(model)}` : "Check which providers and models are available on this computer."}</p></div>
+      <button type="button" class="btn-sec" data-act="open-set-sec" data-sec="providers">Plans and usage ${icon("arrowr",14)}</button>
+    </div>
+  </div>`;
+}
+
+function cliSectionHtml(items: SettingDef[]): string {
+  const policy = items.filter(d => d.key === "cliInheritance.strictMcpConfig");
+  const sources = items.filter(d => !policy.includes(d));
+  return `<div class="hline-card">
+    ${settingGroup("Command-line sources",sources)}
+    <div class="set-link-row set-row">
+      ${icon("plug",19)}<div><strong>Model access</strong>
+      <p>Review inherited servers and choose which models may use them. Native connections stay with their provider.</p></div>
+      <button class="btn-sec" type="button" data-act="open-set-sec" data-sec="connectors">Manage connectors ${icon("arrowr",14)}</button>
+    </div>
+    ${policy.map(control).join("")}
+  </div>`;
+}
+
+function gitSectionHtml(items: SettingDef[]): string {
+  const files = items.filter(d => d.key === "worktreeInclude");
+  const credits = items.filter(d => ["gitAttribution.enabled","includeGitInstructions"].includes(d.key));
+  const advanced = items.filter(d => !files.includes(d) && !credits.includes(d));
+  return `<div class="hline-card">
+    ${files.map(control).join("")}
+    <div class="set-link-row set-row">
+      ${icon("term",19)}<div><strong>Project setup</strong><p>${sdata.effective.hooks?.disableAllHooks
+        ? "Setup is paused in Automations." : "Run the saved setup commands in this workspace folder."}</p></div>
+      <button type="button" class="btn-sec" data-act="run-setup">Run setup now</button>
+    </div>
+    ${settingGroup("Commits and review requests",credits)}
+    ${advancedGroup("Git labels and shared caches",advanced)}
   </div>`;
 }
 
 function browserSectionHtml(items: SettingDef[]): string {
-  const primaryKeys = new Set(["browser.allowlist", "browser.linkHandling", "browser.saveHistory", "autoMemoryEnabled", "autoCompact.enabled"]);
-  const primary = items.filter((d) => primaryKeys.has(d.key));
-  const advanced = items.filter((d) => !primaryKeys.has(d.key));
+  const web = items.filter(d => ["browser.allowlist","browser.linkHandling","browser.saveHistory"].includes(d.key));
+  const memory = items.filter(d => ["autoMemoryEnabled","autoCompact.enabled"].includes(d.key));
+  const limits = items.filter(d => !web.includes(d) && !memory.includes(d));
   return `<div class="hline-card">
-    ${primary.map(control).join("")}
-    ${advanced.length ? `<div class="hrow stack" style="padding:12px 16px"><details class="adv-fold"><summary>Advanced: downloads folder &amp; memory limits</summary><div style="margin-top:8px">${advanced.map(control).join("")}</div></details></div>` : ""}
+    ${web.map(control).join("")}
+    ${settingGroup("Chat memory",memory)}
+    ${advancedGroup("Downloads and memory limits",limits)}
   </div>`;
 }
 
 function workspaceSectionHtml(items: SettingDef[]): string {
-  const primary = items.filter((d) => d.key !== "env");
-  const envDef = items.find((d) => d.key === "env");
-  const envCount = Object.keys((effectiveOf(envDef!).value as Record<string, unknown>) ?? {}).length;
+  const envDef = items.find(d => d.key === "env");
+  const envCount = envDef ? Object.keys((effectiveOf(envDef).value as Record<string, unknown>) ?? {}).length : 0;
   return `<div class="hline-card">
-    ${primary.map(control).join("")}
-    ${envDef ? `<div class="hrow stack" style="padding:12px 16px"><details class="adv-fold"><summary>Advanced: project environment variables${envCount ? ` (${envCount} set)` : ""}</summary><div style="margin-top:8px">${control(envDef)}${envMerged()}</div></details></div>` : ""}
+    ${settingGroup("Project files",items.filter(d => d.key !== "env" && d.key !== "cronTz"))}
+    ${settingGroup("Scheduling",items.filter(d => d.key === "cronTz"))}
+    ${envDef ? advancedGroup(`Environment variables · ${envCount} in effect`,[envDef],envMerged()) : ""}
   </div>`;
 }
 
 function appearanceSectionHtml(items: SettingDef[]): string {
-  const primary = items.filter((d) => d.key !== "statusLine");
-  const slDef = items.find((d) => d.key === "statusLine");
   return `<div class="hline-card">
-    ${primary.map(control).join("")}
-    ${slDef ? `<div class="hrow stack" style="padding:12px 16px"><details class="adv-fold"><summary>Advanced: customize bottom status bar</summary><div style="margin-top:8px">${control(slDef)}</div></details></div>` : ""}
+    ${settingGroup("Window and notifications",items.filter(d => d.key !== "statusLine"))}
+    ${advancedGroup("Customize the status bar",items.filter(d => d.key === "statusLine"))}
   </div>${sectionExtras("appearance")}`;
 }
 
@@ -612,6 +666,34 @@ function envMerged(): string {
     <div class="kv-table">${rows.map((r) => `<div class="ctx-kv"><span class="k mono">${esc(r.k)}</span><span class="v">${esc(/key|token|secret|pass/i.test(r.k) ? "••••••" : r.v)} ${r.layers.map((l, i) => `<span class="prec ${i === r.layers.length - 1 ? l : "dim"}">${esc(scopeLabel(l))}</span>`).join("")}</span></div>`).join("") || '<div class="s">No variables added yet.</div>'}</div></div>`;
 }
 
+let usagePeriod: "lastDay" | "all" = "lastDay";
+function inferenceHtml(): string {
+  const snapshot = quota?.inference;
+  const rows = snapshot?.[usagePeriod] ?? [];
+  const names: Record<string, string> = { claude: "Claude", agy: "Antigravity", codex: "Codex", local: "Local" };
+  const fmt = (value: number | null) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString() : "—";
+  const asOf = snapshot ? new Date(snapshot.asOf) : null;
+  return `<section class="provider-card set-row provider-usage" data-testid="provider-inference">
+    <div class="pc-h"><span>Inference by provider</span>
+      <select class="field" id="usage-period" aria-label="Inference period">
+        <option value="lastDay" ${usagePeriod === "lastDay" ? "selected" : ""}>Last 24 hours</option>
+        <option value="all" ${usagePeriod === "all" ? "selected" : ""}>All recorded</option>
+      </select>
+    </div>
+    <div class="wc-s">VectoCode runs on this computer · All projects${asOf && Number.isFinite(asOf.getTime()) ? ` · Updated ${esc(asOf.toLocaleString())}` : ""}</div>
+    ${rows.length ? `<div class="provider-usage-table" role="region" aria-label="Provider token counts" tabindex="0">
+      <table aria-label="VectoCode inference by provider" aria-describedby="usage-note">
+      <thead><tr><th scope="col">Provider</th><th scope="col">Runs</th><th scope="col">Input</th><th scope="col">Output</th><th scope="col">Estimated</th></tr></thead>
+      <tbody>${rows.map((row) => `<tr><th scope="row">${esc(names[row.provider] ?? "Other")}
+        ${row.active ? `<small>${fmt(row.active)} in progress</small>` : ""}
+        ${row.unavailable ? `<small>${fmt(row.unavailable)} without counts</small>` : ""}</th>
+        <td>${fmt(row.runs)}</td><td>${fmt(row.inputTokens)}</td><td>${fmt(row.outputTokens)}</td><td>${fmt(row.estimatedTokens)}</td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="wc-s" id="usage-note">Input and output are reported tokens. Estimates cover other steps and older runs that can be attributed to one provider. A dash means no count. One run can use several providers.</div>`
+      : `<p class="wc-s">${state.demo ? "Demo mode has no measured inference." : snapshot ? "No attributable runs recorded in this period." : "Provider token counts are unavailable."}</p>`}
+  </section>`;
+}
+
 function sectionExtras(id: string): string {
   if (id === "appearance") {
     return `<div class="hline-card" style="margin-top:12px">
@@ -621,30 +703,56 @@ function sectionExtras(id: string): string {
   }
   if (id === "providers") {
     const plans = quota?.plans ?? [];
-    return `<div class="hline-card" style="margin-top:12px">
-      ${providers.map((p) => `<div class="provider-card set-row"><div class="pc-h"><span>${esc(p.name)}</span><span class="badge ${p.authenticated ? "green" : p.installed ? "vecto" : "dim"}">${p.authenticated ? "Signed in" : p.installed ? "Not signed in" : "Not installed"}</span></div><div class="wc-s">${esc((p.modelItems?.length ? p.modelItems.map((m) => m.label) : p.models).join(", "))}</div></div>`).join("") || '<div class="provider-card set-row"><div class="wc-s">Connected AI tools appear once the local engine is running.</div></div>'}
+    const meters = plans.map(p => {
+      const remaining = (rem?: number | null, used?: number | null) =>
+        typeof rem === "number" ? rem : typeof used === "number" ? 100 - used : null;
+      return `<div class="set-allowance set-row">
+        <div class="pc-h"><strong>${esc(p.label)}</strong><span>${p.status === "ok" ? esc(p.pacing ?? "Ready").replace(/_/g," ") : esc(p.detail || p.status)}</span></div>
+        ${meter("Week",remaining(p.weeklyRemainingPct,p.weeklyUsedPct),p.weeklyResetAt)}
+        ${meter("5 hours",remaining(p.fiveHourRemainingPct,p.fiveHourUsedPct),p.fiveHourResetAt)}
+        ${p.paceNote ? `<p>${esc(p.paceNote)}</p>` : ""}
+      </div>`;
+    }).join("");
+    return `<div class="setting-group set-plans">
+      <div class="set-block-heading"><h3>Plan usage remaining</h3>
+        <button type="button" class="btn-sec" data-act="refresh-quota">${icon("refresh",14)} Refresh usage</button></div>
+      <div class="set-meters">${meters || '<p class="set-row">Plan allowances are unavailable.</p>'}</div>
+      <div class="set-billing set-row"><strong>API key spend · Unknown</strong><p>Check provider billing for actual charges. Tokens and plan allowances do not show costs.</p></div>
     </div>
-    <div class="set-row" style="margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0;border:0;min-height:0"><div class="set-group-title" style="margin:0">Plan usage remaining</div><button class="btn-sec btn-sm" data-testid="refresh-quota" data-act="refresh-quota">${icon("refresh", 12)}Refresh usage</button></div>
-    <div class="hline-card" style="margin-top:6px">${plans.map((p) => {
-      const wkRem = typeof p.weeklyRemainingPct === "number" ? p.weeklyRemainingPct : (typeof p.weeklyUsedPct === "number" ? Math.max(0, 100 - p.weeklyUsedPct) : null);
-      const fhRem = typeof p.fiveHourRemainingPct === "number" ? p.fiveHourRemainingPct : (typeof p.fiveHourUsedPct === "number" ? Math.max(0, 100 - p.fiveHourUsedPct) : null);
-      return `<div class="provider-card set-row"><div class="pc-h"><span>${esc(p.label)}</span><span class="badge ${p.status === "ok" ? "green" : "dim"}">${p.status === "ok" ? esc(p.pacing ?? "Ready").replace(/_/g, " ") : esc(p.detail || p.status)}</span></div>
-      ${meter("Week", wkRem, p.weeklyResetAt)}${meter("5 hours", fhRem, p.fiveHourResetAt)}${p.paceNote ? `<div class="wc-s">${esc(p.paceNote)}</div>` : ""}</div>`;
-    }).join("") || '<div class="provider-card set-row"><div class="wc-s">Usage meters appear once the local engine is running.</div></div>'}
-      ${quota?.byok ? `<div class="provider-card set-row"><div class="pc-h"><span>API key spend</span><span class="mono">$${quota.byok.todayUsd.toFixed(2)} today · $${quota.byok.totalUsd.toFixed(2)} total</span></div></div>` : ""}</div>
-    <div class="set-group-title" style="margin-top:14px">Offline helpers on this PC</div>
-    <div class="hline-card"><div class="hrow set-row"><div class="txt"><div class="t">Your computer's power</div><div class="s">${esc(describeComputerPower(sys))}</div></div><div class="ctl"><button class="btn-sec btn-sm" data-act="detect-local">Find local models</button></div></div>
-      ${endpoints.map((e) => `<div class="provider-card set-row"><div class="pc-h"><span>${esc(e.name)} <span class="mono" style="color:var(--text-3);font-weight:400">${esc(e.url)}</span></span><span class="badge ${e.reachable ? "green" : "dim"}">${e.reachable ? "Running" : "Not running"}</span></div><div class="wc-s">Memory fit: ${esc(e.ramRecommendation ?? "Checking")}</div>${e.models.length ? `<div class="wc-s">${esc(e.models.join(", "))}</div>` : ""}</div>`).join("")}</div>
-    ${doctor ? `<div class="set-group-title" style="margin-top:14px">Health check</div><div class="hline-card">${doctor.checks.map((c: any) => `<div class="parity-row set-row"><span>${esc(c.label)} <span style="color:var(--text-3)">${esc(c.detail)}</span></span><span class="badge ${c.status === "pass" ? "green" : c.status === "warn" ? "vecto" : "red"}">${esc(c.status)}</span><span></span></div>`).join("")}</div>` : `<div class="btn-row" style="margin-top:10px"><button class="btn-sec btn-sm" data-act="run-doctor">Run health check</button></div>`}`;
+    <div class="setting-group"><h3>Provider accounts</h3>
+      ${providers.map(p => `<div class="set-account set-row">
+        <strong>${esc(p.name)}</strong>
+        <span>${esc((p.modelItems?.length ? p.modelItems.map(m => m.label) : p.models).join(", ") || "No models listed")}</span>
+        <span class="set-connection">${p.authenticated ? icon("check",14)+" Signed in" : p.installed ? "Not signed in" : "Not installed"}</span>
+      </div>`).join("") || '<p class="set-row">Provider accounts are unavailable.</p>'}
+    </div>
+    <div class="setting-group"><h3>On this computer</h3>
+      <div class="hrow set-row"><div class="txt"><div class="t">Local models</div><div class="s">${esc(describeComputerPower(sys))}</div></div>
+        <div class="ctl"><button type="button" class="btn-sec" data-act="detect-local">Find local models</button></div></div>
+      ${endpoints.map(e => `<div class="set-account set-row"><strong>${esc(e.name)}</strong>
+        <span>${esc(e.url)} · Memory fit ${esc(e.ramRecommendation ?? "unknown")}${e.models.length ? ` · ${esc(e.models.join(", "))}` : ""}</span>
+        <span class="set-connection">${e.reachable ? "Running" : "Not running"}</span></div>`).join("")}
+      ${healthCheckHtml()}
+    </div>`;
   }
   return "";
 }
 
+function healthCheckHtml(): string {
+  return `<div class="set-health set-row">
+    <div class="hrow"><div class="txt"><div class="t">Engine health</div>
+      <div class="s">Check local tools and service availability.</div></div>
+      <div class="ctl"><button type="button" class="btn-sec" data-act="run-doctor">Run health check</button></div></div>
+    ${doctor ? `<div role="status">${doctor.checks.map((c: {label:string;detail:string;status:string}) => `<div class="set-account">
+      <strong>${esc(c.label)}</strong><span>${esc(c.detail)}</span><span class="set-connection">${esc(c.status)}</span></div>`).join("") || "No results returned."}</div>` : ""}
+  </div>`;
+}
+
 function meter(label: string, rem: number | null, reset?: string | null): string {
-  const ok = typeof rem === "number";
+  const ok = typeof rem === "number" && Number.isFinite(rem) && rem >= 0 && rem <= 100;
   const cls = !ok ? "na" : rem! <= 15 ? "hi" : rem! <= 40 ? "mid" : "";
-  const r = reset ? `resets ${new Date(reset).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "";
-  return `<div class="quota-meter"><span>${label}</span><div class="qbar ${cls}"><i style="width:${ok ? Math.min(100, Math.max(0, rem!)) : 100}%"></i></div><span class="r">${ok ? Math.round(rem!) + "% left" : "n/a"} ${r}</span></div>`;
+  const r = reset && Number.isFinite(Date.parse(reset)) ? `resets ${new Date(reset).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "";
+  return `<div class="quota-meter"><span>${label}</span><div class="qbar ${cls}"><i style="width:${ok ? Math.min(100, Math.max(0, rem!)) : 0}%"></i></div><span class="r">${ok ? Math.round(rem!) + "% left" : "n/a"} ${r}</span></div>`;
 }
 
 export function parityHtml(): string {
@@ -652,13 +760,24 @@ export function parityHtml(): string {
   const missing = PARITY_SETTINGS.filter((s) => !present.has(s.key));
   const cmds = state.commands.map((c) => c.name);
   const missingCmd = PARITY_COMMANDS.filter((c) => !cmds.includes(c.name));
-  const custom = state.commands.filter((c) => c.source && c.source !== "builtin").length;
+  const custom = state.commands.filter((c) => c.source && !c.source.startsWith("builtin")).length;
   const total = PARITY_SETTINGS.length;
-  return `<div class="hline-card">
-    <div class="parity-row set-row"><span>Settings with a working control</span><span class="mono">${total - missing.length} of ${total}</span><span class="badge ${missing.length ? "red" : "green"}">${missing.length ? "gaps" : "complete"}</span></div>
-    <div class="parity-row set-row"><span>Quick actions in the / menu</span><span class="mono">${PARITY_COMMANDS.length - missingCmd.length} of ${PARITY_COMMANDS.length}${custom ? ` + ${custom} custom` : ""}</span><span class="badge ${missingCmd.length ? "red" : "green"}">${missingCmd.length ? "gaps" : "complete"}</span></div>
-    <div class="parity-row set-row"><span>Local engine</span><span class="mono">${state.demo ? "demo data" : state.live ? "connected" : "offline"}</span><span class="badge ${state.live ? "green" : "vecto"}">${state.live ? "live" : state.demo ? "demo" : "saved on this PC"}</span></div>
-    ${missing.map((m) => `<div class="parity-row set-row"><span class="id">${esc(m.key)}</span><span></span><span class="badge red">missing</span></div>`).join("")}</div>`;
+  const entry = (name: string, count: number, absent: number, description: string) => `<div class="set-audit set-row">
+    <div><strong>${esc(name)}</strong><p>${esc(description)}</p></div>
+    <div><strong>${count-absent} of ${count}</strong><span>${absent ? `${absent} missing` : icon("check",14)+" Complete"}</span></div>
+  </div>`;
+  return `<div class="setting-group">
+    <h3>Interface coverage</h3>
+    ${entry("Settings",total,missing.length,"Registered controls across all settings pages.")}
+    ${entry("Slash commands",PARITY_COMMANDS.length,missingCmd.length,`Built-in commands in the / menu.${custom ? ` ${custom} additional custom commands.` : ""}`)}
+    ${[...missing.map(m=>m.key),...missingCmd.map(c=>c.name)].map(name => `<p class="set-row">Missing · ${esc(name)}</p>`).join("")}
+  </div>
+  <div class="setting-group"><h3>Runtime</h3>
+    <div class="set-link-row set-row">${icon("monitor",20)}
+      <div><strong>Local engine</strong><p>${state.demo ? "Sample data only" : state.live ? "Connected to this computer" : "Start the engine to run checks"}</p></div>
+      <strong>${state.demo ? "Demo" : state.live ? "Connected" : "Offline"}</strong>
+    </div>${healthCheckHtml()}
+  </div>`;
 }
 
 function applySearchFilter(page: HTMLElement): void {
@@ -689,7 +808,8 @@ function applySearchFilter(page: HTMLElement): void {
     }
     for (const f of folds) {
       if (f.classList.contains("scope-fold")) {
-        f.hidden = true;
+        f.hidden = false;
+        if (!f.open) { f.open = true; f.dataset.searchOpen = "1"; }
         continue;
       }
       const innerRows = Array.from(f.querySelectorAll<HTMLElement>(".set-row"));
@@ -707,12 +827,17 @@ function applySearchFilter(page: HTMLElement): void {
     if (secHit && !anyRow) rows.forEach((r) => { r.hidden = false; });
     pane.hidden = !(anyRow || secHit);
   });
+  const empty = page.querySelector<HTMLElement>("#settings-no-matches");
+  if (page.querySelector("#sec-vault[hidden]")) concealVaultPasswords();
+  syncVoiceSettingsDraft();
+  if (empty) empty.hidden = !qv || !!page.querySelector(".set-pane:not([hidden])");
 }
 
 function foldKeyFor(f: HTMLDetailsElement): string | null {
   const sec = f.closest<HTMLElement>("[data-section]")?.dataset.section;
   if (!sec) return null;
   if (f.classList.contains("scope-fold")) return `${sec}::scope-fold`;
+  if (f.dataset.forVoice) return `${sec}::local::${f.dataset.forVoice}`;
   const skEl = f.closest<HTMLElement>("[data-setting-key]");
   if (skEl?.dataset.settingKey) {
     const idx = Array.from(skEl.querySelectorAll<HTMLDetailsElement>("details.adv-fold")).indexOf(f);
@@ -773,6 +898,10 @@ function captureFocusSnapshot(page: HTMLElement): FocusSnapshot | null {
   if (!selector) {
     if (curFocus.id) {
       selector = `#${CSS.escape(curFocus.id)}`;
+    } else if (curFocus.closest("[data-appearance-editor]")) {
+      const attr = curFocus.getAttributeNames().find((key) => key.startsWith("data-vap-"));
+      if (attr) selector = `[data-appearance-editor] [${attr}="${CSS.escape(curFocus.getAttribute(attr)!)}"]`;
+      else if (curFocus.tagName === "SUMMARY") selector = "[data-appearance-editor] summary";
     } else if (curFocus.dataset.connId && curFocus.dataset.connField) {
       selector = `[data-conn-id="${CSS.escape(curFocus.dataset.connId)}"][data-conn-field="${CSS.escape(curFocus.dataset.connField)}"]`;
     } else if (curFocus.dataset.chipInput) {
@@ -781,7 +910,7 @@ function captureFocusSnapshot(page: HTMLElement): FocusSnapshot | null {
       selector = `[data-vcfg="${CSS.escape(curFocus.dataset.vcfg)}"]`;
     } else if (curFocus.dataset.act) {
       const parts = [`[data-act="${CSS.escape(curFocus.dataset.act)}"]`];
-      for (const attr of ["sv", "sec", "scope", "val", "chip", "recipe", "tab", "v", "id", "name"] as const) {
+      for (const attr of ["sv", "sec", "scope", "val", "chip", "recipe", "tab", "v", "id", "name", "pack", "action"] as const) {
         const val = curFocus.dataset[attr];
         if (val) parts.push(`[data-${attr}="${CSS.escape(val)}"]`);
       }
@@ -789,7 +918,7 @@ function captureFocusSnapshot(page: HTMLElement): FocusSnapshot | null {
       selector = (secEl?.dataset.section ? `[data-section="${CSS.escape(secEl.dataset.section)}"] ` : "") + parts.join("");
     } else if (curFocus.dataset.sv) {
       const skEl = curFocus.closest<HTMLElement>("[data-setting-key]");
-      const svSel = `[data-sv="${CSS.escape(curFocus.dataset.sv)}"]`;
+      const svSel = `${curFocus.localName}[data-sv="${CSS.escape(curFocus.dataset.sv)}"]`;
       selector = skEl?.dataset.settingKey
         ? `[data-setting-key="${CSS.escape(skEl.dataset.settingKey)}"] ${svSel}`
         : svSel;
@@ -826,8 +955,23 @@ function captureFocusSnapshot(page: HTMLElement): FocusSnapshot | null {
   return { selector, focusableIdx, foldSummaryKey, isText, val, sel, kvSnap };
 }
 
+const settingsContext = () => JSON.stringify([state.projectId, state.worktree, scope()]);
+
 export function renderSettings(page: HTMLElement): void {
   const cur = activeSec();
+  const before = page.querySelector<HTMLElement>(".settings-main");
+  const nav = page.querySelector<HTMLElement>(".sr-nav");
+  const sameSection = page.dataset.settingsSection === cur;
+  const scroll = sameSection ? before?.scrollTop ?? 0 : 0;
+  const railTop = nav?.scrollTop ?? 0, railLeft = nav?.scrollLeft ?? 0;
+  page.dataset.settingsSection = cur;
+  // Sidebar and command shortcuts open the requested section even if a previous
+  // settings page had a search filter.
+  if (!page.dataset.settingsContext || !sameSection) searchQ = "";
+  const context = settingsContext();
+  const sameContext = page.dataset.settingsContext === context;
+  page.dataset.settingsContext = context;
+  if (!sameContext) { hookOut = {}; customModelMode = null; }
   const covered = new Set(SECTIONS.flatMap((s) => s.ui));
   const orphans = [...new Set(PARITY_SETTINGS.map((s) => s.uiSection))].filter((u) => !covered.has(u));
   const secs = orphans.length
@@ -836,7 +980,7 @@ export function renderSettings(page: HTMLElement): void {
 
   const sectionHtml = (s: Sec) => {
     let inner = "";
-    if (s.id === "connectors") inner = connectorsSettingsHtml();
+    if (s.id === "connectors") inner = connectorAccessHtml() + `<div class="setting-group set-services"><h3>Service connections</h3><p>Connecting a service and granting a model access are separate actions.</p>${connectorsSettingsHtml()}</div>`;
     else if (s.id === "github") inner = githubSettingsHtml();
     else if (s.id === "voice") inner = voiceSettingsHtml();
     else if (s.id === "companion") inner = companionSettingsHtml();
@@ -844,21 +988,29 @@ export function renderSettings(page: HTMLElement): void {
     else if (s.id === "parity") inner = `<div id="parity-box"></div>`;
     else {
       const items = defs(s.ui);
-      if (s.id === "shield") inner = shieldSectionHtml(items);
+      if (s.id === "general") inner = generalSectionHtml(items);
+      else if (s.id === "extensions") inner = cliSectionHtml(items);
+      else if (s.id === "shield") inner = shieldSectionHtml(items);
       else if (s.id === "hooks") inner = hooksSectionHtml(items);
       else if (s.id === "git") inner = gitSectionHtml(items);
       else if (s.id === "browser") inner = browserSectionHtml(items);
       else if (s.id === "workspace") inner = workspaceSectionHtml(items);
       else if (s.id === "appearance") inner = appearanceSectionHtml(items);
+      else if (s.id === "providers") inner = `${inferenceHtml()}${sectionExtras(s.id)}${scopeFoldHtml(s)}${settingGroup("Build capacity",items)}`;
       else inner = `<div class="hline-card">${items.map(control).join("")}</div>${sectionExtras(s.id)}`;
     }
-    return `<section class="set-pane" id="sec-${s.id}" data-section="${s.id}" data-title="${esc(s.title)}" ${!searchQ.trim() && cur !== s.id ? "hidden" : ""}>
-      <div class="set-pane-head"><h2>${esc(s.title)}</h2><p>${esc(s.blurb)}</p></div>${scopeFoldHtml(s)}${inner}</section>`;
+    const appearance = s.id === "appearance" ? `<div class="set-row" data-appearance-editor>${appearanceEditorHtml()}</div>` : "";
+    const headingInfo = s.id === "appearance" ? `<span class="settings-device">${icon("monitor",15)} This computer</span>`
+      : s.id === "voice" ? `<span class="settings-device">${icon("monitor",15)} All projects</span>`
+      : s.id !== "providers" ? scopeFoldHtml(s) : "";
+    const scopeAfter = s.id === "appearance" ? scopeFoldHtml(s) : "";
+    return `<section class="set-pane" id="sec-${s.id}" aria-labelledby="settings-h-${s.id}" data-section="${s.id}" data-title="${esc(s.title)}" ${!searchQ.trim() && cur !== s.id ? "hidden" : ""}>
+      <div class="set-pane-head"><h2 id="settings-h-${s.id}">${esc(s.title)}</h2>${headingInfo}<p>${esc(s.blurb)}</p></div>${appearance}${scopeAfter}${inner}</section>`;
   };
 
   const railHtml = GROUPS.map((g) => {
     const items = secs.filter((s) => s.group === g);
-    return items.length ? `<div class="sr-grp"><div class="sr-grp-t">${esc(g)}</div>${items.map((s) => `<button class="sr-btn ${cur === s.id ? "on" : ""}" data-act="sec-jump" data-sec="${s.id}">${esc(s.title)}</button>`).join("")}</div>` : "";
+    return items.length ? `<div class="sr-grp" role="group" aria-label="${esc(g)}">${items.map((s) => `<button type="button" class="sr-btn ${cur === s.id ? "on" : ""}" data-act="sec-jump" aria-controls="sec-${s.id}" aria-current="${cur === s.id}" data-sec="${s.id}">${icon(SECTION_ICONS[s.id] ?? "grid",17)}${esc(s.title)}</button>`).join("")}</div>` : "";
   }).join("");
 
   const savedFolds = new Map<string, boolean>();
@@ -867,17 +1019,21 @@ export function renderSettings(page: HTMLElement): void {
     if (fk && f.dataset.searchOpen !== "1") savedFolds.set(fk, f.open);
   });
   const chipDrafts = new Map<string, string>();
-  page.querySelectorAll<HTMLInputElement>("input[data-chip-input]").forEach((inp) => {
+  if (sameContext) page.querySelectorAll<HTMLInputElement>("input[data-chip-input]").forEach((inp) => {
     if (inp.dataset.chipInput && inp.value) chipDrafts.set(inp.dataset.chipInput, inp.value);
   });
-  const focusSnap = captureFocusSnapshot(page);
+  const focusSnap = sameContext ? captureFocusSnapshot(page) : null;
 
-  page.innerHTML = `<div class="settings-page settings-shell">
+  page.innerHTML = `<header class="settings-bar"><h1>Settings</h1>
+    <button type="button" class="wb-btn" data-act="settings-close" aria-label="Close settings" title="Close settings (Esc)">${icon("x",22)}</button>
+    </header><div class="settings-page settings-shell">
     <aside class="settings-rail" aria-label="Settings categories">
-      <div class="sr-search-wrap">${icon("search", 13)}<input class="field" id="settings-search" type="search" placeholder="Search settings" aria-label="Search settings" value="${esc(searchQ)}"></div>
+      <div class="sr-search-wrap">${icon("search", 17)}<input class="field" id="settings-search" type="search" placeholder="Search settings" aria-label="Search settings" value="${esc(searchQ)}"></div>
       <div class="sr-nav">${railHtml}</div>
     </aside>
     <div class="settings-main">
+      ${settingsReady() ? "" : '<div role="status">Settings unavailable. <button class="btn-sec btn-sm" data-act="reload-settings">Reload settings</button></div>'}
+      <div role="status" id="settings-no-matches" hidden>No matching settings. Try another name or clear the search.</div>
       ${secs.map(sectionHtml).join("")}
     </div></div>`;
   const pb = $("#parity-box", page); if (pb) pb.innerHTML = parityHtml();
@@ -909,6 +1065,12 @@ export function renderSettings(page: HTMLElement): void {
   }
 
   applySearchFilter(page);
+  const details = page.querySelector<HTMLElement>(".settings-main")!;
+  const rail = page.querySelector<HTMLElement>(".sr-nav")!;
+  details.scrollTop = scroll;
+  rail.scrollTop = railTop;
+  rail.scrollLeft = railLeft;
+  if(!sameSection) rail.querySelector(".sr-btn.on")?.scrollIntoView({block:"nearest",inline:"nearest"});
 
   if (focusSnap) {
     let el: HTMLElement | null = null;
@@ -930,7 +1092,7 @@ export function renderSettings(page: HTMLElement): void {
     }
     if (el && page.contains(el) && !el.closest("[hidden]")) {
       if (focusSnap.isText && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
-        if (!el.readOnly && !el.disabled && el.type !== "file" && el.type !== "checkbox" && el.type !== "radio") {
+        if (!el.readOnly && !el.disabled && el.id !== "voice-inline-key" && el.type !== "file" && el.type !== "checkbox" && el.type !== "radio") {
           el.value = focusSnap.val;
         }
         el.focus({ preventScroll: true });
@@ -945,37 +1107,40 @@ export function renderSettings(page: HTMLElement): void {
 }
 
 async function loadSettingsExtras(): Promise<void> {
-  const [p, qt, s] = await Promise.all([
+  const [p, s] = await Promise.all([
     tryGet<{ providers: Provider[] }>("/api/providers", { providers: [] }),
-    tryGet<Quota | null>("/api/quota", null),
     tryGet<SysInfo | null>("/api/system/info", null),
   ]);
-  providers = p.providers; quota = qt; sys = s;
+  providers = p.providers; quota = state.quota; sys = s;
   if (state.view === "settings") rerender();
 }
 function rerender(): void { const page = document.getElementById("page"); if (page && state.view === "settings") { const st = page.scrollTop; renderSettings(page); page.scrollTop = st; } }
 
 function collect(sv: string): unknown {
   const d = PARITY_SETTINGS.find((s) => s.key === sv)!;
-  const node = document.querySelector<HTMLElement>(`[data-setting-key="${CSS.escape(sv)}"] [data-sv="${CSS.escape(sv)}"]`) ?? document.querySelector<HTMLElement>(`[data-sv="${CSS.escape(sv)}"]`)!;
+  // Reset and preset buttons also carry data-sv. Only read the actual field.
+  const node = document.querySelector<HTMLElement>(`[data-setting-key="${CSS.escape(sv)}"] :is(input,select,textarea,[data-kv])[data-sv="${CSS.escape(sv)}"]`)!;
   switch (d.type) {
     case "string_array":
     case "hook_array":
       return (node as HTMLTextAreaElement).value.split("\n").map((l) => l.trim()).filter(Boolean);
     case "integer": {
-      const n = Number((node as HTMLInputElement).value);
-      return Number.isFinite(n) ? Math.trunc(n) : d.default;
+      return (node as HTMLInputElement).valueAsNumber;
     }
     case "integer_nullable": {
       const v = (node as HTMLInputElement).value.trim();
-      return v === "" ? null : Math.trunc(Number(v));
+      return v === "" && !(node as HTMLInputElement).validity.badInput ? null : Number(v);
     }
     case "key_value_map": {
-      const o: Record<string, string> = {};
-      node.querySelectorAll(".kv-line").forEach((l) => {
+      const o: Record<string, string> = Object.create(null);
+      for (const l of Array.from(node.querySelectorAll(".kv-line"))) {
         const k = (l.querySelector("[data-kv-k]") as HTMLInputElement).value.trim();
-        if (k) o[k] = (l.querySelector("[data-kv-v]") as HTMLInputElement).value;
-      });
+        if (!k || /[.=\0]/.test(k) || Object.hasOwn(o, k)) {
+          toast(k && Object.hasOwn(o, k) ? "Each variable needs a unique name." : "Enter a variable name without dots or equals signs, or remove the row.", true);
+          return undefined;
+        }
+        o[k] = (l.querySelector("[data-kv-v]") as HTMLInputElement).value;
+      }
       return o;
     }
     default:
@@ -984,10 +1149,44 @@ function collect(sv: string): unknown {
 }
 
 async function commit(sv: string, value: unknown): Promise<void> {
+  if (value === undefined) return;
   const d = PARITY_SETTINGS.find((s) => s.key === sv)!;
+  if (sv === "model" && typeof value === "string") {
+    if (!value.trim()) { toast("Enter a model ID or choose a model from the list.", true); rerender(); return; }
+    value = value.trim();
+  }
+  if ((d.type === "integer" || d.type === "integer_nullable") && value !== null && !Number.isSafeInteger(value)) {
+    toast("Enter a whole number.", true); rerender(); return;
+  }
+  if (d.key === "autoCompact.windowTokens" && typeof value === "number" && value < 4000) {
+    toast("Enter at least 4,000 tokens or leave it blank.", true); rerender(); return;
+  }
   if (d.key === "cleanupPeriodDays" && (typeof value !== "number" || value < 1)) { toast("Keep old history for at least 1 day.", true); rerender(); return; }
-  if (d.key === "ramHeavyBuildCap" && (typeof value !== "number" || value < 1)) { toast("Allow at least 1 heavy task at a time.", true); rerender(); return; }
+  if (d.key === "ramHeavyBuildCap" && (typeof value !== "number" || value < 1 || value > 16)) { toast("Choose between 1 and 16 heavy tasks.", true); rerender(); return; }
   if (d.key === "autoCompact.windowPercent" && (typeof value !== "number" || value < 10 || value > 98)) { toast("Pick a percentage between 10 and 98.", true); rerender(); return; }
+  if (d.type === "hook_array" && Array.isArray(value)) {
+    // A line edit must not strip a saved matcher, timeout or disabled state.
+    const saved = layerValue(d, scopeFor(d));
+    if (Array.isArray(saved)) {
+      const unused = [...saved];
+      const lines = value;
+      const matches = lines.map((command) => {
+        const index = unused.findIndex((item) => (typeof item === "string" ? item : item?.command)?.trim() === command);
+        return index < 0 ? undefined : unused.splice(index, 1)[0];
+      });
+      const changed = matches.filter((entry) => entry === undefined).length;
+      if (changed && unused.some((entry) => typeof entry === "object")) {
+        if (changed !== 1 || unused.length !== 1) {
+          toast("Edit one custom command at a time to preserve its tool filter, timeout and enabled state.", true);
+          return;
+        }
+        // A single changed line can be paired with its original command.
+        value = matches.map((entry, i) => entry ?? { ...unused[0], command: lines[i] });
+      } else {
+        value = matches.map((entry, i) => entry ?? lines[i]);
+      }
+    }
+  }
   await saveSetting(scopeFor(d), sv, value);
   rerender();
 }
@@ -1005,14 +1204,61 @@ async function addChipValue(sv: string, rawVal: string): Promise<void> {
 }
 
 export function initSettingsView(): void {
+  initializeAppearance();
+  initConnectorAccess();
+  let returnTo: HTMLElement | null = null;
+  let showing = false;
+  const close = (restoreComposer = false) => {
+    if(state.view !== "settings")return;
+    state.view = "chat";
+    emit("nav");
+    const opener = !restoreComposer && returnTo?.isConnected && !returnTo.closest("[inert]") && returnTo.getClientRects().length ? returnTo : $("#prompt");
+    opener?.focus({preventScroll:true});
+    returnTo = null;
+  };
+  acts["settings-close"] = () => close();
+  document.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    if(target.id === "settings-layer")close();
+    else if(state.view !== "settings")returnTo = target.closest<HTMLElement>('[data-act="open-set-sec"],[data-act="nav"][data-view="settings"]');
+  },true);
+  document.addEventListener("keydown",(event)=>{
+    if(state.view!=="settings" || event.defaultPrevented || event.isComposing ||
+      document.querySelector(".overlay-bg,dialog[open],.pop,.menu.open"))return;
+    const layer = document.getElementById("settings-layer");
+    if(!layer || layer.hidden)return;
+    if(event.key === "Escape"){
+      event.preventDefault();
+      close(true);
+    }else if(event.key === "Tab"){
+      const focusable=Array.from(layer.querySelectorAll<HTMLElement>('button,input,textarea,select,summary,a[href],[tabindex]'))
+        .filter(node=>node.tabIndex>=0 && !node.matches(":disabled") && node.getClientRects().length);
+      const first=focusable[0],last=focusable.at(-1);
+      if(!layer.contains(document.activeElement) || document.activeElement===(event.shiftKey?first:last)){
+        event.preventDefault();
+        (event.shiftKey?last:first)?.focus();
+      }
+    }
+  });
   on("nav", () => {
     if (state.view === "settings") {
+      if(!showing) {
+        showing=true;
+        const selector = window.matchMedia("(pointer:coarse)").matches ? '[data-act="settings-close"]' : "#settings-search";
+        document.querySelector<HTMLElement>(selector)?.focus({preventScroll:true});
+      }
       state.settingsSection = activeSec();
-      void loadSettingsExtras(); void refreshVoice(); void loadCompanionStatus(); void loadCaps();
+      if (activeSec() === "providers") void loadQuota(false);
+      void loadSettingsExtras(); void refreshVoice(); void loadCaps();
       void refreshGithubStatus(); void refreshVaultData(); void refreshConnectors();
+    }else {
+      showing=false;
+      resetVoiceSettingsDraft();
     }
   });
   for (const t of ["settings", "commands", "voice", "native", "github", "vault", "connectors"]) on(t, rerender);
+  on("quota", () => { quota = state.quota; if (activeSec() === "providers" || searchQ) rerender(); });
+  acts["reload-settings"] = () => loadSettings();
   acts["set-lang"] = (b) => { setLang(b.dataset.l as "en" | "es"); rerender(); };
   acts["scope"] = (b) => { state.settingsScope = b.dataset.scope as Scope; rerender(); };
   acts["reset-setting"] = async (b) => {
@@ -1026,14 +1272,21 @@ export function initSettingsView(): void {
   };
   acts["sec-jump"] = (b) => {
     state.settingsSection = b.dataset.sec!;
+    if (activeSec() === "providers") void loadQuota(false);
     searchQ = "";
     const inp = document.getElementById("settings-search") as HTMLInputElement | null;
     if (inp) inp.value = "";
     const page = document.getElementById("page");
     if (page) {
-      page.querySelectorAll(".sr-btn").forEach((x) => x.classList.toggle("on", (x as HTMLElement).dataset.sec === b.dataset.sec));
+      page.querySelectorAll<HTMLElement>(".sr-btn").forEach((x) => {
+        const active = x.dataset.sec === b.dataset.sec;
+        x.classList.toggle("on", active);
+        x.setAttribute("aria-current",String(active));
+      });
+      page.dataset.settingsSection = activeSec();
       applySearchFilter(page);
       page.scrollTop = 0;
+      page.querySelector<HTMLElement>(".settings-main")!.scrollTop = 0;
     }
     const vtab = b.dataset.vaultTab;
     if (vtab === "keys" || vtab === "passwords") openVaultTab(vtab);
@@ -1047,6 +1300,12 @@ export function initSettingsView(): void {
     if (!preset) return;
     const shieldDef = PARITY_SETTINGS.find((s) => s.key === "shieldMode");
     const sc = shieldDef ? scopeFor(shieldDef) : scope();
+    if (preset.id === "Full Auto") {
+      const context = settingsContext();
+      const target = sc === "global" ? "all projects" : sc === "project" ? "this project" : "this project on this computer";
+      if (!await confirmBox("Make Full Auto the default?", `New chats in ${target} can run tools and change files without asking for approval.`, "Enable Full Auto")) return;
+      if (state.view !== "settings" || context !== settingsContext()) return;
+    }
     await saveSettingsBatch(sc, { shieldMode: preset.id }, preset.toast);
     rerender();
   };
@@ -1061,7 +1320,7 @@ export function initSettingsView(): void {
     const isActive = chip.rules.some((r) => eff.includes(r));
     if (isActive) {
       if (chip.protectedDefault) {
-        toast("Secret files (.env) always stay blocked by VectoCode's built-in safety guardrail.");
+        toast("The built-in .env rule stays in the tool review list.");
         return;
       }
       const next = own.filter((x) => !chip.rules.includes(x));
@@ -1082,10 +1341,11 @@ export function initSettingsView(): void {
     if (!recipe) return;
     const def = PARITY_SETTINGS.find((s) => s.key === recipe.key)!;
     const sc = scopeFor(def);
-    const own = asStringList(layerValue(def, sc));
+    const entries = layerValue(def, sc);
+    const own = Array.isArray(entries) ? entries : [];
     const eff = asStringList(effectiveOf(def).value);
     if (eff.includes(recipe.command)) {
-      const next = own.filter((x) => x !== recipe.command);
+      const next = own.filter((x) => (typeof x === "string" ? x : x?.command) !== recipe.command);
       if (next.length === own.length) {
         toast("That automation is saved in another scope. Switch scope above to remove it.");
         return;
@@ -1153,11 +1413,30 @@ export function initSettingsView(): void {
   acts["hook-test"] = async (b) => {
     const sv = b.dataset.sv!; const cmd = (collect(sv) as string[])[0];
     if (!cmd) { toast("Add a command first.", true); return; }
-    try { const r = await post<any>("/api/hooks/test", { projectId: state.projectId, worktree: state.worktree, event: sv.replace("hooks.", ""), command: cmd }); hookOut[sv] = `exit ${r.exitCode}${r.blocked ? " (blocked)" : ""}\n${r.stdout ?? ""}${r.stderr ?? ""}`; }
-    catch (e) { hookOut[sv] = (e as Error).message; }
+    const context = settingsContext();
+    try {
+      const r = await post<any>("/api/hooks/test", { projectId: state.projectId, worktree: state.worktree, event: sv.replace("hooks.", ""), command: cmd });
+      if (context !== settingsContext()) return;
+      hookOut[sv] = `exit ${r.exitCode}${r.blocked ? " (blocked)" : ""}\n${r.stdout ?? ""}${r.stderr ?? ""}`;
+    } catch (e) {
+      if (context !== settingsContext()) return;
+      hookOut[sv] = (e as Error).message;
+    }
     rerender();
   };
-  acts["run-setup"] = async () => { try { const r = await post<any>(`/api/projects/${state.projectId}/setup-scripts/run`, { worktree: state.worktree }); toast(`Setup finished (${r.results?.length ?? 0} step${r.results?.length === 1 ? "" : "s"}).`); } catch (e) { toast(state.projectId ? (e as Error).message : "Open a project folder first.", true); } };
+  acts["run-setup"] = async (button) => {
+    if (!state.projectId) { toast("Open a project folder first.", true); return; }
+    if (sdata.effective.hooks?.disableAllHooks) { toast("Setup is paused in Automations.", true); return; }
+    button.setAttribute("disabled", "");
+    try {
+      const r = await post<{ results: { exitCode: number }[] }>(`/api/projects/${state.projectId}/setup-scripts/run`, { worktree: state.worktree });
+      const failed = r.results.filter((result) => result.exitCode !== 0).length;
+      if (!r.results.length) toast("No setup commands ran. Check Automations.", true);
+      else if (failed) toast(`${failed} of ${r.results.length} setup steps failed. Check Automations.`, true);
+      else toast(`Setup finished (${r.results.length} step${r.results.length === 1 ? "" : "s"}).`);
+    } catch (e) { toast((e as Error).message, true); }
+    finally { button.removeAttribute("disabled"); }
+  };
   acts["detect-local"] = async () => { try { endpoints = (await post<any>("/api/providers/detect-local")).endpoints; rerender(); } catch (e) { toast((e as Error).message, true); } };
   acts["refresh-quota"] = async () => { try { const r = await post<Quota>("/api/quota/refresh", {}); quota = r; state.quota = r; emit("quota"); rerender(); toast("Plan usage refreshed."); } catch (e) { toast((e as Error).message, true); } };
   acts["run-doctor"] = async () => { try { doctor = await get("/api/doctor"); rerender(); } catch (e) { toast(e instanceof ApiError && e.status === 0 ? "The health check needs the engine." : (e as Error).message, true); } };
@@ -1167,28 +1446,26 @@ export function initSettingsView(): void {
     if (t.id === "settings-search") {
       searchQ = t.value;
       const page = document.getElementById("page");
-      if (page && state.view === "settings") applySearchFilter(page);
+      if (page && state.view === "settings") {
+        applySearchFilter(page);
+        page.querySelector<HTMLElement>(".settings-main")!.scrollTop = 0;
+      }
     } else if (t.dataset?.sv === "statusLine" && state.view === "settings") {
       const p = document.querySelector<HTMLElement>('[data-testid="statusline-preview"]');
       if (p) p.textContent = `Preview: ${expandStatusLine(t.value)}`;
     }
   });
   document.addEventListener("change", (e) => {
+    if ((e.target as HTMLElement).id === "usage-period" && state.view === "settings") {
+      usagePeriod = (e.target as HTMLSelectElement).value === "all" ? "all" : "lastDay";
+      rerender();
+      return;
+    }
     const t = e.target as HTMLElement; const sv = t.dataset?.sv ?? (t.closest("[data-kv]") as HTMLElement | null)?.dataset.sv;
     if (!sv || state.view !== "settings" || t.matches("button")) return;
     if (sv === "model" && (t as HTMLSelectElement).value === "__custom__") { customModelMode = true; rerender(); return; }
-    customModelMode = false;
+    if (sv === "model") customModelMode = null;
     void commit(sv, collect(sv));
-  });
-  document.addEventListener("focusout", (e) => {
-    const t = e.target as HTMLElement;
-    const sv = t.dataset?.sv;
-    if (!sv || !t.isConnected || state.view !== "settings" || !t.matches("input[data-sv],textarea[data-sv]")) return;
-    const d = PARITY_SETTINGS.find((s) => s.key === sv);
-    if (!d) return;
-    const next = collect(sv);
-    const cur = layerValue(d, scopeFor(d)) ?? effectiveOf(d).value;
-    if (JSON.stringify(next) !== JSON.stringify(cur)) void commit(sv, next);
   });
   document.addEventListener("keydown", (e) => {
     const t = e.target as HTMLElement;
@@ -1204,5 +1481,4 @@ export function initSettingsView(): void {
       }
     }
   });
-  void put;
 }

@@ -150,6 +150,28 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
             updated_at INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS prompt_plugins (
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            plugin_id TEXT NOT NULL,
+            manifest_json TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            revision TEXT NOT NULL,
+            PRIMARY KEY (project_id, plugin_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_prompt_plugins (
+            plugin_id TEXT PRIMARY KEY,
+            manifest_json TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            revision TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS prompt_plugin_exclusions (
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            plugin_id TEXT NOT NULL REFERENCES workspace_prompt_plugins(plugin_id) ON DELETE CASCADE,
+            PRIMARY KEY (project_id, plugin_id)
+        );
+
         CREATE TABLE IF NOT EXISTS threads (
             id TEXT PRIMARY KEY,
             project_id TEXT NOT NULL,
@@ -244,6 +266,13 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS schedule_runs (
+            run_id TEXT PRIMARY KEY,
+            schedule_id TEXT NOT NULL,
+            started_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_schedule_runs ON schedule_runs(schedule_id, started_at DESC);
 
         CREATE TABLE IF NOT EXISTS artifacts (
             id TEXT PRIMARY KEY,
@@ -363,10 +392,32 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
         )?;
     }
 
+    // Approvals stay on this computer, outside every project configuration.
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS connector_grants (
+            scope_id TEXT NOT NULL,
+            connector_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            models TEXT NOT NULL,
+            PRIMARY KEY(scope_id, connector_id)
+        );",
+    )?;
+
     // Additive column helper example for forward compatibility
     ensure_column(c, "threads", "sort_order", "INTEGER NOT NULL DEFAULT 0")?;
-    ensure_column(c, "threads", "plan_checklist_json", "TEXT NOT NULL DEFAULT '[]'")?;
-    ensure_column(c, "threads", "test_status", "TEXT NOT NULL DEFAULT 'unknown'")?;
+    ensure_column(
+        c,
+        "threads",
+        "plan_checklist_json",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
+    ensure_column(
+        c,
+        "threads",
+        "test_status",
+        "TEXT NOT NULL DEFAULT 'unknown'",
+    )?;
 
     // Phase 2 additive migrations: artifact review status/version + review_comments + review_decisions
     ensure_column(c, "artifacts", "status", "TEXT NOT NULL DEFAULT 'pending'")?;
@@ -427,6 +478,36 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
         CREATE INDEX IF NOT EXISTS idx_browser_sessions_project
             ON browser_sessions(project_id, created_at DESC);",
     )?;
+
+    // Old drafts have no recorded working copy. Do not guess one during upgrade.
+    ensure_column(c, "review_comments", "worktree", "TEXT")?;
+    ensure_column(c, "review_comments", "anchor_json", "TEXT")?;
+    ensure_column(c, "review_comments", "reply_to", "TEXT")?;
+    ensure_column(c, "review_comments", "request_id", "TEXT")?;
+    c.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_review_requests ON review_comments(request_id)
+             WHERE request_id IS NOT NULL;
+         CREATE TABLE IF NOT EXISTS review_versions (
+             artifact_id TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
+             kind TEXT NOT NULL, source TEXT NOT NULL, content TEXT NOT NULL,
+             worktree TEXT NOT NULL, created_at INTEGER NOT NULL,
+             PRIMARY KEY(artifact_id,version)
+         );
+         CREATE TABLE IF NOT EXISTS review_voice_requests (
+             request_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, signature TEXT NOT NULL,
+             active INTEGER NOT NULL, created_at INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS review_sources (
+             artifact_id TEXT NOT NULL, version INTEGER NOT NULL, file_name TEXT NOT NULL,
+             bytes BLOB NOT NULL, total INTEGER NOT NULL, PRIMARY KEY(artifact_id,version)
+         );
+         CREATE TABLE IF NOT EXISTS review_pages (
+             artifact_id TEXT NOT NULL, version INTEGER NOT NULL, page INTEGER NOT NULL,
+             mime TEXT NOT NULL, bytes BLOB NOT NULL, extracted_text TEXT NOT NULL,
+             PRIMARY KEY(artifact_id,version,page)
+         );",
+    )?;
+    ensure_column(c, "review_decisions", "version", "INTEGER")?;
 
     let v2_applied: Option<i64> = c
         .query_row(
@@ -521,11 +602,41 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
     }
 
     // Phase 5 additive migrations: live streaming runs, CLI session resume id, & voice transcripts
+    ensure_column(c, "threads", "cli_checkout_key", "TEXT")?;
+    // Older checkpoints did not record the checkout they came from.
+    ensure_column(c, "checkpoints", "project_id", "TEXT")?;
+    ensure_column(c, "checkpoints", "checkout_key", "TEXT")?;
     ensure_column(c, "threads", "cli_session_id", "TEXT NOT NULL DEFAULT ''")?;
-    ensure_column(c, "voice_sessions", "duration_sec", "INTEGER NOT NULL DEFAULT 0")?;
-    ensure_column(c, "voice_sessions", "summary_title", "TEXT NOT NULL DEFAULT ''")?;
-    ensure_column(c, "voice_sessions", "bullets_json", "TEXT NOT NULL DEFAULT '[]'")?;
-    ensure_column(c, "voice_sessions", "turns_json", "TEXT NOT NULL DEFAULT '[]'")?;
+    // Keep the last turn's actual target separate from the user's next model choice.
+    ensure_column(c, "threads", "context_model", "TEXT")?;
+    ensure_column(c, "threads", "context_provider", "TEXT")?;
+    ensure_column(c, "threads", "compaction_error", "TEXT")?;
+    // Only turns with known provider and checkout provenance can enter a future prompt.
+    ensure_column(c, "messages", "context_key", "TEXT")?;
+    ensure_column(
+        c,
+        "voice_sessions",
+        "duration_sec",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        c,
+        "voice_sessions",
+        "summary_title",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    ensure_column(
+        c,
+        "voice_sessions",
+        "bullets_json",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
+    ensure_column(
+        c,
+        "voice_sessions",
+        "turns_json",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
     ensure_column(c, "voice_sessions", "thread_id", "TEXT NOT NULL DEFAULT ''")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS runs (
@@ -545,7 +656,19 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
             started_at INTEGER NOT NULL,
             finished_at INTEGER
         );
-        CREATE INDEX IF NOT EXISTS idx_runs_thread ON runs(thread_id, started_at DESC);",
+        CREATE INDEX IF NOT EXISTS idx_runs_thread ON runs(thread_id, started_at DESC);
+
+        CREATE TABLE IF NOT EXISTS run_token_usage (
+            run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+            step TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            started_at INTEGER NOT NULL,
+            finished_at INTEGER,
+            input_tokens INTEGER,
+            output_tokens INTEGER,
+            estimated_tokens INTEGER,
+            PRIMARY KEY (run_id, step)
+        );",
     )?;
 
     let v5_applied: Option<i64> = c
@@ -628,6 +751,38 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
             params![now_ms()],
         )?;
     }
+
+    ensure_column(c, "steering_queue", "worktree_label", "TEXT")?;
+    ensure_column(c, "steering_queue", "checkout_key", "TEXT")?;
+    ensure_column(c, "steering_queue", "delivered_run_id", "TEXT")?;
+    ensure_column(c, "folder_leases", "run_id", "TEXT")?;
+    ensure_column(c, "github_pending_links", "repo_id", "INTEGER")?;
+    ensure_column(c, "triage_items", "run_id", "TEXT")?;
+    ensure_column(c, "runs", "handoff_source_id", "TEXT")?;
+    ensure_column(c, "runs", "git_evidence_json", "TEXT")?;
+    ensure_column(c, "runs", "handoff_request_id", "TEXT")?;
+    ensure_column(c, "runs", "worktree_label", "TEXT")?;
+    ensure_column(c, "runs", "execution_owner", "TEXT")?;
+    ensure_column(c, "runs", "checkpoint_at", "INTEGER")?;
+    ensure_column(c, "runs", "checkpoint_stage", "TEXT")?;
+    ensure_column(c, "runs", "request_message_id", "TEXT")?;
+    ensure_column(c, "runs", "provider_pid", "INTEGER")?;
+    ensure_column(c, "runs", "checkout_key", "TEXT")?;
+    ensure_column(c, "runs", "routing_json", "TEXT")?;
+    ensure_column(c, "runs", "base_commit", "TEXT")?;
+    ensure_column(c, "runs", "resumed_from", "TEXT")?;
+    c.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_run_continuation
+         ON runs(resumed_from) WHERE resumed_from IS NOT NULL;",
+    )?;
+    c.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_running_run_owner
+         ON runs(execution_owner) WHERE status = 'running';",
+    )?;
+    c.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_handoff_request
+         ON runs(thread_id, handoff_request_id) WHERE handoff_request_id IS NOT NULL;",
+    )?;
 
     Ok(())
 }

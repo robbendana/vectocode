@@ -6,6 +6,7 @@ private/
 # Rust & Tauri
 target/
 **/target/
+/crates/vectocode-desktop/gen/schemas/linux-schema.json
 
 # Node / Web
 node_modules/

@@ -6,6 +6,23 @@ export const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: Parent
 export const $$ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => Array.from(root.querySelectorAll<T>(sel));
 
 const P: Record<string, string> = {
+  quick: "M14 2 4 13h7l-1 9 10-12h-7z",
+  flow: "M3 4h7v6H3zM14 14h7v6h-7zM10 7h5a3 3 0 0 1 3 3v4",
+  orchestrate: "M9 3h6v5H9zM12 8v4m-7 3v-3h14v3M2 15h6v6H2zM16 15h6v6h-6z",
+  team: "M9 4a3.4 3.4 0 1 0 0 6.8A3.4 3.4 0 0 0 9 4ZM2 20v-1.5a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4V20M16 4.5a3.2 3.2 0 0 1 0 6.2M18.5 14.8A4.3 4.3 0 0 1 22 19v1",
+  automatic: "m5 5 7 7-7 7M13 5l7 7-7 7",
+  plan: "M8 5H5v16h14V5h-3M8 3h8v4H8zM9 12h6m-6 4h4",
+  bookmark: "M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-5-7 5z",
+  comment: "M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4Z",
+  push: "M12 16V3M7 8l5-5 5 5M4 15v5h16v-5",
+  code: "m7 7-5 5 5 5m10-10 5 5-5 5M14 5l-4 14",
+  folderPlus: "M3 7v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-7L9 4H5a2 2 0 0 0-2 2v1ZM12 10v7M8.5 13.5h7",
+  compose: "M19 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h7 M18 3a2.12 2.12 0 1 1 3 3L11 16l-4 1 1-4Z",
+  inbox: "M3 12.5 6.8 4.7A1.3 1.3 0 0 1 8 4h8a1.3 1.3 0 0 1 1.2.7l3.8 7.8V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 12h5l2 3h4l2-3h5",
+  chart: "M3.5 3v17.5H21M7 14l4.5-5 3 2.5 6-7",
+  phone: "M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM10.5 18.3h3",
+  theme: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18ZM12 3v18M15 4v16M18 6v12",
+  book: "M12 6c-2-2-6-2-10-1v14c4-1 8-1 10 1 2-2 6-2 10-1V5c-4-1-8-1-10 1v14",
   plus: "M12 5v14M5 12h14",
   search: "M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4-4",
   clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
@@ -16,7 +33,7 @@ const P: Record<string, string> = {
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 10a7 7 0 0 0 14 0M12 17v4",
   micOff: "M9 5a3 3 0 0 1 6 0v5a3 3 0 0 1-.4 1.5M19 10a7 7 0 0 1-1.1 3.8M5 10a7 7 0 0 0 11.4 5.4M12 17v4M4 4l16 16",
   wave: "M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
+  more: "M4.5 12h.4M11.8 12h.4M19 12h.4",
   speaker: "M11 5L6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13",
   speakerOff: "M11 5L6 9H3v6h3l5 4V5zM16 9l5 6M21 9l-5 6",
   speed: "M5 16a7 7 0 1 1 14 0M12 13l3-3M7 16h10",
@@ -37,12 +54,12 @@ const P: Record<string, string> = {
   pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7",
   gear: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.72 0-1.25.4-1.51 1z",
   monitor: "M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8 20h8M12 16v4",
-  arch: "M4 12v0M8 8v8M12 5v14M16 8v8M20 11v2",
   menu: "M4 7h16M4 12h16M4 17h16",
   refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
   trash: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12",
   eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   arrowr: "M5 12h14M13 6l6 6-6 6",
+  reply: "M9 5 3 11l6 6M4 11h9c5 0 8 3 8 8",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   hive: "M7 7a2.5 2.5 0 1 0 0 .01M17 7a2.5 2.5 0 1 0 0 .01M12 17a2.5 2.5 0 1 0 0 .01M9 8.5L11 15M15 8.5L13 15",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
@@ -66,10 +83,15 @@ export function icon(name: string, size = 0, extra = ""): string {
 }
 
 export function markSvg(size = 18, cls = ""): string {
-  const c = cls ? ` class="${cls}"` : "";
-  return `<svg${c} viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true"><polygon points="6.5,7 12.2,7 16,17.2 16,25.5" fill="currentColor"/><polygon points="25.5,7 19.8,7 16,17.2 16,25.5" fill="currentColor" opacity="0.82"/><rect x="8.5" y="15.1" width="15" height="2.4" fill="#0d0e11"/><path d="M3 16.3H12.5L14.2 12.8L16 19.8L17.8 13.8L19.4 16.3H29" fill="none" stroke="#f59e0b" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return `<img class="vc-symbol ${esc(cls)}" src="./vectocode-compact.svg" width="${size}" height="${size}" alt="" />`;
 }
-export const MARK = markSvg(18);
+
+// The same outlined lettering as the README. On narrow title bars the V stands alone.
+export const MARK = `<span class="vc-brand" role="img" aria-label="VectoCode">
+  <img class="vc-wordmark" src="./vectocode-on-dark.svg" width="118" height="20" alt="" />
+  <img class="vc-wordmark on-light" src="./vectocode-on-light.svg" width="118" height="20" alt="" />
+  ${markSvg(21)}
+</span>`;
 
 export function timeAgo(iso?: string | null): string {
   if (!iso) return "";
