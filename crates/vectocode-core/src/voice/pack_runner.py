@@ -113,6 +113,8 @@ def install(pack, dest, runtime, model):
     prefix = model["url"].rsplit("/", 1)[-1].removesuffix(".tar.bz2") + "/"
     allowed = {
         "whisper": {"tiny-encoder.int8.onnx", "tiny-decoder.int8.onnx", "tiny-tokens.txt"},
+        "kitten": {"model.int8.onnx", "tokens.txt", "voices.bin", "README.md", "LICENSE"},
+        "piper": {"es_MX-claude-high.onnx", "es_MX-claude-high.onnx.json", "tokens.txt", "MODEL_CARD"},
         "kokoro": {"model.int8.onnx", "tokens.txt", "voices.bin", "lexicon-us-en.txt",
                    "README.md", "LICENSE"},
     }[pack]
@@ -121,7 +123,7 @@ def install(pack, dest, runtime, model):
             if not item.isfile() or not item.name.startswith(prefix):
                 continue
             name = item.name[len(prefix):]
-            if name in allowed or (pack == "kokoro" and name.startswith("espeak-ng-data/")):
+            if name in allowed or (pack != "whisper" and name.startswith("espeak-ng-data/")):
                 with bundle.extractfile(item) as src, child(dest / "model", name).open("xb") as out:
                     shutil.copyfileobj(src, out, CHUNK)
     archive.unlink()
@@ -182,14 +184,27 @@ def transcribe(engine, model, wav):
     return " ".join(parts).encode() if wav is not None else b""
 
 
-def speak(engine, model, text, sid):
-    kokoro = engine.OfflineTtsKokoroModelConfig(
-        model=str(model / "model.int8.onnx"), voices=str(model / "voices.bin"),
-        tokens=str(model / "tokens.txt"), lexicon=str(model / "lexicon-us-en.txt"),
-        data_dir=str(model / "espeak-ng-data"), lang="en-us")
+def make_speaker(engine, model, pack):
+    shared = dict(tokens=str(model / "tokens.txt"), data_dir=str(model / "espeak-ng-data"))
+    if pack == "piper":
+        opts = dict(vits=engine.OfflineTtsVitsModelConfig(
+            model=str(model / "es_MX-claude-high.onnx"), **shared))
+    else:
+        shared.update(model=str(model / "model.int8.onnx"), voices=str(model / "voices.bin"))
+        if pack == "kitten":
+            opts = dict(kitten=engine.OfflineTtsKittenModelConfig(**shared))
+        else:
+            opts = dict(kokoro=engine.OfflineTtsKokoroModelConfig(
+                lexicon=str(model / "lexicon-us-en.txt"), lang="en-us", **shared))
     speaker = engine.OfflineTts(engine.OfflineTtsConfig(
-        model=engine.OfflineTtsModelConfig(kokoro=kokoro, num_threads=2, provider="cpu"),
+        model=engine.OfflineTtsModelConfig(**opts, num_threads=2, provider="cpu"),
         max_num_sentences=1))
+    return speaker
+
+
+def speak(engine, model, text, sid, pack, speaker=None):
+    if speaker is None:
+        speaker = make_speaker(engine, model, pack)
     require(0 <= sid < speaker.num_speakers, INPUT)
     require(text and len(text) <= 1200, INPUT)
     import textwrap
@@ -197,7 +212,15 @@ def speak(engine, model, text, sid):
     for chunk in textwrap.wrap(text, width=280):
         sound = speaker.generate(chunk, sid=sid, speed=1.0)
         samples = sound.samples
-        require(sound.sample_rate == 24000 and samples, ENGINE)
+        require(sound.sample_rate in (22050, 24000) and samples, ENGINE)
+        # The desktop plays 24 kHz PCM. Convert the Piper/Kitten clock before playback.
+        if sound.sample_rate != 24000:
+            count = len(samples) * 24000 // sound.sample_rate
+            require(len(out) + count <= 8 * CHUNK, ENGINE)
+            def interpolate(index):
+                pos, frac = divmod(index * sound.sample_rate, 24000)
+                return samples[pos] + (samples[min(pos + 1, len(samples)-1)] - samples[pos]) * frac / 24000
+            samples = [interpolate(i) for i in range(count)]
         require(len(out) + len(samples) <= 8 * CHUNK, ENGINE)
         out.extend(max(-32768, min(32767, int(sample * 32767))) for sample in samples)
     require(out and any(out), ENGINE)
@@ -215,15 +238,28 @@ def run():
     verify_model(dest / "model", spec)
     engine = load_runtime(dest, runtime)
     verify = action in {"install", "verify"}
+    if action == "reader":
+        speaker = make_speaker(engine, dest / "model", pack)
+        choices = lock["voices"] if pack == "kokoro" else spec["voices"]
+        while line := sys.stdin.buffer.readline(16384):
+            data = json.loads(line)
+            voice = data["speaker"]
+            require(voice in choices, INPUT)
+            pcm = speak(engine, dest / "model", data["text"], choices[voice], pack, speaker) if data["text"] else b""
+            sys.stdout.buffer.write(len(pcm).to_bytes(4, "little"))
+            sys.stdout.buffer.write(pcm)
+            sys.stdout.buffer.flush()
+        return
     if pack == "whisper":
         require(verify or action == "transcribe", INPUT)
         output = transcribe(engine, dest / "model", None if verify else sys.stdin.buffer.read())
     else:
         require(verify or action == "synthesize", INPUT)
-        voice = "af_heart" if verify else cfg["speaker"]
-        require(voice in lock["voices"], INPUT)
+        choices = lock["voices"] if pack == "kokoro" else spec["voices"]
+        voice = next(iter(choices)) if verify else cfg["speaker"]
+        require(voice in choices, INPUT)
         output = speak(engine, dest / "model", "Ready." if verify else sys.stdin.buffer.read().decode(),
-                       lock["voices"][voice])
+                       choices[voice], pack)
     if not verify:
         sys.stdout.buffer.write(output)
 

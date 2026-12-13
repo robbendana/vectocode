@@ -309,6 +309,7 @@ export async function patchThread(id: string, body: Record<string, unknown>): Pr
   try {
     const r = await patch<{ thread: Thread; ok?: boolean }>(`/api/threads/${id}`, body);
     if (r.ok === false || r.thread?.id !== id ||
+        (body.archived !== undefined && body.archived !== r.thread.archived) ||
         (body.worktree !== undefined && body.worktree !== r.thread.worktree) ||
         (body.shieldMode !== undefined && body.shieldMode !== r.thread.shieldMode)) {
       toast("The engine did not confirm the chat change.", true);
@@ -323,7 +324,8 @@ export async function patchThread(id: string, body: Record<string, unknown>): Pr
 
 export async function deleteThread(id: string): Promise<boolean> {
   try {
-    await del(`/api/threads/${id}`);
+    const result = await del<{ok:boolean;id:string}>(`/api/threads/${id}`);
+    if (!result.ok || result.id !== id) throw new Error("The engine did not confirm deletion.");
     state.threads = state.threads.filter((t) => t.id !== id);
     if (state.threadId === id) {
       await newChat(false);

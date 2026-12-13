@@ -308,3 +308,57 @@ body.rp-expanded .right-panel [data-testid=rp-expand] { display: inline-flex; al
   .prompt-foot #model-btn .ell { min-width: 0; }
   .right-panel .rp-tabs :is(.rp-tab, .wb-btn) { min-width: 28px; width: 28px; }
 }
+
+/* Keep the thread list primary. Two named checks, then one row of utilities. */
+.sidebar .sb-nav-fold { border-top: 1px solid var(--rail-rule); }
+.sidebar .sb-nav { max-height: none; overflow: visible; }
+.sb-checks, .sb-utilities { display: flex; align-items: center; gap: 2px; }
+.sb-checks { flex-wrap: wrap; }
+.sb-checks .sb-link {
+  flex: 1 0 max-content; width: auto; gap: 6px; padding-inline: 6px;
+  font-size: calc(var(--workspace-size) - 1px);
+}
+.sb-utilities .sb-link { position: relative; padding: 0; justify-content: center; min-width: 0; }
+.sb-utilities .sb-link > span:not(.dot6) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.sb-utilities .dot6 { position: absolute; right: 12%; top: 16%; }
+.sb-utilities [aria-expanded=true] { color: var(--text); background: var(--rail-active); }
+.sb-nav .sb-ext.open { padding: 3px 0; }
+.sidebar .sb-scroll { scroll-padding-block: 6px; }
+.sb-scroll > div { flex-shrink: 0; }
+.sb-scroll .sb-item { scroll-margin-block: 6px; }
+.sidebar .sb-item .has-sub { height: auto; min-height: 47px; }
+@media (min-width: 861px) {
+  .sidebar .sb-scroll { gap: 10px; padding-block: 9px; }
+  .sidebar .sb-top .new-conv-btn, .sidebar .sb-attention { min-height: 35px; }
+  .sb-attention-label small { display: none; }
+  .sb-attention .attention-count { padding-bottom: 0; }
+  .sidebar .quota { max-height: none; overflow: visible; }
+  .sidebar:has(.sb-ext.open) .sb-nav { max-height: 29vh; overflow-y: auto; }
+}
+@media (max-height: 740px), (max-width: 860px) {
+  /* One scroll surface at short heights. Never stack two scrollbars or clip a row. */
+  .sidebar { overflow-y: auto; }
+  .sidebar > * { flex-shrink: 0; }
+  .sidebar .sb-scroll { flex: 1 0 auto; overflow: visible; }
+  .sidebar:has(.sb-ext.open) .sb-nav { overflow: visible; max-height: none; }
+}
+
+/* A short tile leaves the input and its controls in view before decoration. */
+@media (max-height: 660px) {
+  #center .center-void { justify-content: flex-start; padding-block: 12px; }
+  #center .center-void > * { flex-shrink: 0; }
+  #center .hero-lockup { margin-block: auto 14px; }
+  #center .hero-glyph, #center .hero-keys { display: none; }
+  #center .hero-title { font-size: 21px; }
+  #center .hero-hint { margin-top: 6px; }
+  #center #quick-pills-host { margin-bottom: auto; }
+}
+@media (max-height: 500px) {
+  #center .hero-lockup { display: none; }
+  #center .center-void { padding-block: 6px; }
+  #center .center-void .comp-host { margin-top: auto; }
+  #center .center-void #prompt { min-height: 40px; max-height: 18vh; }
+  #center .center-void .quick-pills { margin-top: 6px; }
+}

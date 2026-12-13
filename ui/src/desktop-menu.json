@@ -1,0 +1,58 @@
+{
+  "file": {
+    "label": "File", "es": "Archivo",
+    "items": [
+      ["new-chat","New chat","Nuevo chat","compose","Ctrl+Alt+N"],
+      ["add-project","Open project folder…","Abrir carpeta del proyecto…","folder"],
+      null,
+      ["attach-files","Attach files…","Adjuntar archivos…","file"],
+      ["board-new","Add review copy…","Añadir copia para revisar…","layers"],
+      null,
+      ["settings","Settings…","Configuración…","gear"],
+      null,
+      ["quit","Quit VectoCode","Salir de VectoCode","stop"]
+    ]
+  },
+  "edit": {
+    "label": "Edit", "es": "Editar",
+    "items": [
+      ["undo","Undo","Deshacer","","Ctrl+Z"],
+      ["redo","Redo","Rehacer","","Ctrl+Y"],
+      null,
+      ["cut","Cut","Cortar","","Ctrl+X"],
+      ["copy","Copy","Copiar","","Ctrl+C"],
+      ["paste","Paste","Pegar","","Ctrl+V"],
+      null,
+      ["selectAll","Select all","Seleccionar todo","","Ctrl+A"]
+    ]
+  },
+  "view": {
+    "label": "View", "es": "Ver",
+    "items": [
+      ["workspace-summary","Workspace summary","Resumen del espacio de trabajo","grid"],
+      ["open-attention","Needs attention","Requiere atención","inbox"],
+      null,
+      ["toggle-sb","Sidebar","Barra lateral"],
+      ["toggle-rp","Right panel","Panel derecho","","Ctrl+."],
+      ["toggle-rp-expand","Expand right panel","Ampliar panel derecho","expand","Ctrl+Shift+."],
+      null,
+      ["work","Work","Trabajo","branch"],
+      ["files","Files","Archivos","folder"],
+      ["changes","Changes","Cambios","branch"],
+      ["browser","Browser","Navegador","globe"],
+      ["context","Context","Contexto","book"],
+      ["open-outputs","Review","Revisión","layers"],
+      ["term-toggle","Terminal","Terminal","term"]
+    ]
+  },
+  "help": {
+    "label": "Help", "es": "Ayuda",
+    "items": [
+      ["open-palette","Search and commands…","Buscar y ejecutar comandos…","search","Ctrl+K"],
+      ["open-shortcuts","Keyboard shortcuts","Atajos de teclado","key"],
+      null,
+      ["guide","VectoCode guide","Guía de VectoCode","book"],
+      ["about","About VectoCode","Acerca de VectoCode","help"]
+    ]
+  }
+}

@@ -438,6 +438,8 @@ async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApi
   const cfgLocal = await apiJson(baseUrl, "PUT", "/api/voice/config", {
     enabled: true,
     provider: "local_whisper_piper",
+    localVoiceSource: "http",
+    localTtsEngine: "piper",
     speaker: "en_US-amy-medium",
     duplex: true,
     localWhisperUrl: `http://127.0.0.1:${mockHttp.port}`,

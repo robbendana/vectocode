@@ -239,6 +239,38 @@ pub struct DoctorReport {
     pub checks: Vec<DoctorCheck>,
 }
 
+impl DoctorReport {
+    /// Optional offline packs never gate other speech sources or general health.
+    /// This preflight only inspects local files. Verify runs the integrity check.
+    pub fn with_voice_packs(mut self, data_dir: &Path) -> Self {
+        let packs = crate::voice::packs::status(data_dir);
+        for (key, name) in [
+            ("whisper", "Whisper"),
+            ("kokoro", "Kokoro"),
+            ("piper", "Piper"),
+            ("kitten", "Kitten"),
+        ] {
+            let pack = &packs[key];
+            let ready = pack["ready"] == true;
+            let detail = pack["detail"].as_str().unwrap_or_default();
+            let state = if ready {
+                "Installed"
+            } else if pack["installed"] == true {
+                "Needs verification"
+            } else {
+                "Not installed"
+            };
+            self.checks.push(DoctorCheck {
+                id: format!("voice-{key}"),
+                label: format!("Local speech · {name}"),
+                status: if ready { "pass" } else { "warn" }.into(),
+                detail: format!("{state}. {detail} Settings → Voice → Local speech → Local packs → Install or Verify."),
+            });
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AdapterRunRequest {
     pub provider: String,

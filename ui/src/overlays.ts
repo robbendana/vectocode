@@ -9,7 +9,10 @@ import { runInput, composerEl } from "./composer";
 import { githubConnected, githubReposList, cloneGithubRepo } from "./github";
 import type { Thread, ThreadRun } from "./types";
 import { TABS, showPanel } from "./panels";
-import { translated } from "./i18n";
+import { getLang, translated } from "./i18n";
+import license from "../../LICENSE?raw";
+import inter from "../../docs/platinum/licenses/inter.txt?raw";
+import geist from "../../docs/platinum/licenses/geist-mono.txt?raw";
 
 const host = () => document.getElementById("overlay-host")!;
 let activeOnClose: (() => void) | undefined;
@@ -54,6 +57,29 @@ function shell(inner: string, onClose?: () => void): HTMLElement {
   host().appendChild(bg);
   bg.querySelector<HTMLElement>("button, input, textarea")?.focus();
   return bg;
+}
+
+export function openDesktopInfo(page: "guide" | "about", version?: string) {
+  const es = getLang() === "es";
+  const about = page === "about";
+  const title = about ? (es ? "Acerca de VectoCode" : "About VectoCode") : (es ? "Guía de VectoCode" : "VectoCode guide");
+  const guide = es ? [
+    "Abre una carpeta en Archivo y elige un chat. Comprueba el proyecto, la copia y los permisos antes de enviar.",
+    "Selecciona texto para responder o agrupar notas. En Revisión, marca un punto o arrastra un área. Guardar una nota es privado. Enviar y aprobar son acciones distintas.",
+    "En Voz, inicia la llamada y elige el micrófono y el altavoz por separado. La llamada sigue en el chat original.",
+    "Usa Ver para volver al chat o consultar Trabajo. Tras una interrupción, revisa las tareas pendientes antes de reanudarlas."
+  ] : [
+    "Open a project folder from File and choose a chat. Check the project, working copy and permissions before sending.",
+    "Select text to reply or group notes. In Review, click to pin a point or drag to mark an area. Saving a note keeps it private. Sending feedback and approving a version are separate actions.",
+    "Start voice when ready. The microphone and speaker work independently. Switching projects keeps your call in its original chat.",
+    "Use View to show chat or inspect Work. After an interruption, review pending tasks before resuming them."
+  ];
+  const content = about ? `<p>VectoCode · ${esc(version || (es ? "Versión no disponible" : "Version unavailable"))}</p>` +
+    [["VectoCode · MIT",license],["Inter · OFL",inter],["Geist Mono · OFL",geist]].map(([name,text]) =>
+      `<details><summary>${name}</summary><pre>${esc(text)}</pre></details>`).join("") :
+    guide.map(text => `<p>${esc(text)}</p>`).join("");
+  shell(`<div class="modal-head"><span>${title}</span><button class="wb-btn" data-act="close-modal" aria-label="${es ? "Cerrar" : "Close"}">${icon("x")}</button></div>
+    <div class="desktop-info" translate="no" tabindex="0">${content}</div>`);
 }
 
 export function openCommandResult(title: string, text: string): void {

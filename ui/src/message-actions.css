@@ -1,0 +1,45 @@
+.message-row { position: relative; min-width: 0; }
+.message-tools, .message-tags, .message-deleted {
+  display:flex; align-items:center; flex-wrap:wrap; gap:2px;
+  color:var(--text-3); font-size:12px; user-select:none;
+}
+.message-tools { margin:5px 0 -8px -5px; }
+.message-tools button, .message-popup button, .message-tags button {
+  display:inline-flex; align-items:center; justify-content:center; border-radius:7px;
+  min-width:28px; min-height:28px; color:var(--text-2);
+}
+.message-tools time { margin:0 5px; font-variant-numeric:tabular-nums; }
+.message-tools button:hover, .message-popup button:hover, .message-tools button[aria-pressed=true] {
+  color:var(--text); background:var(--rail-active);
+}
+.message-tools button[aria-pressed=true], .message-deleted button { color:var(--vc-accent-ink); }
+.message-tags { margin-top:10px; gap:5px; }
+.message-tags button { padding:1px 8px; border:1px solid var(--line-2); border-radius:16px; }
+.message-tags [data-act=message-remove] { font-size:16px; background:var(--vecto-wash); }
+.message-deleted { gap:8px; min-height:28px; }
+.question .message-tags, .question .message-tools { justify-content:flex-end; }
+@media (hover:hover) {
+  .question .message-tools {
+    width:fit-content; margin:2px 0 -8px auto;
+    border-radius:10px; border:1px solid var(--line-2); padding:2px;
+    background:var(--composer); box-shadow:0 3px 10px #0002;
+  }
+  .question:not(:hover,:focus-within,:has([aria-pressed=true])) .message-tools { opacity:0; pointer-events:none; }
+  .question:has([aria-pressed=true]):not(:hover,:focus-within) .message-tools { position:static; width:fit-content; margin:2px 0 0 auto; }
+}
+.message-popup {
+  position:fixed; margin:0; padding:0; max-width:calc(100vw - 16px); max-height:calc(100vh - 16px);
+  background:var(--composer); color:var(--text); border:1px solid var(--line-2); border-radius:14px;
+  box-shadow:0 14px 40px #0004; font:400 13px/1.45 var(--font);
+}
+.message-popup::backdrop { background:transparent; }
+.message-popup h4 { margin:8px 5px 4px; font-size:12px; font-weight:550; color:var(--text-2); }
+.message-list { padding:5px; max-width:300px; }
+.message-list button { display:block; text-align:left; width:100%; padding:7px 10px; }
+.message-list [data-act=message-delete] { display:flex; color:var(--red); gap:8px; justify-content:flex-start; }
+.emoji-body { width:min(318px,calc(100vw - 20px)); height:min(396px,calc(100vh - 20px)); padding:10px; display:flex; flex-direction:column; gap:7px; }
+.emoji-results { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.emoji-grid, .emoji-categories { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); }
+.emoji-grid button { font:22px/1.1 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif; aspect-ratio:1; min-width:0; }
+.emoji-categories { grid-template-columns:repeat(9,minmax(0,1fr)); border-top:1px solid var(--line); padding-top:6px; font-size:16px; }
+.message-row button:focus-visible, .message-popup button:focus-visible { outline:2px solid var(--vc-accent-ink); outline-offset:-2px; }

@@ -211,3 +211,11 @@
   #settings-layer .set-pane .field { min-width:0; }
 }
 
+
+.saved-chats { padding:12px 0; border-block:1px solid var(--line); }
+.saved-chats summary { cursor:pointer; font-weight:550; }
+.saved-chats .set-row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.saved-chats .set-row[hidden] { display:none; }
+.saved-chats .set-row > div { flex:1 1 130px; overflow-wrap:anywhere; }
+.saved-chats p { color:var(--text-2); font-size:12px; }
+.saved-chats .field { width:100%; margin-top:10px; }

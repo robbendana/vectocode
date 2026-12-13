@@ -8,11 +8,14 @@ pub(super) struct Ready {
     pub whisper: bool,
     pub piper: bool,
     pub kokoro: bool,
+    pub kitten: bool,
 }
 impl Ready {
     pub fn available(self, cfg: &PersistedVoiceConfig) -> bool {
         self.whisper
-            && if cfg.kokoro() {
+            && if cfg.local_tts_engine == "kitten" {
+                self.kitten
+            } else if cfg.kokoro() {
                 self.kokoro
             } else {
                 self.piper
@@ -25,13 +28,15 @@ pub(super) async fn readiness(cfg: &PersistedVoiceConfig, dir: &Path) -> Ready {
             whisper: true,
             piper: true,
             kokoro: true,
+            kitten: true,
         };
     }
     if cfg.built_in() {
         return Ready {
             whisper: packs::ready(dir, "whisper"),
             kokoro: packs::ready(dir, "kokoro"),
-            piper: false,
+            piper: packs::ready(dir, "piper"),
+            kitten: packs::ready(dir, "kitten"),
         };
     }
     let piper_cli = matches!((std::env::var("PIPER_BIN"),std::env::var("PIPER_VOICE_MODEL")),
@@ -44,6 +49,7 @@ pub(super) async fn readiness(cfg: &PersistedVoiceConfig, dir: &Path) -> Ready {
     Ready {
         whisper,
         piper: piper || piper_cli,
+        kitten: false,
         kokoro,
     }
 }
@@ -55,6 +61,7 @@ pub(super) fn ready_sync(cfg: &PersistedVoiceConfig, dir: &Path) -> Ready {
             whisper: true,
             piper: true,
             kokoro: true,
+            kitten: true,
         };
     }
     let cfg = cfg.clone();
@@ -100,8 +107,15 @@ impl PersistedVoiceConfig {
     pub fn built_in(&self) -> bool {
         self.local_voice_source == "built_in"
     }
+    pub fn engine_label(&self) -> &'static str {
+        match self.local_tts_engine.as_str() {
+            "kitten" => "Kitten",
+            "piper" => "Piper",
+            _ => "Kokoro",
+        }
+    }
     pub fn kokoro(&self) -> bool {
-        self.built_in() || self.local_tts_engine == "kokoro"
+        self.local_tts_engine == "kokoro"
     }
     pub fn local_speaker(&self) -> &str {
         if self.built_in() {
@@ -112,9 +126,22 @@ impl PersistedVoiceConfig {
             &self.local_piper_speaker
         }
     }
+    // Never reuse a Kokoro or Piper voice ID on a cloud route, or vice versa.
+    pub(super) fn select_provider(&mut self, provider: String) {
+        if provider != self.provider {
+            self.speaker = match provider.as_str() {
+                "gemini_live" => "Kore",
+                "openai_realtime" => "alloy",
+                "xai_realtime" => "eve",
+                _ => self.local_speaker(),
+            }
+            .into();
+            self.provider = provider;
+        }
+    }
     pub(super) fn decode(raw: &str) -> Option<Self> {
         let data: Value = serde_json::from_str(raw).ok()?;
-        let legacy = data.get("localVoiceSource").is_none();
+        let legacy = data.get("localVoiceSource").is_none() && data.get("provider").is_some();
         let prior_builtin =
             data.get("localPackSpeaker").is_none() && data["localVoiceSource"] == "built_in";
         let mut cfg: Self = serde_json::from_value(data).ok()?;
@@ -168,16 +195,30 @@ impl PersistedVoiceConfig {
             self.local_voice_source = "http".into();
         }
         if let Some(engine) = p.local_tts_engine.as_deref() {
-            if !matches!(engine, "piper" | "kokoro") || self.built_in() && engine != "kokoro" {
+            if !matches!(engine, "piper" | "kokoro") && !(self.built_in() && engine == "kitten") {
                 return Err(VoiceError::Invalid(
-                    "Choose Kokoro for the installed voice or use a local server.".into(),
+                    "Choose a supported local engine. Kitten requires Local packs.".into(),
                 ));
             }
             self.local_tts_engine = engine.into();
-        } else if self.built_in() || p.local_kokoro_url.is_some() {
+        } else if p.local_voice_source.as_deref() == Some("built_in")
+            || p.local_kokoro_url.is_some()
+            || !self.built_in() && self.local_tts_engine == "kitten"
+        {
             self.local_tts_engine = "kokoro".into();
         } else if p.local_piper_url.is_some() {
             self.local_tts_engine = "piper".into();
+        }
+        if self.built_in()
+            && !packs::voices(&self.local_tts_engine)
+                .iter()
+                .any(|(id, _)| *id == self.local_pack_speaker)
+        {
+            self.local_pack_speaker = packs::voices(&self.local_tts_engine)
+                .first()
+                .ok_or_else(|| VoiceError::Invalid("Unknown speech pack.".into()))?
+                .0
+                .into();
         }
         if let Some(v) = &p.local_pack_speaker {
             self.local_pack_speaker = check_voice(v.trim())?;
@@ -200,12 +241,14 @@ impl PersistedVoiceConfig {
             }
             self.speaker = self.local_speaker().into();
         }
-        if !PACK_VOICES
-            .iter()
+        if !["kokoro", "piper", "kitten"]
+            .into_iter()
+            .filter(|k| !self.built_in() || *k == self.local_tts_engine)
+            .flat_map(packs::voices)
             .any(|(id, _)| *id == self.local_pack_speaker)
         {
             return Err(VoiceError::Invalid(
-                "Choose a speaker available in the installed Kokoro pack.".into(),
+                "Choose a speaker available in the selected speech pack.".into(),
             ));
         }
         Ok(())
@@ -231,6 +274,7 @@ impl PersistedVoiceConfig {
             local_whisper_ready: ready.whisper,
             local_piper_ready: ready.piper,
             local_kokoro_ready: ready.kokoro,
+            local_kitten_ready: ready.kitten,
             keychain_configured: flags,
         }
     }
@@ -260,6 +304,12 @@ impl PersistedVoiceConfig {
         }
         let speaker = check_voice(self.local_speaker()).map_err(|e| e.to_string())?;
         let pcm = if self.built_in() {
+            if !packs::voices(&self.local_tts_engine)
+                .iter()
+                .any(|(id, _)| *id == speaker)
+            {
+                return Err("Choose a voice from the selected local pack.".into());
+            }
             packs::synthesize(dir, text, &speaker).await?
         } else if self.kokoro() {
             synthesize_kokoro(&self.local_kokoro_url, text, &speaker).await?
@@ -307,7 +357,7 @@ async fn synthesize_kokoro(base: &str, text: &str, speaker: &str) -> Result<Vec<
 
 pub(super) fn catalog(config: &PersistedVoiceConfig, provider: String) -> VoiceCatalogResponse {
     let choices: &[(&str, &str)] = if config.built_in() {
-        PACK_VOICES
+        packs::voices(&config.local_tts_engine)
     } else {
         &[
             ("af_heart", "Heart"),
@@ -325,20 +375,22 @@ pub(super) fn catalog(config: &PersistedVoiceConfig, provider: String) -> VoiceC
             id: (*id).into(),
             name: (*name).into(),
             gender: String::new(),
-            language_code: if id.starts_with('b') {
+            language_code: if id.starts_with("es_MX") {
+                "es-MX"
+            } else if id.starts_with('b') {
                 "en-GB"
             } else {
                 "en-US"
             }
             .into(),
             accent: "Local".into(),
-            style: "Kokoro".into(),
+            style: config.engine_label().into(),
             classic: true,
         })
         .collect::<Vec<_>>();
     VoiceCatalogResponse {
         provider,
-        model: "kokoro".into(),
+        model: config.local_tts_engine.clone(),
         source: "builtin".into(),
         languages: collect_voice_languages(&voices),
         voices,
@@ -351,6 +403,9 @@ mod tests {
     #[test]
     fn old_piper_config_and_custom_urls_survive_separate_builtin_voice_selection() {
         let new = PersistedVoiceConfig::default();
+        assert_eq!(new.provider, "local_whisper_piper");
+        assert_eq!(new.speaker, "af_heart");
+        assert!(!new.enabled);
         assert!(new.local_only_dictation && new.built_in() && new.kokoro());
         assert!(!new.read_replies_after_dictation);
         assert_eq!(new.local_speaker(), "af_heart");

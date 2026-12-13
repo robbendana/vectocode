@@ -1,3 +1,4 @@
+import { checksSection, initProjectChecks } from "./project-checks";
 import { esc, icon, $ } from "./dom";
 import { state, emit, on, persist, toast, activeProject, projectTriage, needsAttention, selectedWorktree, missingWorktree, type RpTab } from "./state";
 import { compactNow, connectorHtml, currentContext, initChatContext, memoryHtml, refreshChatContext } from "./chat-context";
@@ -116,7 +117,7 @@ const LAUNCHER_TOOLS: { id: string; ic: string; label: string; sub: string; act:
   { id: "files", ic: "folder", label: "Open a project file", sub: "Browse and read files in your folder", act: "rp-launch-tab", arg: "files" },
   { id: "terminal", ic: "term", label: "Terminal", sub: "Open the local command dock", act: "rp-launch-term" },
   { id: "browser", ic: "globe", label: "Built-in Browser", sub: "Preview websites and live apps", act: "rp-launch-tab", arg: "browser" },
-  { id: "pc", ic: "monitor", label: "Inspect PC screen", sub: "See your monitor and open apps", act: "rp-launch-pc" },
+  { id: "pc", ic: "monitor", label: "Take screen snapshot", sub: "Capture the whole Windows monitor and open app names", act: "rp-launch-pc" },
   { id: "work", ic: "hive", label: "Helpers & Work", sub: "Approvals, active folders, and team tasks", act: "rp-launch-tab", arg: "work" },
   { id: "outputs", ic: "layers", label: "Review", sub: "Previews, documents and pinned notes", act: "rp-launch-tab", arg: "outputs" },
   { id: "context", ic: "book", label: "Chat memory & context", sub: "See chat memory and clean up older turns", act: "rp-launch-tab", arg: "context" },
@@ -409,7 +410,7 @@ function viewerHtml(): string {
 }
 
 // ---------------- Changes ----------------
-async function loadDiff(): Promise<void> {
+export async function loadDiff(): Promise<void> {
   const pid = state.projectId;
   const wt = state.worktree;
   const request = ++changesRequest;
@@ -465,7 +466,7 @@ function sectionRows(f: DiffFile, h: DiffFile["hunks"][number]): string {
     // Original patch text and one-based section offsets are used for comment anchors.
     return `<span class="dl ${kind}" data-act="line-click" data-kind="diff_hunk" data-path="${path}" data-hunk="${id}" data-line="${index + 1}" data-gutter="${gutter}">${esc(line) || " "}</span>`;
   }).join("");
-  return `<div class="hunk">
+  return `<div class="hunk" data-staged="${h.staged}">
     <div class="ch-row ch-section">
       <span class="ell ${state.underHood ? "mono" : ""}" title="${esc(h.header)}">${esc(state.underHood ? h.header : sectionLabel(h.header))}</span>
       <span class="sp"></span>
@@ -544,6 +545,7 @@ function paneChanges(b: HTMLElement): void {
   const count = files.length;
   const label = count === 1 ? translated("1 changed file") : `${count} ${translated("changed files")}`;
   b.innerHTML = `<div class="rp-scroll chdiff" data-folder="${esc(key)}">
+    ${checksSection()}
     ${changesToolbar(count)}
     ${state.projectId ? `<div class="ch-row ch-count">
       <b>${diffError ? translated("Changes unavailable") : diff ? label : translated("Checking...")}</b><span class="sp"></span>
@@ -678,6 +680,7 @@ export function initPanels(): void {
     if (state.rpTab === "work" && !state.transcriptViewer && !rpLauncherOpen) renderPane();
   });
   initChangeMenus();
+  initProjectChecks();
   document.getElementById("rp-tabs")!.addEventListener("keydown", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]');
     if (!button) return;

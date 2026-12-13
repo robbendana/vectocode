@@ -161,6 +161,9 @@ def run(home, origin):
             assert manifest["id"] == "release" and "enabled" not in manifest and "scope" not in manifest
             action("plugin-remove").click()
             page.locator("[data-yes]").click()
+            # The list is also absent during refresh. Wait for the completed
+            # empty state before sending a new file to the import control.
+            expect(page.get_by_text("No plugins saved here yet.", exact=True)).to_be_visible()
             expect(action("plugin-open")).to_have_count(0)
             page.locator("#plugin-file").set_input_files({"name":"sample.json","mimeType":"application/json",
                                                             "buffer":json.dumps(manifest).encode()})

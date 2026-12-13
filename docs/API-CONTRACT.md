@@ -1392,9 +1392,13 @@ Response `200`: Same payload shape as `GET /api/voice/status`.
 
 ### `GET /api/voice/packs` and `POST /api/voice/packs`
 
-The read path checks local status without running a model or downloading files. It returns `whisper` and `kokoro` records with `installed`, `ready`, `detail`, `license`, `requires` and `downloadBytes`, plus a `voices` array of `id`, `label` and `language`. Download sizes are upper bounds for the supported platforms.
+The read path checks local status without running a model or downloading files. It returns `needsSetup` and `whisper`, `kokoro`, `kitten` and `piper` records with `installed`, `ready`, `detail`, `license`, `requires` and `downloadBytes`, plus a `voices` array of `id`, `label` and `language`. Download sizes are upper bounds for the supported platforms.
 
-Send a desktop-local request such as `{"pack":"kokoro","action":"verify"}`. The pack is `whisper` or `kokoro`. The action is `install`, `verify` or `remove`. Only `install` downloads the pinned resources. It stages and verifies the runtime and model, runs an offline smoke test, then activates the pack. Verify rechecks the local files and runs the engine. Remove deletes that owned pack for all projects on this computer. Success returns the new status. Invalid actions and setup failures return `400 voice_pack`. Requests from another origin return `403 voice_pack_local_only`.
+Send a desktop-local request such as `{"pack":"kokoro","action":"verify"}`. The pack is `whisper`, `kokoro`, `kitten` or `piper`. The action is `install`, `verify` or `remove`. Only `install` downloads the pinned resources. It stages and verifies the runtime and model, runs an offline smoke test, then activates the pack. Verify rechecks the local files and runs the engine. Remove deletes that owned pack for all projects on this computer. Success returns the new status. Invalid actions and setup failures return `400 voice_pack`. Requests from another origin return `403 voice_pack_local_only`.
+
+### `POST /api/voice/prepare`
+
+Warm the selected, installed local reader without user text or audio playback. A successful request returns `{"ready":true}`. No install or provider fallback occurs. See [desktop behavior](DESKTOP-FIELD-GUIDE.md).
 
 ### `POST /api/voice/transcribe` and `POST /api/voice/synthesize`
 
@@ -2026,3 +2030,10 @@ Returns `404` if session `:id` does not exist.
 
 
 
+
+
+## Desktop checks, messages and tab selection
+
+- `GET /api/projects/{id}/checks?kind=review&worktree=main` returns `reports` in newest-first order. `POST` to the same path with JSON fields `kind` and `worktree` runs a local check and returns the updated list. Kinds are `review` and `security`. Each combination retains ten reports. Report fields include `at` in milliseconds, `base`, `checked`, `skipped`, `lines`, `total`, and up to 100 findings. A finding contains `level`, `title`, `path`, `line`, `staged` and `fix`. Counts reflect only what the Git changes reader exposes. A report is historical as soon as code changes.
+- `PATCH /api/threads/{id}/messages/{message_id}` accepts `projectId`, `worktree`, `action`, `expectedContent`, `expectedPinned`, `expectedReaction` and `reaction`. Actions include pin, unpin, react, delete and restore. An empty reaction removes the prior one. Check the expected state before modifying a live message. Restore requires a removed message. A stale update returns 409. Removal hides stored content and metadata in the chat response and is reversible. It does not erase the original text.
+- `POST /api/browser/live/tabs` accepts `action` (new, select or close), `id` (empty for new) and the observed `activeTab`. Refresh status on a stale selection. The response includes browser status, the selected tab identifier and the available tabs. Closing the last tab stops the managed session. See [desktop field guide](DESKTOP-FIELD-GUIDE.md) for browser and computer tool boundaries.

@@ -1,6 +1,8 @@
+import { inTauri } from "./native";
+import { narration } from "./narration";
 import { acts } from "./actions";
 import { post } from "./api";
-import { on, state, toast } from "./state";
+import { emit, on, state, toast } from "./state";
 import type { Message } from "./types";
 import type { VoiceConfig } from "./voice";
 
@@ -12,10 +14,12 @@ let config: () => VoiceConfig | null;
 let busy: () => boolean;
 let epoch = 0;
 let pending: { thread: string; run: string; route: string } | undefined;
+let manual: Message | undefined;
 let sound: HTMLAudioElement | undefined;
 let endClip: (() => void) | undefined;
 const route = () => JSON.stringify([state.projectId, state.threadId, state.worktree]);
-const enabled = () => config()?.readRepliesAfterDictation === true && !busy()
+const enabled = () => (manual ? state.messages.some(m => m.id === manual?.id &&
+  m.kind === manual.kind && m.content === manual.content) : config()?.readRepliesAfterDictation === true) && !busy()
   && !document.hidden && state.view === "chat" && state.live && !state.demo;
 
 export function markDictatedDraft(text: string): void {
@@ -40,6 +44,9 @@ export function checkDictatedDraft(text: string): void {
 export function stopReading(): void {
   ++epoch;
   pending = undefined;
+  if (manual) { manual = undefined; emit("reading"); }
+  cancelScheduled?.();
+  cancelScheduled=undefined;
   sound?.pause();
   endClip?.();
   const button = document.getElementById("duet-stop");
@@ -73,6 +80,23 @@ function checkAnswer(): void {
   if (answer) readFinal(answer, pending.thread);
 }
 
+export const readingMessage = () => manual?.id;
+export function readMessage(answer: Message, text: string) {
+  const stopping = manual?.id === answer.id;
+  stopReading();
+  if (stopping || !state.threadId || answer.role !== "assistant" || !["chat","plan"].includes(answer.kind)
+      || (answer.threadId && answer.threadId !== state.threadId) || !text.trim()) return;
+  manual = answer;
+  if (!config() || !enabled()) {
+    stopReading();
+    toast("Read aloud needs local speech and an idle voice call. Check Settings → Voice.", true);
+    return;
+  }
+  pending = { thread: state.threadId, route: route(), run: "" };
+  emit("reading");
+  void read(text, epoch);
+}
+
 function readFinal(answer: Message, thread: string): void {
   if (answer.role !== "assistant" || answer.kind !== "chat" || !answer.content?.trim()
     || (answer.threadId && answer.threadId !== thread)) { stopReading(); return; }
@@ -82,25 +106,8 @@ function readFinal(answer: Message, thread: string): void {
   void read(answer.content, epoch);
 }
 
-// Keep Unicode characters intact and prefer a sentence or word break.
-function* parts(text: string): Generator<string> {
-  const chars = Array.from(text.trim());
-  for (let start = 0; start < chars.length; ) {
-    let end = Math.min(start + 1200, chars.length);
-    if (end < chars.length) {
-      let word = end;
-      while (word > start + 600 && !/\s/.test(chars[word])) --word;
-      if (word > start + 600) end = word;
-      for (let i = end; i > start + 600; --i) {
-        if (/\s/.test(chars[i]) && /[.!?。！？]/.test(chars[i-1])) { end = i; break; }
-      }
-    }
-    const part = chars.slice(start, end).join("").trim();
-    if (part) yield part;
-    start = end;
-  }
-}
-
+let queue = Promise.resolve();
+let cancelScheduled:(()=>void)|undefined;
 function clip(wav: string, speed: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const audio = sound = new Audio("data:audio/wav;base64," + wav);
@@ -121,14 +128,53 @@ async function read(text: string, ticket: number): Promise<void> {
   const engine = config()?.localVoiceSource ?? "built_in";
   const current = () => epoch === ticket && enabled() && pending?.route === route()
     && (config()?.localVoiceSource ?? "built_in") === engine;
+  const c=config();
+  const selected=()=>JSON.stringify([config()?.localTtsEngine,config()?.localPackSpeaker,config()?.localPiperSpeaker,config()?.localKokoroSpeaker]);
+  const voice=selected();
+  const chunks=narration(text,c?.localTtsEngine==="piper" && (engine==="built_in" || c.localPiperSpeaker?.startsWith("es")));
+  const speed=c?.speed ?? 1;
+  const valid=()=>current() && selected()===voice;
+  if (!chunks.length) { toast("No readable prose in this message."); stopReading(); return; }
   try {
-    for (const chunk of parts(text)) {
-      if (!current()) return;
-      const response = await post<{wavBase64:string}>("/api/voice/synthesize", { text: chunk, engine, builtIn: engine === "built_in" });
-      if (!current()) return;
-      if (!response.wavBase64) throw new Error("No local audio");
-      await clip(response.wavBase64, config()?.speed ?? 1);
+    // Schedule at most two decoded clips on the same clock. Requests are
+    // serialized even across Stop → Play because one pack holds a CPU lease.
+    const ctx=chunks.length>1 && typeof AudioContext!=="undefined" && typeof AudioContext.prototype.decodeAudioData==="function" ? new AudioContext() : null;
+    const clips:Promise<void>[]=[];
+    const sources=new Map<AudioBufferSourceNode,()=>void>();
+    let next=0;
+    if(ctx) {
+      cancelScheduled=()=>{
+        for(const [node,done] of sources) {node.stop(); done();}
+        void ctx.close().catch(()=>{});
+      };
+      await ctx.resume();
     }
+    for (const chunk of chunks) {
+      if (!valid()) return;
+      const job=queue.then(()=>valid()?post<{wavBase64:string}>("/api/voice/synthesize",{text:chunk,engine,builtIn:engine==="built_in"}):undefined);
+      queue=job.then(()=>{},()=>{});
+      const response=await job;
+      if (!valid()) return;
+      if (!response?.wavBase64) throw new Error("No local audio");
+      if (!ctx) {await clip(response.wavBase64,speed); continue;}
+      const bytes=Uint8Array.from(atob(response.wavBase64),v=>v.charCodeAt(0));
+      const buffer=await ctx.decodeAudioData(bytes.buffer);
+      if (!valid()) return;
+      const source=ctx.createBufferSource();
+      source.buffer=buffer;
+      source.playbackRate.value=speed;
+      source.connect(ctx.destination);
+      clips.push(new Promise<void>(resolve=>{
+        const done=()=>{sources.delete(source); source.disconnect(); resolve();};
+        sources.set(source,done);
+        source.onended=done;
+      }));
+      next=Math.max(ctx.currentTime+0.025,next);
+      source.start(next);
+      next+=buffer.duration/speed;
+      if (clips.length===2) await clips.shift();
+    }
+    await Promise.all(clips);
   } catch {
     if (current()) toast("Couldn’t read this reply. Check local speech and your audio output in Settings → Voice.", true);
   } finally {
@@ -138,6 +184,20 @@ async function read(text: string, ticket: number): Promise<void> {
 
 export function initDuet(getConfig: typeof config, liveBusy: () => boolean): void {
   config = getConfig;
+  let lastPrime=0, engine="";
+  const prepare = () => {
+    const c=config();
+    if (!inTauri() || state.demo || !state.live || document.hidden || !c || c.localVoiceSource!=="built_in" ||
+        busy() || state.view!=="chat" || (engine===c.localTtsEngine && Date.now()-lastPrime<240_000)) return;
+    const ready=c.localTtsEngine==="piper"?c.localPiperReady:c.localTtsEngine==="kitten"?c.localKittenReady:c.localKokoroReady;
+    if (!ready) return;
+    lastPrime=Date.now();
+    engine=c.localTtsEngine??"kokoro";
+    void post("/api/voice/prepare",{}).catch(()=>{ lastPrime=0; });
+  };
+  on("voice",prepare);
+  on("thread",prepare);
+  window.addEventListener("focus",prepare);
   busy = liveBusy;
   acts["duet-stop"] = () => stopReading();
   for (const event of ["thread", "nav", "voice", "project-reset", "worktree-reset"]) on(event, checkAnswer);

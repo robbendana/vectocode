@@ -285,7 +285,7 @@ function controls(b:Board) {
   const earlier=b.history.versions.filter(v=>v.version<n);
   const closed=b.dialog.dataset.rbRail==="closed";
   return `<div class="rb-tools"><div class="rb-row">
-    ${paged(a.kind)?`<div class="rb-pager">
+    ${paged(a.kind)?`<div class="rb-pager"><span class="rb-kind" title="Notes stay with the review copy. The original file is unchanged.">View only</span>
       <button class="rb-icon" data-act="board-page" data-step="-1" aria-label="Previous page" title="Previous page">${icon("back",16)}</button>
       <label>${a.kind==="slides"?"Slide":"Page"} <input id="rb-page" type="number" value="${b.page}" min="1" max="${count(b)}" step="1"> of ${count(b)}</label>
       <button class="rb-icon" data-act="board-page" data-step="1" aria-label="Next page" title="Next page">${icon("forward",16)}</button></div>`:`<span class="rb-kind">${esc(nameOf(a.kind))} · ${editable(a)?"Editable copy":"View only"}</span>`}
@@ -917,7 +917,7 @@ export function initBoard() {
   acts["board-import"]=action(importCopy);
   acts["board-capture"]=action(capture);
   acts["board-revise"]=action(b=>{saveDraft(b);form(b,agentMessages().length?"agent":"file");});
-  acts["board-edit"]=action(b=>{saveDraft(b);form(b,"edit");});
+  acts["board-edit"]=action(b=>{if(!b.asset||!editable(b.asset))return;saveDraft(b);form(b,"edit");});
   acts["board-page"]=action((b,button)=>{
     const el=find<HTMLInputElement>(b,"#rb-page")!;
     el.value=String(Math.max(1,Math.min(count(b),b.page+Number(button.dataset.step))));

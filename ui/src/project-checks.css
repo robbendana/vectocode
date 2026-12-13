@@ -1,0 +1,19 @@
+#project-checks { padding:4px 0 14px; border-bottom:1px solid var(--line); font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+.check-switch { display:flex; background:var(--canvas); padding:3px; border-radius:10px; gap:3px; }
+.check-switch button { display:flex; flex:1; gap:5px; align-items:center; justify-content:center; border-radius:7px; padding:7px 2px; color:var(--text-2); }
+.check-switch [aria-pressed=true] { background:var(--rail-active); color:var(--text); }
+#project-checks h3 { margin:12px 0 5px; font-size:14px; font-weight:550; }
+#project-checks p,#project-checks [role=status] { font-size:12px; color:var(--text-2); margin:5px 0 10px; }
+#project-checks .field { width:100%; }
+.check-report { margin:8px 0; border-top:1px solid var(--line); padding-top:8px; }
+.check-result { padding:7px 0; }
+.check-result button, .review-pr { display:block; padding:5px 0; color:var(--vc-accent-ink); text-align:left; overflow-wrap:anywhere; }
+.review-pr[hidden] { display:none; }
+.review-pr small { color:var(--text-2); display:block; }
+
+.ctx-ledger .ctx-kv { display:grid; grid-template-columns:minmax(65px,1fr) auto 46px; align-items:center; }
+.ctx-ledger .k i { display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:2px; }
+.ctx-ledger small { font-size:12px; text-align:right; font-variant-numeric:tabular-nums; color:var(--text-2); }
+.chat-budget summary { padding:6px 0; cursor:pointer; color:var(--text-2); }
+.chat-budget details { overflow-wrap:anywhere; }
+.chdiff .dl.add:focus { outline: 2px solid var(--vc-accent-ink); outline-offset: -2px; }

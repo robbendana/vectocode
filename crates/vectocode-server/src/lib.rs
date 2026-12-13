@@ -3,6 +3,7 @@ mod connector_access;
 mod fleet;
 mod frame_input;
 mod legacy_chat;
+mod project_checks;
 mod reply;
 mod review_board;
 mod schedule_sessions;
@@ -89,8 +90,11 @@ use vectocode_core::voice::{
 };
 use vectocode_core::{computer, connectors, github, keys, mcp_builtin};
 
+pub type DesktopConsent = Arc<dyn Fn(String, tokio::sync::oneshot::Sender<bool>) + Send + Sync>;
 #[derive(Clone)]
 pub struct AppState {
+    pub computer_consent: Arc<std::sync::OnceLock<DesktopConsent>>,
+    computer_prompt: Arc<tokio::sync::Mutex<()>>,
     fleet: Arc<vectocode_core::fleet::Manager>,
     schedule_sessions: schedule_sessions::Sessions,
     pub db: Db,
@@ -126,6 +130,8 @@ impl AppState {
         let voice = VoiceEngine::with_runs(run_registry.clone(), events_tx.clone());
         let (desktop_focus_tx, _) = broadcast::channel(16);
         Ok(Self {
+            computer_consent: Default::default(),
+            computer_prompt: Default::default(),
             fleet: Default::default(),
             db,
             settings,
@@ -402,6 +408,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/projects/{id}/files", get(list_project_files))
         .route("/api/projects/{id}/file-content", get(read_project_file))
+        .route(
+            "/api/projects/{id}/checks",
+            get(project_checks::list).post(project_checks::run),
+        )
         .route("/api/projects/{id}/diff", get(project_diff))
         .route(
             "/api/projects/{id}/diff/stage-hunk",
@@ -433,6 +443,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/threads/{id}/messages",
             get(get_thread_messages).post(post_thread_message),
+        )
+        .route(
+            "/api/threads/{id}/messages/{message_id}",
+            patch(patch_chat_message),
         )
         .route(
             "/api/threads/{id}/runs",
@@ -595,6 +609,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/browser/sessions", get(get_browser_sessions))
         // 11b. Live Chromium Browser (CDP screencast & computer-use)
         .route("/api/browser/live/status", get(get_browser_live_status))
+        .route("/api/browser/live/tabs", post(post_browser_tab))
         .route("/api/browser/live/start", post(post_browser_live_start))
         .route("/api/browser/live/stop", post(post_browser_live_stop))
         .route(
@@ -631,6 +646,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/voice/packs",
             get(voice_packs::status).post(voice_packs::manage),
         )
+        .route("/api/voice/prepare", post(voice_packs::prepare))
         .route("/api/voice/synthesize", post(post_voice_synthesize))
         .route("/api/voice/voices", get(get_voice_voices))
         .route("/api/voice/config", put(put_voice_config))
@@ -757,7 +773,8 @@ async fn doctor_handler(
     let pid = q.get("project_id").map(String::as_str);
     let root = state.project_root(pid);
     let resolved = state.settings.resolve(pid, root.as_deref());
-    let report = run_doctor(&state.vault, &resolved, root.as_deref());
+    let report =
+        run_doctor(&state.vault, &resolved, root.as_deref()).with_voice_packs(&state.db.data_dir);
     Json(serde_json::to_value(report).unwrap_or_default())
 }
 
@@ -1520,10 +1537,17 @@ async fn patch_thread(
     UrlPath(id): UrlPath<String>,
     Json(req): Json<PatchThreadReq>,
 ) -> ApiResult {
+    if req.archived == Some(true) && state.voice.desktop_call_active() {
+        return Err(ApiError::conflict(
+            "active_call",
+            "End the voice call before archiving a chat.",
+        ));
+    }
     let now = now_ms();
-    state
-        .db
-        .with(|c| {
+    let safe = state.db.with(|c| {
+            if req.archived == Some(true) && c.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE thread_id=?1 AND status='running')", [&id], |row| row.get::<_,bool>(0))? {
+                return Ok(false);
+            }
             if let Some(ref v) = req.title {
                 c.execute(
                     "UPDATE threads SET title = ?1, updated_at = ?2 WHERE id = ?3",
@@ -1585,10 +1609,15 @@ async fn patch_thread(
                     rusqlite::params![pj, now, id],
                 )?;
             }
-            Ok(())
+            Ok(true)
         })
         .map_err(|e| ApiError::internal(e.to_string()))?;
-
+    if !safe {
+        return Err(ApiError::conflict(
+            "active_run",
+            "Wait for the run to finish before archiving this chat.",
+        ));
+    }
     let Some(thread) = load_thread_json(&state.db, &id)? else {
         return Err(ApiError::not_found("thread_not_found", "Thread not found."));
     };
@@ -1600,16 +1629,100 @@ async fn delete_thread(
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
 ) -> ApiResult {
-    state
-        .db
-        .with(|c| {
-            c.execute("DELETE FROM messages WHERE thread_id = ?1", [&id])?;
-            c.execute("DELETE FROM steering_queue WHERE thread_id = ?1", [&id])?;
-            c.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
-            Ok(())
-        })
-        .map_err(|e| ApiError::internal(e.to_string()))?;
+    if state.voice.desktop_call_active() {
+        return Err(ApiError::conflict(
+            "active_call",
+            "End the voice call before deleting a chat.",
+        ));
+    }
+    let deleted = state.db.with(|c| {
+        let tx = c.unchecked_transaction()?;
+        if tx.execute("DELETE FROM threads WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM runs WHERE thread_id=?1 AND status='running')", [&id])? == 0 {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM messages WHERE thread_id = ?1", [&id])?;
+        tx.execute("DELETE FROM steering_queue WHERE thread_id = ?1", [&id])?;
+        tx.commit()?;
+        Ok(true)
+    }).map_err(|e| ApiError::internal(e.to_string()))?;
+    if !deleted {
+        return Err(ApiError::conflict(
+            "delete_chat",
+            "This chat is running or no longer available. Refresh and try again.",
+        ));
+    }
+    state.broadcast(json!({ "type": "thread.updated", "threadId": id }));
     Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MessageChange {
+    project_id: String,
+    worktree: String,
+    action: String,
+    expected_content: String,
+    expected_reaction: String,
+    expected_pinned: bool,
+    reaction: String,
+}
+
+// Keep the original row for Restore, existing run provenance and checkpoints.
+// Deleted messages are ineligible for new replies and chat compaction.
+async fn patch_chat_message(
+    State(state): State<Arc<AppState>>,
+    UrlPath((tid, mid)): UrlPath<(String, String)>,
+    Json(req): Json<MessageChange>,
+) -> ApiResult {
+    let invalid = || ApiError::bad_request("message_action", "Choose a supported message action.");
+    if !req.reaction.is_empty() {
+        let groups: Vec<[String; 3]> =
+            serde_json::from_str(include_str!("../../../ui/src/message-emoji.json"))
+                .expect("emoji catalog");
+        if req.action != "react"
+            || !groups.iter().any(|group| {
+                group[2].split('|').any(|entry| {
+                    entry
+                        .split_once(' ')
+                        .is_some_and(|(glyph, _)| glyph == req.reaction)
+                })
+            })
+        {
+            return Err(invalid());
+        }
+    }
+    if !matches!(
+        req.action.as_str(),
+        "delete" | "restore" | "react" | "pin" | "unpin"
+    ) {
+        return Err(invalid());
+    }
+    let changed = state.db.with(|c| Ok(c.execute(
+        "UPDATE messages SET
+            kind = CASE ?5 WHEN 'delete' THEN 'deleted_' || kind
+                          WHEN 'restore' THEN substr(kind,9) ELSE kind END,
+            metadata_json = CASE WHEN ?5 = 'pin' THEN json_set(metadata_json,'$.pinned',json('true'))
+                            WHEN ?5 = 'unpin' THEN json_remove(metadata_json,'$.pinned')
+                            WHEN ?5 != 'react' THEN metadata_json
+                            WHEN ?6 = '' THEN json_remove(metadata_json,'$.reaction')
+                            ELSE json_set(metadata_json,'$.reaction',?6) END
+         WHERE thread_id=?1 AND id=?2 AND role IN ('user','assistant')
+           AND EXISTS(SELECT 1 FROM threads t WHERE t.id=?1 AND t.project_id=?3 AND t.archived=0
+             AND COALESCE(NULLIF(t.worktree_path,''),'main')=?4
+             AND (t.project_id='default' OR EXISTS(SELECT 1 FROM projects p WHERE p.id=t.project_id AND p.archived=0)))
+           AND ((?5='restore' AND kind IN ('deleted_chat','deleted_plan'))
+             OR (?5!='restore' AND kind IN ('chat','plan') AND content=?7
+               AND COALESCE(json_extract(metadata_json,'$.reaction'),'')=?8
+               AND COALESCE(json_extract(metadata_json,'$.pinned'),0)=?9))",
+        rusqlite::params![tid,mid,req.project_id,req.worktree,req.action,req.reaction,req.expected_content,req.expected_reaction,req.expected_pinned],
+    )?)).map_err(|_| ApiError::internal("Could not save this message change."))?;
+    if changed != 1 {
+        return Err(ApiError::conflict(
+            "stale_message",
+            "The message or conversation changed. Reopen it and try again.",
+        ));
+    }
+    Ok(Json(json!({"ok":true})))
 }
 
 async fn get_thread_messages(
@@ -1625,6 +1738,14 @@ async fn get_thread_messages(
             )?;
             let rows = stmt
                 .query_map([&id], |r| {
+                    if matches!(
+                        r.get::<_, String>(3)?.as_str(),
+                        "deleted_chat" | "deleted_plan"
+                    ) {
+                        return Ok(json!({"id":r.get::<_,String>(0)?, "threadId":id,
+                            "role":r.get::<_,String>(2)?, "kind":"deleted", "content":"",
+                            "createdAt":ts_to_iso(r.get::<_,i64>(6)?)}));
+                    }
                     let meta_str: String = r.get(5)?;
                     let meta: Value = serde_json::from_str(&meta_str).unwrap_or_else(|_| json!({}));
                     Ok(json!({
@@ -2341,6 +2462,18 @@ async fn get_thread_context(
         "rulesTokens": rules_tokens, "memoryTokens": memory_tokens,
         "filesTokens": null, "toolsTokens": null, "chatTokens": data["tokenCount"]
     });
+    data["ruleEstimates"] = json!(
+        rules
+            .iter()
+            .map(|r| json!({"name":r.source,"tokens":r.content.len()/4}))
+            .collect::<Vec<_>>()
+    );
+    data["availableSkills"] = json!(
+        vectocode_core::extensions::scan_skills(&state.db.data_dir, root.as_deref())
+            .into_iter()
+            .map(|s| s.name)
+            .collect::<Vec<_>>()
+    );
     data["loadedRules"] = json!(rules.into_iter().map(|r| r.source).collect::<Vec<_>>());
     data["envVars"] = json!(env_vars);
     data["shieldMode"] = thread["shieldMode"].clone();
@@ -4647,7 +4780,7 @@ async fn post_voice_synthesize(
             ApiError::service_unavailable("local_speaker", state.vault.masker().mask(&msg))
         })?;
     Ok(Json(json!({
-        "engine": if cfg.kokoro() { "kokoro" } else { "piper" },
+        "engine": cfg.local_tts_engine,
         "speaker": cfg.local_speaker(),
         "wavBase64": B64.encode(pcm16_to_wav(&pcm, 24_000))
     })))
@@ -5621,6 +5754,24 @@ async fn get_browser_live_status(State(state): State<Arc<AppState>>) -> Json<Val
     Json(serde_json::to_value(st).unwrap_or_else(|_| json!({})))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BrowserTabReq {
+    action: String,
+    id: String,
+    active_tab: String,
+}
+async fn post_browser_tab(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<BrowserTabReq>,
+) -> ApiResult {
+    let result = state
+        .live_browser
+        .change_tab(&req.action, &req.id, &req.active_tab)
+        .await?;
+    Ok(Json(json!(result)))
+}
+
 async fn post_browser_live_start(
     State(state): State<Arc<AppState>>,
     body: Option<Json<StartBrowserReq>>,
@@ -5977,8 +6128,80 @@ async fn post_connector_action(
 
 async fn post_mcp_builtin(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<Value>,
+    Json(mut req): Json<Value>,
 ) -> Json<Value> {
+    // A model cannot grant itself approval or raise its own Shield level.
+    let name = req["params"]["name"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let computer = name.starts_with("computer_");
+    if req["method"] == "tools/call" && (computer || name.starts_with("browser_")) {
+        let denied = |why: &str| {
+            Json(json!({"jsonrpc":"2.0","id":req["id"],"result":{
+            "isError":true,"needsConfirmation":true,"content":[{"type":"text","text":why}]}}))
+        };
+        let registered = || connectors::builtin_registered(&state.db.data_dir);
+        if !registered() {
+            return denied("Enable built-in tools in Connectors and assign the model first.");
+        }
+        let policy = state.settings.resolve(None, None);
+        if policy.effective["shieldMode"] == "Plan" {
+            return denied("Plan mode blocks interactive tools.");
+        }
+        if computer {
+            let Some(prompt) = state.computer_consent.get() else {
+                return denied("Computer access requires a desktop confirmation.");
+            };
+            let Ok(_exclusive) = state.computer_prompt.try_lock() else {
+                return denied("Another action is awaiting confirmation.");
+            };
+            let args = &req["params"]["arguments"];
+            let detail = match name.as_str() {
+                "computer_screenshot" => {
+                    "Share a screenshot of the whole monitor with the requesting model.".to_string()
+                }
+                "computer_windows" => {
+                    "Share open application and window names with the requesting model.".to_string()
+                }
+                "computer_click" => format!(
+                    "Click at ({}, {}) in the foreground application. Double click: {}.",
+                    args["x"],
+                    args["y"],
+                    args.get("doubleClick")
+                        .or_else(|| args.get("double_click"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or_default()
+                ),
+                "computer_press" => format!("Press {} in the foreground application.", args["key"]),
+                "computer_type" => format!(
+                    "Type this text into the foreground application: {}",
+                    args["text"]
+                ),
+                _ => return denied("Unknown computer action."),
+            };
+            if detail.chars().count() > 500 {
+                return denied("Split the action into shorter requests for review.");
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            prompt(state.vault.masker().mask(&detail), tx);
+            if !matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(45), rx).await,
+                Ok(Ok(true))
+            ) || !registered()
+            {
+                return denied("Computer action denied or expired.");
+            }
+        }
+        if !req["params"]["arguments"].is_object() {
+            req["params"]["arguments"] = json!({});
+        }
+        let args = &mut req["params"]["arguments"];
+        args["approved"] = json!(computer);
+        args["shieldMode"] = json!("Balanced");
+        args["shield_mode"] = json!("Balanced");
+    }
     let ctx = mcp_builtin::McpBuiltinCtx {
         db: &state.db,
         vault: &state.vault,

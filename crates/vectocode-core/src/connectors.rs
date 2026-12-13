@@ -291,6 +291,10 @@ fn read_mcp_servers_map(path: &Path) -> Map<String, Value> {
 
 /// Registers VectoCode's built-in MCP tool server (`vectocode-tools`) into `<data_dir>/mcp_config.json`
 /// while preserving any existing user-configured MCP servers.
+pub fn builtin_registered(data_dir: &Path) -> bool {
+    read_mcp_servers_map(&global_mcp_path(data_dir)).contains_key("vectocode-tools")
+}
+
 pub fn register_builtin_mcp(data_dir: &Path, api_base_url: &str) -> Result<Value, String> {
     let base = api_base_url.trim().trim_end_matches('/');
     let effective_base = if base.is_empty() {

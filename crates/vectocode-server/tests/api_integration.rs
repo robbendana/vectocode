@@ -575,6 +575,17 @@ async fn full_api_contract_end_to_end() {
         .await
         .unwrap();
     assert!(doc["checks"].as_array().unwrap().len() >= 5);
+    for id in ["voice-whisper", "voice-kokoro"] {
+        let pack = doc["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap();
+        assert_eq!(pack["status"], "warn");
+        let detail = pack["detail"].as_str().unwrap();
+        assert!(detail.contains("Not installed") && detail.contains("Settings → Voice"));
+    }
 
     // 2. Register project
     let proj_resp = client

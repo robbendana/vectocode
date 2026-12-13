@@ -749,6 +749,7 @@ export function setLang(l: Lang): void {
   if (l === "en") { restoreAll(); emit("nav", "composer", "threads", "work", "settings", "outputs", "projects", "quota"); }
   else translateTree(document.body);
   syncToggle();
+  emit("lang");
 }
 
 function syncToggle(): void {

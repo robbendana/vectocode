@@ -534,6 +534,8 @@ pub enum BrowserWsEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveBrowserStatus {
+    pub tabs: Vec<tabs::PageTab>,
+    pub active_tab: String,
     pub running: bool,
     pub visible: bool,
     pub chromium_available: bool,
@@ -637,7 +639,10 @@ struct BrowserMeta {
 
 type PendingCdpRequests = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>;
 
+mod tabs;
 struct LiveBrowserHandle {
+    switch: AsyncMutex<()>,
+    pages: Arc<RwLock<tabs::Pages>>,
     pid: u32,
     child: AsyncMutex<Child>,
     #[cfg(windows)]
@@ -700,7 +705,15 @@ impl LiveBrowserManager {
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .clone();
+                let pages = handle.pages.read().unwrap_or_else(|e| e.into_inner());
+                let mut tabs = pages.tabs.clone();
+                if let Some(t) = tabs.iter_mut().find(|t| t.id == pages.active) {
+                    t.title.clone_from(&m.title);
+                    t.url.clone_from(&m.url);
+                }
                 return LiveBrowserStatus {
+                    tabs,
+                    active_tab: pages.active.clone(),
                     running: true,
                     visible: m.visible,
                     chromium_available: true,
@@ -714,6 +727,8 @@ impl LiveBrowserManager {
             }
         }
         LiveBrowserStatus {
+            tabs: vec![],
+            active_tab: String::new(),
             running: false,
             visible: false,
             chromium_available: detected.is_some(),
@@ -875,6 +890,8 @@ impl LiveBrowserManager {
             }
         };
 
+        let pages = Arc::new(RwLock::new(tabs::Pages::default()));
+        let pages_reader = pages.clone();
         let (mut ws_sink, mut ws_source) = ws_stream.split();
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
         let pending: PendingCdpRequests = Arc::new(Mutex::new(HashMap::new()));
@@ -932,12 +949,16 @@ impl LiveBrowserManager {
 
                 let method = v.get("method").and_then(Value::as_str).unwrap_or("");
                 let params = &v["params"];
+                let pages = pages_reader.read().unwrap_or_else(|e| e.into_inner());
+                if v["sessionId"].as_str() != Some(pages.session.as_str()) {
+                    continue;
+                }
                 match method {
                     "Page.screencastFrame" => {
                         if let Some(session_id) = params.get("sessionId").and_then(Value::as_i64) {
                             let ack = json!({
                                 "id": ack_id_counter.fetch_add(1, Ordering::Relaxed),
-                                "method": "Page.screencastFrameAck",
+                                "method": "Page.screencastFrameAck", "sessionId":pages.session,
                                 "params": { "sessionId": session_id }
                             })
                             .to_string();
@@ -1022,6 +1043,8 @@ impl LiveBrowserManager {
         });
 
         let handle = Arc::new(LiveBrowserHandle {
+            pages,
+            switch: AsyncMutex::new(()),
             pid,
             child: AsyncMutex::new(child),
             #[cfg(windows)]
@@ -1037,6 +1060,10 @@ impl LiveBrowserManager {
         // Store handle immediately so cleanup works if setup fails mid-way
         *self.session.write().await = Some(handle.clone());
 
+        if let Err(err) = tabs::attach(&handle, true).await {
+            self.stop().await;
+            return Err(err);
+        }
         let _ = send_cdp(&handle, "Page.enable", json!({})).await;
         ensure_page_focused(&handle).await;
         let _ = send_cdp(&handle, "DOM.enable", json!({})).await;
@@ -1670,6 +1697,7 @@ impl LiveBrowserManager {
         submit: bool,
     ) -> BrowserResult<VaultFillResult> {
         let handle = self.require_handle().await?;
+        let _page = handle.switch.lock().await;
         refresh_meta_from_dom(&handle, &self.events_tx).await;
         let current_url = handle
             .meta
@@ -1954,8 +1982,8 @@ async fn wait_for_cdp_ws_url(port: u16, child: &mut Child) -> BrowserResult<Stri
         .timeout(Duration::from_millis(800))
         .build()
         .map_err(|e| BrowserError::Engine(e.to_string()))?;
-    let list_url = format!("http://127.0.0.1:{port}/json/list");
-    for attempt in 0..40 {
+    let list_url = format!("http://127.0.0.1:{port}/json/version");
+    for _ in 0..40 {
         match child.try_wait() {
             Ok(Some(status)) => {
                 return Err(BrowserError::Engine(format!(
@@ -1970,25 +1998,11 @@ async fn wait_for_cdp_ws_url(port: u16, child: &mut Child) -> BrowserResult<Stri
             }
         }
         if let Ok(resp) = client.get(&list_url).send().await
-            && let Ok(items) = resp.json::<Vec<Value>>().await
+            && let Ok(version) = resp.json::<Value>().await
+            && let Some(ws) = version["webSocketDebuggerUrl"].as_str()
+            && ws.starts_with(&format!("ws://127.0.0.1:{port}/devtools/browser/"))
         {
-            if let Some(ws) = items
-                .iter()
-                .find(|t| t["type"].as_str() == Some("page"))
-                .and_then(|t| t["webSocketDebuggerUrl"].as_str())
-                .filter(|s| !s.is_empty())
-            {
-                return Ok(ws.to_string());
-            }
-            if attempt > 6 && items.is_empty() {
-                let new_url = format!("http://127.0.0.1:{port}/json/new?about:blank");
-                if let Ok(nr) = client.put(&new_url).send().await
-                    && let Ok(tab) = nr.json::<Value>().await
-                    && let Some(ws) = tab["webSocketDebuggerUrl"].as_str()
-                {
-                    return Ok(ws.to_string());
-                }
-            }
+            return Ok(ws.to_string());
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
@@ -2005,7 +2019,17 @@ async fn send_cdp(handle: &LiveBrowserHandle, method: &str, params: Value) -> Br
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, tx);
-    let payload = json!({ "id": id, "method": method, "params": params }).to_string();
+    let mut message = json!({ "id": id, "method": method, "params": params });
+    if !method.starts_with("Target.") {
+        message["sessionId"] = json!(
+            handle
+                .pages
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .session
+        );
+    }
+    let payload = message.to_string();
     if handle.cmd_tx.send(payload).is_err() {
         handle
             .pending

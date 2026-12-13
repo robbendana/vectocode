@@ -1,3 +1,4 @@
+import { offerSpeech } from "./voice-setup";
 import "./styles.css";
 import "./review-workspace.css";
 import { MARK, icon, $, lsGet, lsSet } from "./dom";
@@ -17,7 +18,7 @@ import { initReview, loadComments } from "./review";
 import { initI18n, setLang, getLang } from "./i18n";
 import { initVoice, refreshVoice } from "./voice";
 import { isCompanion, mountCompanion, initCompanionSettings } from "./companion";
-import { loadCaps, openExternalUrl } from "./native";
+import { inTauri, loadCaps, openExternalUrl } from "./native";
 import { fitAll, ox } from "./outputs";
 import { initBrowserPane, notifyBrowserResize } from "./browser-pane";
 import { initGithub, refreshGithubStatus, handleGithubRedirectOnBoot } from "./github";
@@ -28,6 +29,7 @@ import "./platinum.css";
 import "./changes.css";
 import "./fleet.css";
 import "./compact-chat.css";
+import { initDesktopMenu } from "./desktop-menu";
 
 function startShell(): void {
 const app = document.getElementById("app")!;
@@ -191,7 +193,21 @@ function initSplitter(side: "sb" | "rp"): void {
   });
 }
 initSplitter("sb"); initSplitter("rp");
-window.addEventListener("resize", layoutPanes);
+// WebKitGTK can keep the previous media rules after tiling, maximizing and
+// restoring. Refresh one small sheet when resizing settles. Inline properties
+// alone did not refresh the rules. Keep the live DOM, focus and draft intact.
+const viewport = inTauri() && navigator.platform.startsWith("Linux")
+  ? document.head.appendChild(document.createElement("style")) : null;
+let viewportTimer = 0;
+window.addEventListener("resize", () => {
+  layoutPanes();
+  if (!viewport) return;
+  clearTimeout(viewportTimer);
+  viewportTimer = window.setTimeout(() => {
+    viewport.textContent = `#app{--client-width:${innerWidth}px;--client-height:${innerHeight}px}`;
+    layoutPanes();
+  }, 60);
+});
 document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], .overlay-bg, #settings-layer:not([hidden])")) return;
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "." || e.key === ">")) {
@@ -237,10 +253,10 @@ document.addEventListener("contextmenu", (e) => {
 });
 
 applyChrome();
-renderSidebar(); renderCenter(); renderRight(); initI18n();
+renderSidebar(); renderCenter(); renderRight(); initI18n(); initDesktopMenu();
 void boot().then(async () => {
   await recoverDrafts();
-  void loadComments(); void refreshVoice(); void loadCaps();
+  void loadComments(); void refreshVoice().then(offerSpeech); void loadCaps();
   void handleGithubRedirectOnBoot(); void refreshGithubStatus(); void refreshVaultData(); void refreshConnectors();
   applyChrome(); applyDensity(); renderSidebar(); renderCenter(); renderRight(); initialPanelLoad(); emit("composer");
 });

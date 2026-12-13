@@ -261,7 +261,6 @@
       "toggle-sb"
     ],
     "controls": [
-      "browser-pane.ts toggle-rp-expand",
       "main.ts close-panels",
       "main.ts toggle-rp",
       "main.ts toggle-sb",
@@ -625,10 +624,6 @@
     "requests": [
       "overlays.ts POST /api/threads/{}/runs"
     ]
-  },
-  "recover": {
-    "title": "Recover an interrupted task safely",
-    "check": "Simulate a crash mid-build, retain a second live owner and an old unowned run, move the branch and retry a previously recovered interruption. Only the abandoned eligible task may acquire one continuation."
   },
   "team": {
     "title": "Give helpers separate folders",
@@ -1142,24 +1137,31 @@
       "brw-back",
       "brw-forward",
       "brw-go",
-      "brw-home",
       "brw-popout",
       "brw-quick",
       "brw-reload",
       "brw-start",
-      "brw-stop"
+      "brw-stop",
+      "brw-new-tab",
+      "brw-select-tab",
+      "brw-close-tab",
+      "brw-copy-link",
+      "brw-save-frame"
     ],
     "controls": [
-      "browser-pane.ts ${brw.running ? \"brw-stop\" : \"brw-start\"}",
       "browser-pane.ts brw-back",
       "browser-pane.ts brw-forward",
       "browser-pane.ts brw-go",
-      "browser-pane.ts brw-home",
       "browser-pane.ts brw-popout",
       "browser-pane.ts brw-quick",
       "browser-pane.ts brw-reload",
       "browser-pane.ts brw-start",
-      "browser-pane.ts sets brw.running ? \"brw-stop\" : \"brw-start\""
+      "browser-pane.ts brw-select-tab",
+      "browser-pane.ts brw-close-tab",
+      "browser-pane.ts brw-new-tab",
+      "browser-pane.ts brw-stop",
+      "browser-pane.ts brw-copy-link",
+      "browser-pane.ts brw-save-frame"
     ],
     "events": [
       "browser-pane.ts canvas contextmenu",
@@ -1174,7 +1176,8 @@
       "browser-pane.ts on project-reset",
       "browser-pane.ts on rp",
       "browser-pane.ts on worktree-reset",
-      "browser-pane.ts urlInput keydown"
+      "browser-pane.ts urlInput keydown",
+      "browser-pane.ts document keydown"
     ],
     "callbacks": [
       "browser-pane.ts bws.onclose",
@@ -1185,7 +1188,8 @@
       "browser-pane.ts new ResizeObserver"
     ],
     "fields": [
-      "browser-pane.ts input id=\"brw-url\""
+      "browser-pane.ts input id=\"brw-url\"",
+      "browser-pane.ts creates a"
     ],
     "settings": [
       "browser.allowlist",
@@ -1207,7 +1211,8 @@
       "browser-pane.ts POST /api/browser/live/stop",
       "native.ts POST /api/system/open-external",
       "outputs.ts GET /api/browser/sessions",
-      "outputs.ts POST /api/browser/session"
+      "outputs.ts POST /api/browser/session",
+      "browser-pane.ts POST /api/browser/live/tabs"
     ],
     "endpoints": [
       "GET /api/browser/live/screenshot -> lib.rs:get_browser_live_screenshot",
@@ -1220,7 +1225,8 @@
       "POST /api/browser/live/start -> lib.rs:post_browser_live_start",
       "POST /api/browser/live/stop -> lib.rs:post_browser_live_stop",
       "POST /api/browser/session -> lib.rs:post_browser_session",
-      "POST /api/system/open-external -> lib.rs:post_system_open_external"
+      "POST /api/system/open-external -> lib.rs:post_system_open_external",
+      "POST /api/browser/live/tabs -> lib.rs:post_browser_tab"
     ]
   },
   "fill": {
@@ -3286,6 +3292,170 @@
     "check": "Open a long answer. Resize the center pane with Browser or Review visible. Check the current project, working copy, mode, model, permissions and context remain readable or discoverable by keyboard. Expand Browser, restore the center pane and confirm the same draft, selection, menus and run controls.",
     "callbacks": [
       "composer.ts new ResizeObserver"
+    ]
+  },
+  "desktop-menu": {
+    "title": "Use File, Edit, View and Help in the desktop",
+    "check": "In the real shell and a local fixture, open the menu without touching the clipboard or terminal. Navigate with F10, arrow keys and Escape. Preserve selection, draft, working copy and shortcuts. Check disabled actions, expanded tools, language, local help and guarded Quit.",
+    "controls": [
+      "overlays.ts close-modal"
+    ],
+    "events": [
+      "desktop-menu.ts window vc-desktop-command",
+      "desktop-menu.ts button pointerdown",
+      "desktop-menu.ts button click",
+      "desktop-menu.ts popup click",
+      "desktop-menu.ts document pointerdown",
+      "desktop-menu.ts document focusin",
+      "desktop-menu.ts window blur",
+      "desktop-menu.ts window resize",
+      "desktop-menu.ts window keydown",
+      "desktop-menu.ts on nav",
+      "desktop-menu.ts on rp",
+      "desktop-menu.ts on lang"
+    ],
+    "callbacks": [
+      "desktop-menu.ts new MutationObserver",
+      "desktop-menu.ts new ResizeObserver"
+    ],
+    "fields": [
+      "desktop-menu.ts creates button",
+      "desktop-menu.ts creates button",
+      "desktop-menu.ts button data-group=\"${g}\"",
+      "desktop-menu.ts button data-group=\"\"",
+      "desktop-menu.ts button data-command=\"${id}\""
+    ]
+  },
+  "messages": {
+    "title": "Manage individual saved messages",
+    "check": "React, remove, pin, read, stop, reply and restore. Check scope, history, partial speech, permissions and keyboard focus.",
+    "actions": [
+      "message-copy",
+      "message-reply",
+      "message-read",
+      "message-pin",
+      "message-restore",
+      "message-delete",
+      "message-remove",
+      "message-emoji",
+      "message-react",
+      "message-category",
+      "message-more",
+      "message-replies",
+      "message-jump"
+    ],
+    "controls": [
+      "message-actions.ts message-restore",
+      "message-actions.ts message-remove",
+      "message-actions.ts message-replies",
+      "message-actions.ts message-emoji",
+      "message-actions.ts message-category",
+      "message-actions.ts message-jump",
+      "message-actions.ts message-delete"
+    ],
+    "events": [
+      "message-actions.ts box cancel",
+      "message-actions.ts box click",
+      "message-actions.ts box keydown",
+      "message-actions.ts on reading",
+      "message-actions.ts $(\"input\",box)! input",
+      "message-actions.ts on nav",
+      "message-actions.ts on thread",
+      "message-actions.ts window resize",
+      "duet.ts on voice",
+      "duet.ts on thread",
+      "duet.ts window focus"
+    ],
+    "callbacks": [
+      "duet.ts source.onended"
+    ],
+    "fields": [
+      "message-actions.ts creates dialog",
+      "message-actions.ts input id=\"emoji-search\""
+    ],
+    "requests": [
+      "message-actions.ts PATCH /api/threads/{}/messages/{}",
+      "duet.ts POST /api/voice/prepare"
+    ],
+    "endpoints": [
+      "PATCH /api/threads/{id}/messages/{message_id} -> lib.rs:patch_chat_message"
+    ]
+  },
+  "local-setup": {
+    "title": "Set up local speech",
+    "check": "Start from a clean profile. Check provider status, consent, retry, pack selection and Later without writing before consent.",
+    "events": [
+      "voice-setup.ts box change",
+      "voice-setup.ts box cancel"
+    ],
+    "callbacks": [
+      "voice-setup.ts later.onclick",
+      "voice-setup.ts install.onclick"
+    ],
+    "fields": [
+      "voice-setup.ts creates dialog",
+      "voice-setup.ts input type=\"radio\"",
+      "voice-setup.ts button",
+      "voice-setup.ts button"
+    ],
+    "requests": [
+      "voice-setup.ts GET /api/voice/packs",
+      "voice-setup.ts POST /api/voice/packs"
+    ],
+    "endpoints": [
+      "POST /api/voice/prepare -> lib.rs:voice_packs::prepare"
+    ]
+  },
+  "archive": {
+    "title": "Restore an archived conversation",
+    "check": "Filter by working copy, restore and reopen. Check cancellation, delete and active work.",
+    "actions": [
+      "restore-chat"
+    ],
+    "controls": [
+      "settings-view.ts restore-chat",
+      "settings-view.ts ctx-delete"
+    ],
+    "events": [
+      "settings-view.ts on threads",
+      "settings-view.ts document input"
+    ],
+    "fields": [
+      "settings-view.ts input id=\"archive-filter\""
+    ]
+  },
+  "project-checks": {
+    "title": "Review changes and security",
+    "check": "Open each sidebar destination, check the active copy and review the coverage and findings of a local scan.",
+    "actions": [
+      "project-checks",
+      "scan-changes",
+      "check-file"
+    ],
+    "controls": [
+      "github.ts gh-open-settings",
+      "github.ts gh-open-external",
+      "project-checks.ts check-file",
+      "project-checks.ts project-checks",
+      "project-checks.ts scan-changes",
+      "sidebar.ts project-checks",
+      "sidebar.ts project-checks"
+    ],
+    "events": [
+      "project-checks.ts document input",
+      "project-checks.ts on event",
+      "project-checks.ts on rp"
+    ],
+    "fields": [
+      "github.ts input id=\"review-filter\""
+    ],
+    "requests": [
+      "project-checks.ts POST /api/projects/{}/checks",
+      "project-checks.ts GET /api/projects/{}/checks"
+    ],
+    "endpoints": [
+      "GET /api/projects/{id}/checks -> lib.rs:project_checks::list",
+      "POST /api/projects/{id}/checks -> lib.rs:project_checks::run"
     ]
   }
 }

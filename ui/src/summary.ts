@@ -86,7 +86,7 @@ function relevant(id?: string | null, project?: string | null, copy?: string | n
 function outputsHere() {
   return state.artifacts.filter(a => (!a.reviewCopy || a.worktree) && relevant(a.threadId, a.projectId, a.worktree));
 }
-function canCreate() {
+export function canCreate() {
   const t = activeThread();
   return t && !missingWorktree() && relevant(t.id, t.projectId, t.worktree);
 }

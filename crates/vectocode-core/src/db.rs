@@ -172,6 +172,14 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
             PRIMARY KEY (project_id, plugin_id)
         );
 
+        CREATE TABLE IF NOT EXISTS project_checks (
+            id INTEGER PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            worktree TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            report TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS project_check_scope ON project_checks(project_id,worktree,kind,id);
         CREATE TABLE IF NOT EXISTS threads (
             id TEXT PRIMARY KEY,
             project_id TEXT NOT NULL,

@@ -147,6 +147,7 @@ function quotaRow(p: PlanQuota | undefined, label: string, win: "week" | "5h", p
 
 export function renderSidebar(): void {
   const focused = root().contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+  const activeId = root().querySelector<HTMLElement>(".sb-item.active")?.dataset.threadItem;
   const scroll = root().querySelector(".sb-scroll")?.scrollTop ?? 0;
   const threads = visibleThreads();
   const autoPinned = (t: Thread) => (state.sb.autoPinNeedsOk && t.status === "waiting") || (state.sb.autoPinRunning && t.status === "running");
@@ -160,7 +161,7 @@ export function renderSidebar(): void {
   const ghOn = githubConnected();
   const attentionCount = attentionItems().length;
   const nav = (view: string, label: string, ic: string) =>
-    `<button class="sb-link ${state.view === view ? "on" : ""}" data-act="nav" data-view="${view}">${icon(ic, 14)}<span>${label}</span></button>`;
+    `<button class="sb-link ${state.view === view ? "on" : ""}" data-act="nav" data-view="${view}" title="${esc(translated(label))}">${icon(ic, 14)}<span>${label}</span></button>`;
   const ext = (tab: string, label: string) =>
     `<button class="sb-link ${state.view === "extensions" && state.extTab === tab ? "on" : ""}" data-act="open-ext" data-tab="${tab}"><span>${label}</span></button>`;
   root().innerHTML = `
@@ -191,12 +192,18 @@ export function renderSidebar(): void {
         <span>Workspace</span>${icon("chev", 11, "sb-fold-chev")}
       </button>
       <div class="sb-nav" aria-label="Workspace views">
+        <div class="sb-checks">
+        <button class="sb-link" data-act="project-checks" data-check="review">${icon("branch",15)}<span>Code Review</span></button>
+        <button class="sb-link" data-act="project-checks" data-check="security">${icon("shield",15)}<span>Security</span></button>
+        </div>
+        <div class="sb-utilities">
         ${nav("schedules", "Schedules", "clock")}
-        <button class="sb-link ${state.view === "extensions" ? "on" : ""}" data-act="toggle-ext" aria-expanded="${extOpen}">${icon("grid", 14)}<span>Extensions</span><span class="sub">${icon("chev", 11, "sb-ext-chev")}</span></button>
-        <div class="sb-ext ${extOpen ? "open" : ""}">${ext("access", "Model access")}${ext("mcp", "Extra Tools")}${ext("plugins", "Plugins")}${ext("skills", "Playbooks")}${ext("rules", "House Rules")}</div>
+        <button class="sb-link ${state.view === "extensions" ? "on" : ""}" data-act="toggle-ext" title="${esc(translated("Extensions"))}" aria-expanded="${extOpen}">${icon("grid", 14)}<span>Extensions</span><span class="sub">${icon("chev", 11, "sb-ext-chev")}</span></button>
         <button class="sb-link" data-act="open-set-sec" data-sec="providers" title="${esc(translated("View inference and plan usage"))}">${icon("chart", 16)}<span>Usage</span></button>
-        <button class="sb-link ${state.view === "settings" && state.settingsSection === "connectors" ? "on" : ""}" data-act="open-set-sec" data-sec="connectors">${icon("plug", 14)}<span>Connectors</span></button>
+        <button class="sb-link ${state.view === "settings" && state.settingsSection === "connectors" ? "on" : ""}" data-act="open-set-sec" data-sec="connectors" title="${esc(translated("Connectors"))}">${icon("plug", 14)}<span>Connectors</span></button>
         <button class="sb-link ${state.view === "settings" && state.settingsSection === "github" ? "on" : ""}" data-act="open-set-sec" data-sec="github" title="${ghOn ? "GitHub connected" : "Connect GitHub"}">${icon("github", 14)}<span>GitHub</span><span class="dot6 ${ghOn ? "green" : "dim"}" style="margin-left:auto" aria-hidden="true"></span></button>
+        </div>
+        <div class="sb-ext ${extOpen ? "open" : ""}">${ext("access", "Model access")}${ext("mcp", "Extra Tools")}${ext("plugins", "Plugins")}${ext("skills", "Playbooks")}${ext("rules", "House Rules")}</div>
       </div>
     </div>
     ${(() => {
@@ -214,6 +221,13 @@ export function renderSidebar(): void {
     })()}
     <div class="sb-foot"><button class="set-btn ${state.view === "settings" ? "on" : ""}" data-act="nav" data-view="settings">${icon("gear", 14)}<span>Settings</span></button></div>`;
   root().querySelector(".sb-scroll")?.scrollTo({ top: scroll });
+  const active = root().querySelector<HTMLElement>(".sb-item.active");
+  if (active && active.dataset.threadItem !== activeId) {
+    const list = root().querySelector<HTMLElement>(".sb-scroll")!;
+    const row = active.getBoundingClientRect(), bounds = list.getBoundingClientRect();
+    if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom + 6;
+    else if (row.top < bounds.top) list.scrollTop += row.top - bounds.top - 6;
+  }
   if (focused?.dataset.act) {
     const replacement = Array.from(root().querySelectorAll("button")).find((button) =>
       Object.entries(focused.dataset).every(([name, value]) => button.dataset[name] === value));

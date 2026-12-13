@@ -28,7 +28,7 @@ type SState = "idle" | "listening" | "thinking" | "speaking" | "interrupted";
 export interface VoiceConfig {
   enabled: boolean; provider: Provider; duplex: boolean; speaker: string; speed: number;
   localWhisperUrl: string; localPiperUrl: string; keychainConfigured: Record<string, boolean>;
-  localVoiceSource?: "built_in" | "http"; localTtsEngine?: "piper" | "kokoro";
+  localVoiceSource?: "built_in" | "http"; localTtsEngine?: "piper" | "kokoro" | "kitten"; localKittenReady?: boolean;
   localKokoroUrl?: string; localKokoroSpeaker?: string; localPackSpeaker?: string; localPiperSpeaker?: string;
   localWhisperReady?: boolean; localKokoroReady?: boolean; localPiperReady?: boolean;
   localOnlyDictation?: boolean; readRepliesAfterDictation?: boolean;
@@ -57,7 +57,7 @@ interface Result {
   steered?: boolean;
 }
 
-export const PROVIDERS: [Provider, string][] = [["gemini_live", "Gemini 4 Live"], ["openai_realtime", "OpenAI Realtime"], ["xai_realtime", "xAI Realtime"], ["local_whisper_piper", "$0 Local Whisper + Piper"]];
+export const PROVIDERS: [Provider, string][] = [["gemini_live", "Gemini 4 Live"], ["openai_realtime", "OpenAI Realtime"], ["xai_realtime", "xAI Realtime"], ["local_whisper_piper", "Local Whisper"]];
 const SPEAKERS: Record<Provider, string[]> = {
   gemini_live: ["Kore", "Puck", "Charon", "Aoede", "Fenrir", "Sulafat", "Zephyr", "Leda", "Orus", "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Autonoe", "Callirrhoe", "Despina", "Enceladus", "Erinome", "Gacrux", "Iapetus", "Laomedeia", "Pulcherrima", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Umbriel", "Vindemiatrix", "Zubenelgenubi"],
   openai_realtime: ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"],
@@ -151,6 +151,7 @@ function stopCallTimer(): number {
 
 const sstate = (): SState => voice.status?.state.sessionState ?? "idle";
 const active = () => !!voice.status?.state.active;
+export const canSetupVoice = () => !!voice.status && !active() && !starting && !stopping;
 const cfg = (): VoiceConfig | null => voice.status?.config ?? null;
 const dock = () => document.getElementById("voice-dock");
 // Keep a reference when the center is rebuilt or the Settings dialog closes.
@@ -209,7 +210,7 @@ function alignVoiceFilterToSpeaker(cat: VoiceCatalog, speaker: string): void {
 }
 
 export async function refreshVoiceCatalog(providerOverride?: Provider, force = false): Promise<void> {
-  const p = providerOverride ?? cfg()?.provider ?? "gemini_live";
+  const p = providerOverride ?? cfg()?.provider ?? "local_whisper_piper";
   const hasKey = !!cfg()?.keychainConfigured?.[p];
   if (
     !force &&
@@ -374,10 +375,16 @@ function setLocalState(s: SState): void {
 
 function bridgeInfo(): VoiceBridge {
   if (voice.status?.bridge) return voice.status.bridge;
-  const p = cfg()?.provider ?? "gemini_live";
+  const p = cfg()?.provider ?? "local_whisper_piper";
   const ready = !!cfg()?.keychainConfigured?.[p];
+  if (p === "local_whisper_piper") {
+    const c = cfg();
+    const transport = !c || c.localVoiceSource === "built_in" ? `local_whisper_${c?.localTtsEngine ?? "kokoro"}_pack`
+      : localEngine(c) === "Kokoro" ? "local_whisper_kokoro_http" : "local_whisper_piper_http";
+    return { transport, ready, sampleRate: 24000, detail: ready ? "Local voice" : "Check local speech in Settings." };
+  }
   if (!ready) return { transport: "browser_fallback", ready: true, sampleRate: 24000, detail: "Browser speech active" };
-  const map: Record<string, string> = { gemini_live: "gemini_live_ws", openai_realtime: "openai_realtime_ws", xai_realtime: "xai_realtime_ws", local_whisper_piper: "local_whisper_piper_http" };
+  const map: Record<string, string> = { gemini_live: "gemini_live_ws", openai_realtime: "openai_realtime_ws", xai_realtime: "xai_realtime_ws" };
   return { transport: map[p] ?? "browser_fallback", ready: true, sampleRate: 24000, detail: "Ready for 24 kHz PCM streaming" };
 }
 function isRealtimeTransport(): boolean {
@@ -1948,11 +1955,13 @@ function catalogVoicesFor(c: VoiceConfig): VoiceOption[] {
   if (voiceCatalog && voiceCatalog.provider === c.provider && voiceCatalog.voices.length) {
     return voiceCatalog.voices;
   }
-  return SPEAKERS[c.provider].map((id) => ({
+  const fallback = c.provider === "local_whisper_piper" && (c.localVoiceSource==="built_in" || localEngine(c) === "Kokoro")
+    ? [localSpeaker(c)] : SPEAKERS[c.provider];
+  return fallback.map((id) => ({
     id,
     name: id,
     gender: "",
-    languageCode: id.startsWith("es_") ? "es-ES" : "en-US",
+    languageCode: id.startsWith("es_MX") ? "es-MX" : id.startsWith("es_") ? "es-ES" : "en-US",
     accent: "",
     style: "",
     classic: true,

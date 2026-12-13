@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod workbench_menu;
+
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Component, Path, PathBuf};
@@ -113,11 +115,10 @@ fn extract_embedded_ui_dist<R: Runtime>(
             .unwrap_or(true);
         if needs_write {
             let tmp = dest.with_extension(format!("tmp.{}", std::process::id()));
-            if std::fs::write(&tmp, bytes.as_ref()).is_ok() {
-                if std::fs::rename(&tmp, &dest).is_err() {
-                    let _ = std::fs::write(&dest, bytes.as_ref());
-                    let _ = std::fs::remove_file(&tmp);
-                }
+            if std::fs::write(&tmp, bytes.as_ref()).is_ok() && std::fs::rename(&tmp, &dest).is_err()
+            {
+                let _ = std::fs::write(&dest, bytes.as_ref());
+                let _ = std::fs::remove_file(&tmp);
             }
         }
     }
@@ -355,10 +356,7 @@ fn focus_from_marker(data_dir: &Path) -> bool {
         return false;
     };
     let head = String::from_utf8_lossy(&resp[..n]);
-    if head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200") {
-        return true;
-    }
-    false
+    head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
 }
 
 fn new_instance_token() -> String {
@@ -390,7 +388,9 @@ fn build_main_window<R: Runtime>(
     let primary = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(startup_url.clone()))
         .title("VectoCode")
         .inner_size(1400.0, 880.0)
-        .min_inner_size(960.0, 620.0)
+        .min_inner_size(480.0, 360.0)
+        .decorations(true)
+        .maximizable(true)
         .resizable(true)
         .visible(true)
         .focused(true)
@@ -415,7 +415,9 @@ fn build_main_window<R: Runtime>(
             )
             .title("VectoCode")
             .inner_size(1400.0, 880.0)
-            .min_inner_size(960.0, 620.0)
+            .min_inner_size(480.0, 360.0)
+            .decorations(true)
+            .maximizable(true)
             .resizable(true)
             .visible(true)
             .focused(true)
@@ -607,10 +609,12 @@ fn main() {
             state: server_state.clone(),
             data_dir: data_dir.clone(),
         })
-        .invoke_handler(tauri::generate_handler![get_server_url, pick_project_folder])
+        .invoke_handler(tauri::generate_handler![get_server_url, pick_project_folder, workbench_menu::request_desktop_quit])
         .setup(move |app| {
             let window = build_main_window(app, &startup_url, &data_dir_for_setup)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+                .map_err(std::io::Error::other)?;
+            #[cfg(target_os = "macos")]
+            workbench_menu::install(&window)?;
             present_window(&window);
             if let Some(work) = last_interruption(&data_dir_for_setup) {
                 let path = exit_receipt(&data_dir_for_setup);
@@ -624,6 +628,13 @@ fn main() {
             }
             let main_label = window.label().to_string();
 
+            let consent_handle=app.handle().clone();
+            let _=server_state.computer_consent.set(Arc::new(move |detail,reply|{
+                consent_handle.dialog().message(format!("{detail}\n\nAllow this action once? Check the active window before allowing input. This request expires in 45 seconds."))
+                    .title("VectoCode · Computer access")
+                    .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom("Allow once".into(),"Deny".into()))
+                    .show(move |yes|{let _=reply.send(yes);});
+            }));
             let mut focus_rx = server_state.desktop_focus_tx.subscribe();
             let focus_handle = app.handle().clone();
             let focus_label = main_label.clone();

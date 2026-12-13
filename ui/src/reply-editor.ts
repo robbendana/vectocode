@@ -310,6 +310,18 @@ function keyboard(e: KeyboardEvent) {
   if (pop && !pop.el.style.visibility) { e.preventDefault(); edit(pop); }
 }
 
+export function replyToMessage(host: HTMLElement) {
+  const sel = window.getSelection();
+  if (!sel || !host.isConnected || modal() || pop?.pending) return;
+  dismiss(true);
+  const range = document.createRange();
+  range.selectNodeContents(host);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  capture();
+  if (pop && pop.host === host) edit(pop);
+}
+
 export function initReplyEditor() {
   acts["reply-open"] = () => { if (pop) edit(pop); };
   acts["reply-mic"] = () => { if (pop) dictate(pop); };

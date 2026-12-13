@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-workbench-quit"
+description = "Request guarded quit from the active workbench."
+commands.allow = ["request_desktop_quit"]

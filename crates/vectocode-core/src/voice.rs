@@ -120,9 +120,9 @@ impl Default for PersistedVoiceConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            provider: "gemini_live".to_string(),
+            provider: "local_whisper_piper".to_string(),
             duplex: true,
-            speaker: "Kore".to_string(),
+            speaker: "af_heart".to_string(),
             speed: 1.0,
             local_whisper_url: "http://127.0.0.1:8178".to_string(),
             local_piper_url: "http://127.0.0.1:5000".to_string(),
@@ -159,6 +159,7 @@ pub struct VoiceConfigView {
     pub local_whisper_ready: bool,
     pub local_piper_ready: bool,
     pub local_kokoro_ready: bool,
+    pub local_kitten_ready: bool,
     pub keychain_configured: KeychainVoiceFlags,
 }
 
@@ -713,7 +714,11 @@ impl VoiceEngine {
             }
             "local_whisper_piper" => {
                 let transport = if cfg.built_in() {
-                    "local_whisper_kokoro_pack"
+                    match cfg.local_tts_engine.as_str() {
+                        "kitten" => "local_whisper_kitten_pack",
+                        "piper" => "local_whisper_piper_pack",
+                        _ => "local_whisper_kokoro_pack",
+                    }
                 } else if cfg.kokoro() {
                     "local_whisper_kokoro_http"
                 } else {
@@ -724,10 +729,7 @@ impl VoiceEngine {
                     ready: flags.local_whisper_piper,
                     sample_rate: 24_000,
                     detail: if flags.local_whisper_piper {
-                        format!(
-                            "Local Whisper and {} selected.",
-                            if cfg.kokoro() { "Kokoro" } else { "Piper" }
-                        )
+                        format!("Local Whisper and {} selected.", cfg.engine_label())
                     } else {
                         "Local speech is unavailable. Check the selected input and output in Voice settings.".into()
                     },
@@ -935,7 +937,9 @@ impl VoiceEngine {
                     languages: vec!["en-US".into()],
                 }
             }
-            _ if self.load_config(db).kokoro() => local::catalog(&self.load_config(db), provider),
+            _ if self.load_config(db).built_in() || self.load_config(db).kokoro() => {
+                local::catalog(&self.load_config(db), provider)
+            }
             _ => {
                 let installed = std::env::var("PIPER_VOICE_MODEL")
                     .ok()
@@ -1028,7 +1032,7 @@ impl VoiceEngine {
                     "Unknown voice provider '{provider}'. Expected gemini_live, openai_realtime, xai_realtime, or local_whisper_piper."
                 )));
             }
-            cfg.provider = norm;
+            cfg.select_provider(norm);
         }
         if let Some(duplex) = patch.duplex {
             cfg.duplex = duplex;
@@ -1175,7 +1179,7 @@ impl VoiceEngine {
                     "Unknown voice provider '{p}'."
                 )));
             }
-            cfg.provider = norm;
+            cfg.select_provider(norm);
         }
 
         if cfg.provider == "local_whisper_piper" {
@@ -1441,7 +1445,10 @@ impl VoiceEngine {
                                 (Some("built_in" | "http"), Some("kokoro")) => {
                                     "Local Whisper + Kokoro"
                                 }
-                                (Some("http"), Some("piper")) => "Local Whisper + Piper",
+                                (Some("http" | "built_in"), Some("piper")) => {
+                                    "Local Whisper + Piper"
+                                }
+                                (Some("built_in"), Some("kitten")) => "Local Whisper + Kitten",
                                 _ => "Local Whisper",
                             };
                     }
@@ -3994,36 +4001,45 @@ mod tests {
         let vault = SecretVault::new(dir.clone(), true);
         let engine = VoiceEngine::new();
         let mut saved = Vec::new();
-        for (provider, source, tts, legacy, label) in [
+        for (provider, source, tts, event_override, label) in [
             (
                 "local_whisper_piper",
                 "built_in",
                 "kokoro",
-                false,
+                None,
                 "Local Whisper + Kokoro",
             ),
             (
                 "local_whisper_piper",
                 "http",
                 "kokoro",
-                false,
+                None,
                 "Local Whisper + Kokoro",
             ),
             (
                 "local_whisper_piper",
                 "http",
                 "piper",
-                false,
+                None,
                 "Local Whisper + Piper",
             ),
             (
                 "local_whisper_piper",
                 "http",
                 "piper",
-                true,
+                Some(json!({"provider":"local_whisper_piper","duplex":true})),
                 "Local Whisper",
             ),
-            ("gemini_live", "http", "piper", false, "Gemini Live"),
+            (
+                "local_whisper_piper",
+                "http",
+                "kokoro",
+                Some(
+                    json!({"provider":"local_whisper_piper","localVoiceSource":"http","localTtsEngine":"unknown"}),
+                ),
+                "Local Whisper",
+            ),
+            ("gemini_live", "http", "piper", None, "Gemini Live"),
         ] {
             // Deliberately reuse the same speaker name for both local engines.
             engine
@@ -4051,9 +4067,8 @@ mod tests {
                 .state
                 .session_id
                 .unwrap();
-            if legacy {
+            if let Some(old) = event_override {
                 db.with(|c| {
-                    let old = json!({ "provider":provider, "duplex":true });
                     c.execute("UPDATE voice_events SET payload_json = ?1 WHERE session_id = ?2 AND kind = 'session_started'",
                         params![old.to_string(), sid])?;
                     Ok(())

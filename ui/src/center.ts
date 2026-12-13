@@ -1,3 +1,4 @@
+import { initMessageActions, messageRow, deletedRow } from "./message-actions";
 import { initSummary, summaryButton } from "./summary";
 import { showDetailedSteps } from "./appearance";
 import { esc, icon, markSvg } from "./dom";
@@ -261,10 +262,22 @@ export function renderThread(): void {
   const placed = new Set<string>();
   const nodes: Node[] = [];
   const authored = new Set(state.messages);
+  const replies = new Map<string, Message[]>();
+  for (const msg of state.messages) {
+    const id = msg.meta?.replyTo?.messageId;
+    if (id && (!msg.threadId || msg.threadId === state.threadId)) {
+      if (!replies.has(id)) replies.set(id, []);
+      replies.get(id)!.push(msg);
+    }
+  }
   for (const m of all) {
     const before = runs.filter((r) => !placed.has(r.id) && (r.finalMessageId === m.id ||
       (m.kind === "voice_turn" && Date.parse(r.startedAt ?? "") <= Date.parse(m.createdAt ?? ""))));
     for (const r of before) { placed.add(r.id); nodes.push(runCardEl(existingCards.get(r.id), r, r.id === primaryId)); }
+    if (m.kind === "deleted" && authored.has(m)) {
+      nodes.push(deletedRow(m));
+      continue;
+    }
     const parts = htmlNodes(msgHtml(m));
     // Bind only saved author messages, never a live delta, tool trace, voice
     // transcript or locally optimistic post that lacks a stable message ID.
@@ -272,7 +285,8 @@ export function renderThread(): void {
         && (m.role === "assistant" || m.role === "user") && (m.kind === "chat" || m.kind === "plan")) {
       const row = parts.find(n => n instanceof HTMLElement) as HTMLElement | undefined;
       const text = row?.matches(".lead-text") ? row : row?.querySelector<HTMLElement>(".user-bubble");
-      if (text) {
+      if (row && text) {
+        parts[parts.indexOf(row)] = messageRow(m, row, replies.get(m.id) ?? []);
         text.dataset.replySource = m.id;
         text.tabIndex = 0;
         text.translate = false;
@@ -434,6 +448,7 @@ export function renderCenter(): void {
 }
 
 export function initCenter(): void {
+  initMessageActions();
   const comp = buildComposer();
   void comp;
   on("nav", renderCenter);
@@ -495,7 +510,9 @@ export function initCenter(): void {
   acts["toggle-worker"] = (b) => { const w = b.closest(".worker-line")!; const o = w.classList.toggle("open"); b.setAttribute("aria-expanded", String(o)); };
   acts["toggle-run"] = (b) => {
     const id = b.dataset.id!; const card = b.closest<HTMLElement>(".live-run-card");
-    const open = !(state.runExpanded[id] ?? card?.classList.contains("open"));
+    // A completion event can change the stored default while the refreshed
+    // transcript is in flight. Toggle the state the user can see.
+    const open = b.getAttribute("aria-expanded") !== "true";
     state.runExpanded[id] = open;
     card?.classList.toggle("open", open);
     b.setAttribute("aria-expanded", String(open));

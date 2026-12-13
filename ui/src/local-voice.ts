@@ -1,22 +1,23 @@
 import { acts } from "./actions";
 import { ApiError, get, post } from "./api";
 import { esc } from "./dom";
+import { getLang } from "./i18n";
 import { confirmBox } from "./overlays";
 import { emit, state } from "./state";
 import { isDictating } from "./mic";
 import type { VoiceConfig } from "./voice";
 
-type Name = "whisper" | "kokoro";
+export type Name = "whisper" | "kokoro" | "kitten" | "piper";
 type Pack = { installed: boolean; ready: boolean; detail: string; license?: string; downloadBytes?: number; requires?: string };
-type Packs = Record<Name,Pack> & { voices?: { id:string; label:string; language:string }[] };
+export type Packs = Record<Name,Pack> & { needsSetup?: boolean; voices?: { id:string; label:string; language:string }[] };
 let packs: Packs | null = null;
 let message = "";
 let reporting: Name | undefined;
 let busy = "";
 let requested = 0;
-const label = (name: Name) => name === "whisper" ? "Whisper" : "Kokoro";
+const label = (name: Name) => name[0].toUpperCase()+name.slice(1);
 export const localEngine = (c: VoiceConfig) =>
-  c.localVoiceSource === "built_in" || c.localTtsEngine === "kokoro" ? "Kokoro" : "Piper";
+  label(c.localTtsEngine ?? (c.localVoiceSource==="built_in" ? "kokoro":"piper"));
 export const localSpeaker = (c: VoiceConfig) =>
   c.localVoiceSource === "built_in" ? (c.localPackSpeaker || "af_heart") :
   localEngine(c) === "Kokoro" ? (c.localKokoroSpeaker || "af_heart") : (c.localPiperSpeaker || "en_US-lessac-medium");
@@ -30,10 +31,14 @@ export async function refreshLocalPacks(): Promise<void> {
   if (state.view === "settings") emit("settings");
 }
 
+export function transferSize(bytes:number) {
+  return Math.ceil(bytes/1e6)+" MB ("+Math.ceil(bytes/1000).toLocaleString()+" KB) · about "+Math.ceil(bytes*8/1e7)+" s at 10 Mbps, plus verification";
+}
+
 function packHtml(name: Name, locked: boolean): string {
   const pack = packs?.[name];
   const title = label(name);
-  const size = pack?.downloadBytes ? Math.ceil(pack.downloadBytes / 1_000_000) + " MB" : "";
+  const size = pack?.downloadBytes ? transferSize(pack.downloadBytes) : "";
   const description = `sv-pack-${name}-state${reporting === name ? " sv-pack-status" : ""}`;
   const action = (action: string, text: string) =>
     `<button type="button" class="btn-sec btn-sm" data-act="voice-pack" data-pack="${name}" data-action="${action}" aria-label="${text} ${title}" aria-describedby="${description}" ${locked ? "disabled" : ""}>${text}</button>`;
@@ -51,7 +56,9 @@ function localOutput(c: VoiceConfig, locked: boolean): string {
   const kokoro = localEngine(c) === "Kokoro";
   const field = c.localVoiceSource === "built_in" ? "localPackSpeaker" : kokoro ? "localKokoroSpeaker" : "localPiperSpeaker";
   const speaker = localSpeaker(c);
-  const choices = kokoro && c.localVoiceSource === "built_in" && packs?.voices;
+  const choices = c.localVoiceSource==="built_in" && (kokoro ? packs?.voices : c.localTtsEngine==="kitten" ?
+    Array.from({length:8},(_,i)=>({id:"kitten_"+(i+1),label:"Kitten "+(i+1),language:"English"})) :
+    [{id:"es_MX-claude-high",label:"Claude",language:"Spanish (Mexico)"}]);
   const ctrl = choices && choices.length ? `<select class="field" data-vcfg="${field}" ${locked ? "disabled" : ""}>
     ${choices.some(v => v.id === speaker) ? "" : `<option value="${esc(speaker)}">${esc(speaker)}</option>`}
     ${choices.map(v => `<option value="${esc(v.id)}" ${v.id === speaker ? "selected" : ""}>${esc(v.label || v.id)}${v.language ? " · " + esc(v.language) : ""}</option>`).join("")}
@@ -65,7 +72,7 @@ export function localVoiceHtml(c: VoiceConfig, active: boolean): string {
   const locked = state.demo || active || !!busy;
   const off = locked ? "disabled" : "";
   const engine = localEngine(c);
-  const stt = c.localWhisperReady, tts = engine === "Kokoro" ? c.localKokoroReady : c.localPiperReady;
+  const stt = c.localWhisperReady, tts = engine === "Kokoro" ? c.localKokoroReady : engine==="Kitten" ? c.localKittenReady : c.localPiperReady;
   const localOnly = local || c.localOnlyDictation !== false;
   const needsVoice = local || c.readRepliesAfterDictation;
   const unavailable = [localOnly && stt === false && "Whisper", needsVoice && tts === false && engine].filter(Boolean).join(" and ");
@@ -84,19 +91,23 @@ export function localVoiceHtml(c: VoiceConfig, active: boolean): string {
       <summary>Local speech · ${unavailable ? "Set up " + unavailable : "No API key needed"}</summary>
       <div class="sv-check">
         <p>${note}</p>
+        <p>${getLang() === "es"
+          ? "Whisper admite dictado en español e inglés. Kokoro y Kitten leen en inglés. Para español elige el paquete Piper de México o Local servers → Piper."
+          : "Whisper supports English and Spanish dictation. The Kokoro pack reads in English. Kitten also reads English. For Spanish choose the Piper pack (Mexico) or Local servers → Piper."}</p>
         <div class="sv-addresses">
           <label>Speech source<select class="field" data-vcfg="localVoiceSource" ${off}>
             <option value="built_in" ${builtIn ? "selected" : ""}>Local packs</option>
             <option value="http" ${!builtIn ? "selected" : ""}>Local servers</option>
           </select></label>
-          ${!builtIn ? `<label>Speech output<select class="field" data-vcfg="localTtsEngine" ${off}>
+          <label>Speech output<select class="field" data-vcfg="localTtsEngine" ${off}>
             <option value="kokoro" ${engine === "Kokoro" ? "selected" : ""}>Kokoro</option>
+            ${builtIn ? `<option value="kitten" ${engine==="Kitten"?"selected":""}>Kitten</option>` : ""}
             <option value="piper" ${engine === "Piper" ? "selected" : ""}>Piper</option>
-          </select></label>` : ""}
+          </select></label>
           ${localOutput(c, locked)}
         </div>
         ${builtIn ? `<p>Install once to use speech offline. Only Install downloads files. Verify checks the installed files.</p>
-          ${packHtml("whisper", locked)}${packHtml("kokoro", locked)}` :
+          ${packHtml("whisper", locked)}${packHtml(c.localTtsEngine ?? "kokoro", locked)}` :
           `<div class="sv-addresses">${[["localWhisperUrl","Whisper",c.localWhisperUrl],
             engine === "Kokoro" ? ["localKokoroUrl","Kokoro",c.localKokoroUrl || "http://127.0.0.1:8880"] :
             ["localPiperUrl","Piper",c.localPiperUrl]].map(([key,title,value]) =>
@@ -121,12 +132,12 @@ export function initLocalVoice(config: () => VoiceConfig | null, save: (patch: R
   };
   acts["voice-pack"] = async button => {
     const name = button.dataset.pack, action = button.dataset.action;
-    if (name !== "whisper" && name !== "kokoro" || !action || !["install","verify","remove"].includes(action)) return;
+    if (name !== "whisper" && name !== "kokoro" && name!=="kitten" && name!=="piper" || !action || !["install","verify","remove"].includes(action)) return;
     const pack = packs?.[name];
     if (!pack || state.demo || active() || busy) return;
     if (isDictating()) { reporting = name; message = "Finish dictation before changing speech packs."; emit("settings"); return; }
     if (action === "install") {
-      const size = pack.downloadBytes ? " up to " + Math.ceil(pack.downloadBytes / 1_000_000) + " MB of" : "";
+      const size = pack.downloadBytes ? " up to " + transferSize(pack.downloadBytes) + " for" : "";
       const note = ["Download" + size + " model and runtime files to this computer.", pack.license, pack.requires].filter(Boolean).join(" ");
       if (pack.installed || !await confirmBox("Install " + label(name) + "?", note, "Install")) return;
     } else if (action === "remove") {

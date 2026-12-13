@@ -360,6 +360,7 @@ def run(home, url, options):
         if rendered:
             open_item(rendered[-1])
             expect(p.locator(".rb-asset")).to_be_visible()
+            expect(p.locator(".rb-pager .rb-kind")).to_have_text("View only")
             p.locator("#rb-page").fill("31")
             p.locator("#rb-page").press("Enter")
             p.locator("#rb-page").blur()

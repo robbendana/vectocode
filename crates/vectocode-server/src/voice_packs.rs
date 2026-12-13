@@ -1,4 +1,4 @@
-//! Explicit desktop-only management of the two built-in speech engines.
+//! Explicit desktop-only management of the built-in speech engines.
 use super::*;
 use vectocode_core::voice::packs;
 
@@ -35,7 +35,11 @@ fn desktop_request(headers: &HeaderMap) -> bool {
 }
 
 pub(super) async fn status(State(state): State<Arc<AppState>>) -> ApiResult {
-    Ok(Json(packs::status(&state.db.data_dir)))
+    let mut result = packs::status(&state.db.data_dir);
+    let fresh=state.db.with(|c|Ok(c.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM voice_config) AND NOT EXISTS(SELECT 1 FROM threads)",[],|r|r.get::<_,bool>(0))?)).unwrap_or(false);
+    result["needsSetup"] = json!(fresh);
+    Ok(Json(result))
 }
 
 pub(super) async fn manage(
@@ -53,6 +57,20 @@ pub(super) async fn manage(
         .await
         .map(Json)
         .map_err(|reason| ApiError::bad_request("voice_pack", reason))
+}
+
+pub(super) async fn prepare(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let cfg = state.voice.load_config(&state.db);
+    if !desktop_request(&headers) || !cfg.built_in() || state.voice.desktop_call_active() {
+        return Err(ApiError::forbidden(
+            "voice_pack_local_only",
+            "Select an installed local voice first.",
+        ));
+    }
+    packs::prepare(&state.db.data_dir, &cfg.local_tts_engine)
+        .await
+        .map_err(|e| ApiError::service_unavailable("local_speaker", e))?;
+    Ok(Json(json!({"ready":true})))
 }
 
 #[cfg(test)]

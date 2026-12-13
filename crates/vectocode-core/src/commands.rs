@@ -1648,7 +1648,8 @@ pub async fn execute_command_with_shell_consent(
             })
         }
         "/doctor" => {
-            let report = run_doctor(ctx.vault, &resolved, ctx.project_root);
+            let report = run_doctor(ctx.vault, &resolved, ctx.project_root)
+                .with_voice_packs(&ctx.db.data_dir);
             let passed = report.checks.iter().filter(|c| c.status == "pass").count();
             let results = report
                 .checks

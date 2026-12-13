@@ -6,6 +6,7 @@ export const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: Parent
 export const $$ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => Array.from(root.querySelectorAll<T>(sel));
 
 const P: Record<string, string> = {
+  react: "M21 12a9 9 0 1 1-9-9M8 14a4.5 4.5 0 0 0 8 0M9 9h.1M15 9h.1M19 2v6M16 5h6",
   quick: "M14 2 4 13h7l-1 9 10-12h-7z",
   flow: "M3 4h7v6H3zM14 14h7v6h-7zM10 7h5a3 3 0 0 1 3 3v4",
   orchestrate: "M9 3h6v5H9zM12 8v4m-7 3v-3h14v3M2 15h6v6H2zM16 15h6v6h-6z",

@@ -290,12 +290,13 @@ async function main() {
     assert.equal(thrRes.status, 201);
     const { thread } = await thrRes.json();
 
-    await fetch(`${baseUrl}/api/threads/${thread.id}/messages`, {
+    const messageResponse = await fetch(`${baseUrl}/api/threads/${thread.id}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: "Inspect layout and verify tabs" }),
     });
 
+    assert.ok(messageResponse.ok, "Message setup failed " + messageResponse.status);
     await fetch(`${baseUrl}/api/artifacts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -458,17 +459,19 @@ async function main() {
           const urlInput = document.querySelector('#brw-url');
           const canvas = document.querySelector('#brw-canvas, [data-testid="browser-pane"] canvas');
           const inspectBtn = pane
-            ? Array.from(pane.querySelectorAll('button')).find((b) => /inspect pc/i.test(b.textContent || ''))
+            ? pane.querySelector('.brw-options [data-testid="brw-inspect-pc"]')
             : null;
           return {
             hasPane: !!pane,
             hasUrl: !!urlInput,
             hasCanvas: !!canvas,
-            hasInspectBtn: !!inspectBtn,
+            hasInspectBtn: /screen snapshot/i.test(inspectBtn?.textContent || '') &&
+              /whole monitor/i.test(inspectBtn?.textContent || ''),
+            hasNewTab: !!pane?.querySelector('[data-act="brw-new-tab"]'),
           };
         })()`);
         assert.ok(
-          browserAudit.hasPane && browserAudit.hasUrl && browserAudit.hasCanvas && browserAudit.hasInspectBtn,
+          browserAudit.hasPane && browserAudit.hasUrl && browserAudit.hasCanvas && browserAudit.hasInspectBtn && browserAudit.hasNewTab,
           `Browser tab incomplete: ${JSON.stringify(browserAudit)}`
         );
 
@@ -786,13 +789,17 @@ async function main() {
     // --- Phase 2 Interactive Review Checks ---
     logStep("Running Phase 2 interactive review CDP checks...");
     // Navigate back to active thread in center column
-    await cdp.eval(`(() => {
-      const chatBtn = Array.from(document.querySelectorAll('button, [role="button"]')).find(
-        (el) => (el.textContent || '').includes('Phase 1 Review')
-      );
-      if (chatBtn) chatBtn.click();
+    const chatReady = await cdp.eval(`(async () => {
+      const chatBtn = document.querySelector('#sidebar [data-act="open-thread"][data-id="${thread.id}"]');
+      if (!chatBtn) return "missing chat";
+      chatBtn.click();
+      for (let i=0; i<80; i++) {
+        if (document.querySelector('#thread-col .lead-text')?.innerText.trim().length >= 8) return "ready";
+        await new Promise(resolve => setTimeout(resolve,100));
+      }
+      return document.querySelector("#thread-col")?.innerText?.slice(0,120) || "no messages";
     })()`);
-    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(chatReady,"ready","Opening stored chat failed · " + chatReady);
 
     // 1) Highlight-to-reply popover in center thread
     const highlightState = await cdp.eval(`(() => {
@@ -1301,9 +1308,13 @@ async function main() {
         if (card && toggle && !previous.has(card.dataset.runId) &&
             card.querySelector('[data-testid="live-tool-row"]')) {
           if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
-          const initialText = card.innerText;
+          await new Promise(r => requestAnimationFrame(r));
+          if (cardNow()?.dataset.runId !== card.dataset.runId ||
+              toggleNow()?.getAttribute('aria-expanded') !== 'true') continue;
+          const initialText = cardNow().innerText;
           toggleNow().click();
-          const collapsed = toggleNow().getAttribute('aria-expanded') === 'false';
+          const collapsed = toggleNow().getAttribute('aria-expanded') === 'false' &&
+            !cardNow().classList.contains('open');
           const toggledText = cardNow().innerText;
           toggleNow().click();
           return {
@@ -1313,7 +1324,7 @@ async function main() {
             overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             collapsedChanged: collapsed && initialText !== toggledText &&
               toggleNow().getAttribute('aria-expanded') === 'true',
-            summaryLine: toggledText.slice(0, 120),
+            collapsed, initial: initialText.slice(0,100), summaryLine: toggledText.slice(0, 120),
           };
         }
         await new Promise(r => setTimeout(r, 60));

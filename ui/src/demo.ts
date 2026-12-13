@@ -68,9 +68,9 @@ const artifacts: any[] = [
 
 const comments: any[] = [];
 const companion = { on: typeof location !== "undefined" && new URLSearchParams(location.search).get("view") === "companion" };
-const voiceCfg: any = { enabled: false, provider: "gemini_live", duplex: true, speaker: "Kore", speed: 1.0, localWhisperUrl: "http://127.0.0.1:8178", localPiperUrl: "http://127.0.0.1:5000", keychainConfigured: { gemini_live: false, openai_realtime: false, xai_realtime: false, local_whisper_piper: true } };
+const voiceCfg: any = { enabled: false, provider: "local_whisper_piper", localVoiceSource: "built_in", localTtsEngine: "kokoro", localOnlyDictation: true, localPackSpeaker: "af_heart", duplex: true, speaker: "af_heart", speed: 1.0, localWhisperUrl: "http://127.0.0.1:8178", localPiperUrl: "http://127.0.0.1:5000", keychainConfigured: { gemini_live: false, openai_realtime: false, xai_realtime: false, local_whisper_piper: true } };
 const voiceState: any = { active: false, sessionId: null, sessionState: "idle", activeProjectId: null, lastTranscript: "", lastReply: "", bargeInCount: 0 };
-const voiceBridge: any = { transport: "browser_fallback", ready: true, sampleRate: 24000, detail: "Browser speech ready (demo)" };
+const voiceBridge: any = { transport: "local_whisper_kokoro_pack", ready: true, sampleRate: 24000, detail: "Local speech (demo)" };
 const voiceStatus = () => ({ config: voiceCfg, state: voiceState, bridge: voiceBridge });
 const demoTranscripts: Record<string, any> = {};
 let demoVoiceTurns: any[] = [];
@@ -103,7 +103,11 @@ export async function demoApi(method: string, path: string, body: any): Promise<
     if (p === "/api/companion/overview") { if (!companion.on) throw new ApiError("Pair a phone first.", 401, "unauthorized"); return { needsOk: triage.filter((t) => t.bucket === "Needs OK").map((t) => ({ id: t.id, projectId: t.projectId, threadId: t.threadId, title: t.title, summary: t.summary, bucket: t.bucket, status: t.status })), pendingArtifacts: artifacts.filter((a) => (a.status ?? "pending") === "pending").map((a) => ({ id: a.id, title: a.title, kind: a.kind, status: "pending" })), activeThreads: threads.filter((t) => !t.archived).map((t) => ({ id: t.id, title: t.title, gear: t.gear, status: t.status, updatedAt: t.updatedAt })), quotas: { plans: [{ label: "Claude", status: "ok", fiveHourUsedPct: 12 }, { label: "Antigravity", status: "ok", fiveHourUsedPct: 58 }, { label: "Codex", status: "unavailable", fiveHourUsedPct: null }] } }; }
     if (p === "/api/voice/status") return voiceStatus();
     if (p === "/api/voice/voices") {
-      const prov = sp.get("provider") || voiceCfg.provider || "gemini_live";
+      const prov = sp.get("provider") || voiceCfg.provider;
+      if (prov === "local_whisper_piper") return {
+        provider: prov, model: "kokoro", source: "builtin", languages: ["en-US"],
+        voices: [{ id: "af_heart", name: "Heart", gender: "", languageCode: "en-US", accent: "", style: "Demo", classic: true }]
+      };
       return {
         provider: prov,
         model: prov === "gemini_live" ? "models/gemini-4-live" : prov,
@@ -311,6 +315,12 @@ export async function demoApi(method: string, path: string, body: any): Promise<
     if (m(/^\/api\/schedules\/[^/]+$/)) { const s = schedules.find((x) => x.id === p.split("/")[3]); Object.assign(s ?? {}, body); return { schedule: s }; }
     return { ok: true };
   } else if (method === "DELETE") {
+    if (/^\/api\/threads\/[^/]+$/.test(p)) {
+      const id = p.split("/")[3];
+      const i = threads.findIndex(t => t.id === id);
+      if (i >= 0) { threads.splice(i, 1); delete messages[id]; }
+      return {ok:i >= 0, id};
+    }
     if (m(/^\/api\/review\/comments\/[^/]+$/)) { const i = comments.findIndex((x) => x.id === p.split("/")[4]); if (i >= 0) comments.splice(i, 1); }
     if (m(/^\/api\/schedules\/[^/]+$/)) { const i = schedules.findIndex((x) => x.id === p.split("/")[3]); if (i >= 0) schedules.splice(i, 1); }
     return { ok: true };

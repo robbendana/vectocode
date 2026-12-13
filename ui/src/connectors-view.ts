@@ -78,7 +78,7 @@ function displayNameFor(c: ConnectorInfo): string {
 
 function displayDescFor(c: ConnectorInfo): string {
   if (c.id === "mcp_builtin") {
-    return "Let AI helpers open web pages in the built-in browser, inspect your screen, and autofill saved logins without reading your passwords.";
+    return "Assigned models can navigate the active browser tab. Each computer action, including screen capture, requires separate desktop approval. Deny it or turn off this connector to stop access.";
   }
   return c.description;
 }

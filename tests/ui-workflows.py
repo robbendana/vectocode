@@ -722,6 +722,7 @@ class Workbench(unittest.TestCase):
         expect(read).to_have_attribute("aria-checked","true")
         setup=pane.locator("[data-for-voice]")
         if not setup.evaluate("d=>d.open"): setup.locator("summary").click()
+        expect(setup).to_contain_text("Local servers → Piper")
         install = pane.get_by_role("button",name="Install Whisper")
         install.click()
         expect(p.locator(".overlay-bg")).to_contain_text("140 MB")
@@ -2124,12 +2125,18 @@ class Workbench(unittest.TestCase):
         posts = self.fixture(replies)
         self.action("rp-tab", '[data-tab="browser"]').click()
         p.locator("#brw-url").fill("http://localhost:3100/private?query=typing")
+        p.locator(".brw-options summary").click()
+        expect(p.locator(".brw-menu")).to_contain_text("whole monitor")
+        self.assertEqual([],captures)
         with p.expect_request("**/api/computer/screenshot"):
             self.action("brw-inspect-pc").click()
         self.action("brw-inspect-close").click()
         with p.expect_response("**/api/computer/screenshot"):
             captures[0].fulfill(json={"width": 1, "height": 1, "pngBase64": "AA=="})
         expect(p.locator(".brw-pc-drawer")).to_have_count(0)
+        p.locator(".brw-options summary").click()
+        expect(p.locator(".brw-menu")).to_contain_text("whole monitor")
+        self.assertEqual(1,len(captures))
         with p.expect_request("**/api/computer/screenshot"):
             self.action("brw-inspect-pc").click()
         expect(p.locator(".brw-pc-shot")).to_have_count(0)
@@ -2431,6 +2438,30 @@ class Workbench(unittest.TestCase):
         expect(p.locator('[data-thread-item="new"].active')).to_be_visible()
         expect(self.prompt).to_have_value("Attempt")
         self.assertEqual([path for path,_ in posts],["/api/threads","/api/threads/new/runs"])
+
+    def test_collapse_as_run_finishes(self):
+        p=self.page
+        self.fake_live_events()
+        waiting=[]
+        run=dict(id="last",threadId="a",gear="Quick",status="running",outputText="Checking")
+        replies={"/api/threads/a/runs":dict(runs=[run])}
+        self.fixture(replies)
+        self.choose("a")
+        toggle=self.action("toggle-run")
+        expect(toggle).to_have_attribute("aria-expanded","true")
+        replies["/api/threads/a/messages"]=waiting.append
+        run["status"]="completed"
+        p.evaluate("postEvent({type:'run.completed',threadId:'a',runId:'last'})")
+        self.wait_for_routes(waiting,1)
+        # The completed state arrived while the final transcript is still in flight.
+        expect(toggle).to_have_attribute("aria-expanded","true")
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded","false")
+        expect(p.locator(".live-run-body")).to_be_hidden()
+        waiting[0].fulfill(json={"messages":[]})
+        expect(toggle).to_have_attribute("aria-expanded","false")
+        toggle.click()
+        expect(p.locator(".live-run-body")).to_be_visible()
 
     def test_run_event_order_and_message_scope(self):
         p = self.page
@@ -2771,7 +2802,7 @@ class Workbench(unittest.TestCase):
         self.action("voice-collapse").click()
         expect(words).to_have_text(["Check the retries.","Checking now.","Retry only once."])
         expect(p.locator("#thread-col")).to_contain_text("Separate coding reply")
-        timeline = p.locator("#thread-col > :is(.live-run-card,.voice-line,.lead-text)")
+        timeline = p.locator("#thread-col > :is(.live-run-card,.voice-line,.lead-text), #thread-col > .message-row > .lead-text")
         self.assertEqual(timeline.evaluate_all("rows => rows.map(r => r.classList[0])"),
                          ["live-run-card","voice-line","voice-line","lead-text","voice-line"])
         turns = [dict(turnId="turn-"+str(n),role=role,text=text,timestamp=stamp(n))
@@ -3859,6 +3890,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual([479,529,912],self.split_widths())
         self.assert_compact_bounds()
         self.assertLess(p.locator(".composer-box").bounding_box()["height"],130)
+        expect(p.locator(".lead-text").first).to_be_visible()
         font=p.locator(".lead-text").first.evaluate("el=>getComputedStyle(el).fontSize")
         self.compact_shot("after-529")
         self.drag_separator("#rp-resizer",450)
@@ -4044,7 +4076,8 @@ class Workbench(unittest.TestCase):
         budget = p.get_by_test_id("chat-budget")
         expect(budget).to_contain_text("last-a")
         expect(budget).to_contain_text("Provider limit unknown")
-        budget.locator("summary").click()
+        budget.locator(".ctx-ledger summary").click()
+        expect(budget).to_contain_text("41.0%")
         expect(budget.locator("details .v")).to_have_text(["2.0k", "0", "Unavailable", "Unavailable", "116k"])
         compact = p.get_by_test_id("chat-compact")
         expect(compact).to_contain_text("160k tokens · 80%")

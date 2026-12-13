@@ -1,3 +1,5 @@
+import "./browser-pane.css";
+import { confirmBox } from "./overlays";
 import { esc, icon, $ } from "./dom";
 import { state, emit, on, persist, toast } from "./state";
 import { get, post, q, tryGet, ApiError, wsUrl } from "./api";
@@ -37,12 +39,13 @@ interface PcInspectState {
 const QUICK_URLS: { label: string; url: string }[] = [
   { label: "GitHub", url: "https://github.com" },
   { label: "Claude", url: "https://claude.ai" },
-  { label: "Local app (localhost:3000)", url: "http://localhost:3000" },
+  { label: "Local app", url: "http://localhost:3000" },
 ];
 
 export function normalizeBrowserUrl(raw: string): string {
   const s = raw.trim();
   if (!s) return "";
+  if (s==="about:blank") return s;
   if (/^https?:\/\//i.test(s)) return s;
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s)) return `http://${s}`;
   return `https://${s}`;
@@ -79,6 +82,58 @@ let bws: WebSocket | null = null;
 let wsReconnectTimer: number | undefined;
 let ro: ResizeObserver | null = null;
 let resizeTimer: number | undefined;
+type Tab = {id:string; title:string; url:string};
+let tabs:Tab[] = [];
+let activeTab = "";
+const drafts = new Map<string,string>();
+function tabStrip() {
+  const list = tabs.length ? tabs : [{id:"",title:"",url:""}];
+  return `<div class="brw-tabs" aria-label="Browser tabs" role="group">
+    <div class="brw-scroll">${list.map(t => {
+      const name = !t.url || t.url==="about:blank" ? "New tab" : t.title || t.url;
+      return `<div class="brw-tab ${t.id===activeTab?"current":""}">
+        <button data-act="brw-select-tab" data-tab-id="${esc(t.id)}" aria-pressed="${t.id===activeTab}" title="${esc(t.url || name)}">${icon("globe",14)}<span class="ell">${esc(name)}</span></button>
+        ${t.id ? `<button data-act="brw-close-tab" data-tab-id="${esc(t.id)}" aria-label="Close ${esc(name)}">${icon("x",13)}</button>` : ""}
+      </div>`;
+    }).join("")}</div>
+    <button data-act="brw-new-tab" class="wb-btn" title="New browser tab" aria-label="New browser tab" ${brw.loading?"disabled":""}>${icon("plus",16)}<span>New tab</span></button>
+  </div>`;
+}
+
+async function changeTab(action:"new"|"select"|"close", id="") {
+  if (brw.loading || (action==="select" && id===activeTab)) return;
+  if (!brw.running && action==="new") {
+    const draft = addressDraft;
+    await startBrowser("about:blank");
+    if (!activeTab) return;
+    addressDraft=draft;
+  }
+  if (!activeTab || brw.loading) return;
+  if (addressDraft!==null) drafts.set(activeTab,addressDraft); else drafts.delete(activeTab);
+  const request=++browserRequest;
+  brw.loading=true;
+  closeBrowserWs();
+  try {
+    const st=await post<LiveBrowserStatus & {activeTab:string}>("/api/browser/live/tabs",{action,id,activeTab});
+    if (request!==browserRequest) return;
+    if (action==="close") drafts.delete(id);
+    addressDraft=drafts.get(st.activeTab)??null;
+    applyStatus(st);
+  } catch(e) {
+    toast((e as Error).message,true);
+    await refreshStatus();
+  } finally {
+    brw.loading=false;
+    refreshPaneIfVisible();
+    if (brw.running) {
+      connectBrowserWs();
+      void refreshVaultMatches(brw.url);
+      $(".brw-tab.current")?.scrollIntoView({block:"nearest",inline:"nearest"});
+      if (action==="new") $("#brw-url")?.focus();
+    }
+  }
+}
+
 let addressDraft: string | null = null;
 let matchesRequest = 0;
 let browserRequest = 0, inspectionRequest = 0;
@@ -93,6 +148,8 @@ function clearStream(): void {
   ++matchesRequest;
   pendingFrameSrc = null;
   lastFrameImg = null;
+  const download = $<HTMLButtonElement>('[data-act="brw-save-frame"]');
+  if (download) download.disabled = true;
   lastSentSize = "";
   const canvas = document.getElementById("brw-canvas") as HTMLCanvasElement | null;
   if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
@@ -114,6 +171,8 @@ function drawFrameToCanvas(): void {
   const canvas = document.getElementById("brw-canvas") as HTMLCanvasElement | null;
   const img = lastFrameImg;
   if (!canvas || !img || !img.naturalWidth || !img.naturalHeight) return;
+  const download = $<HTMLButtonElement>('[data-act="brw-save-frame"]:disabled');
+  if (download && brw.running) download.disabled = false;
   const cw = canvas.clientWidth;
   const ch = canvas.clientHeight;
   if (cw <= 0 || ch <= 0) return;
@@ -179,6 +238,8 @@ function queueFrame(rawData: string): void {
 }
 
 function applyStatus(st: Partial<LiveBrowserStatus> & Record<string, any>): void {
+  if (Array.isArray(st.tabs)) { tabs=st.tabs; activeTab=st.activeTab||""; }
+  if (!st.running) {tabs=[];activeTab="";drafts.clear();}
   const prevRunning = brw.running;
   const prevUrl = brw.url;
   brw.running = Boolean(st.running);
@@ -208,8 +269,10 @@ function applyStatus(st: Partial<LiveBrowserStatus> & Record<string, any>): void
 
 function syncUrlInput(): void {
   const inp = document.getElementById("brw-url") as HTMLInputElement | null;
+  const label = $(".brw-tab.current .ell");
+  if (label) label.textContent = brw.running && brw.url!=="about:blank" ? brw.title || brw.url : "New tab";
   if (inp && addressDraft === null && document.activeElement !== inp && brw.url) {
-    inp.value = brw.url;
+    inp.value = brw.url === "about:blank" ? "" : brw.url;
   }
 }
 
@@ -220,16 +283,13 @@ function syncToolbarStates(): void {
   if (idle) idle.classList.toggle("hidden", brw.running);
   const pop = pane.querySelector<HTMLElement>('[data-act="brw-popout"]');
   if (pop) {
+    (pop as HTMLButtonElement).disabled = brw.loading || (brw.running && addressDraft !== null);
     pop.setAttribute("aria-pressed", String(brw.visible));
     pop.classList.toggle("on", brw.visible);
   }
-  const toggleBtn = pane.querySelector<HTMLElement>("[data-brw-power]");
-  if (toggleBtn) {
-    toggleBtn.dataset.act = brw.running ? "brw-stop" : "brw-start";
-    toggleBtn.textContent = brw.running ? "Stop" : "Start";
-  }
-  const titleEl = pane.querySelector<HTMLElement>(".brw-status-title");
-  if (titleEl) titleEl.textContent = brw.running ? (brw.title || brw.url || "Running") : "Idle";
+  const detection = pane.querySelector<HTMLElement>(".brw-detection");
+  if (detection) detection.textContent = availability();
+
 }
 
 function refreshPaneIfVisible(): void {
@@ -267,7 +327,7 @@ function connectBrowserWs(): void {
         syncUrlInput();
         void refreshVaultMatches(m.url);
       }
-      if (typeof m.title === "string") brw.title = m.title;
+      if (typeof m.title === "string" && m.title!==brw.title) { brw.title = m.title; syncUrlInput(); }
       if (!brw.running) {
         brw.running = true;
         refreshPaneIfVisible();
@@ -333,8 +393,8 @@ async function refreshVaultMatches(targetUrl: string): Promise<void> {
 function fillControlHtml(): string {
   if (!matches.length || brw.loading || !brw.running || addressDraft !== null || lastMatchedUrl !== brw.url) return "";
   return `<div class="brw-fill-wrap" id="brw-fill-wrap" style="position:relative;display:inline-flex">
-    <button class="btn-sec btn-sm brw-fill-btn" data-testid="brw-fill-login" data-act="brw-fill-toggle" aria-expanded="${fillMenuOpen}" title="Fill a saved login from your encrypted Password Vault" style="display:inline-flex;align-items:center;gap:5px">
-      ${icon("key", 12)}<span>Fill saved login</span><span class="mono" style="font-size:10.5px;color:var(--vecto)">${matches.length}</span>
+    <button class="wb-btn brw-fill-btn" aria-label="Fill saved login" data-testid="brw-fill-login" data-act="brw-fill-toggle" aria-expanded="${fillMenuOpen}" title="Fill a saved login from your encrypted Password Vault" style="display:inline-flex;align-items:center;gap:5px">
+      ${icon("key", 16)}
     </button>
     ${fillMenuOpen ? `<div class="menu open brw-fill-menu" role="menu" aria-label="Saved logins for this site" style="top:calc(100% + 4px);right:0;left:auto;min-width:220px">
       <div class="mh">Saved logins (passwords stay private)</div>
@@ -358,13 +418,13 @@ function pcDrawerHtml(): string {
   if (!pc.open) return "";
   return `<div class="brw-inspect brw-pc-drawer" data-testid="brw-pc-drawer">
     <div class="brw-pc-head">
-      <span class="brw-pc-title" style="min-width:0">${icon("monitor", 13)}<span class="ell">Computer Use · Desktop Preview</span>${pc.width && pc.height ? `<span class="mono" style="color:var(--text-3);font-size:11px;flex-shrink:0">${pc.width}×${pc.height}</span>` : ""}</span>
+      <span class="brw-pc-title" style="min-width:0">${icon("monitor", 13)}<span class="ell">Screen snapshot</span>${pc.width && pc.height ? `<span class="mono" style="color:var(--text-3);font-size:11px;flex-shrink:0">${pc.width}×${pc.height}</span>` : ""}</span>
       <span class="btn-row" style="gap:4px;flex-shrink:0">
         <button class="btn-sec btn-sm" data-act="brw-inspect-refresh" ${pc.loading ? "disabled" : ""}>Refresh</button>
         <button class="btn-ghost btn-sm" data-act="brw-inspect-close" aria-label="Close Desktop Preview">${icon("x", 12)} Close</button>
       </span>
     </div>
-    <div class="brw-pc-note">Shows a snapshot of your entire Windows monitor plus open apps — move another app into view or put VectoCode side-by-side to preview what Computer Use sees.</div>
+    <div class="brw-pc-note">A still image of the entire monitor. Refresh takes another snapshot. Close clears this view.</div>
     ${pc.loading ? `<div class="empty-note">Capturing your screen and open apps...</div>` : ""}
     ${pc.error ? `<div class="wc-s" style="color:var(--red)">${esc(pc.error)}</div>` : ""}
     <div class="brw-pc-body">
@@ -617,46 +677,59 @@ export function openPcScreenInspect(): void {
   void fetchPcInspection();
 }
 
+function availability() {
+  if (!brw.statusChecked) return "Checking browser availability…";
+  return brw.chromiumAvailable ? "Ready on this computer" : "Install Chrome or Edge to use the browser.";
+}
+
 export function paneBrowser(b: HTMLElement): void {
   if (!brw.statusChecked && !state.demo && !brw.loading) {
     void refreshStatus();
-  } else if (brw.running && (!bws || bws.readyState !== WebSocket.OPEN)) {
+  } else if (!brw.loading && brw.running && (!bws || bws.readyState !== WebSocket.OPEN)) {
     connectBrowserWs();
   }
-  const detectionLine = brw.chromiumAvailable
-    ? "Ready on this computer"
-    : brw.statusChecked
-      ? "Install Chrome or Edge on this computer to use the built-in browser."
-      : "Checking browser availability on this computer...";
-
   b.innerHTML = `<div class="brw-wrap" data-testid="browser-pane">
-    <div class="brw-bar">
-      <button class="x-btn" data-act="brw-back" aria-label="Back" title="Back" ${brw.running ? "" : "disabled"}>${icon("back", 14)}</button>
-      <button class="x-btn" data-act="brw-forward" aria-label="Forward" title="Forward" ${brw.running ? "" : "disabled"}>${icon("forward", 14)}</button>
-      <button class="x-btn" data-act="brw-reload" aria-label="Reload" title="Reload" ${brw.running ? "" : "disabled"}>${icon("refresh", 13)}</button>
-      <button class="btn-ghost btn-sm" data-act="brw-home" aria-label="Home" title="Go to start page">Home</button>
-      <input class="field mono" id="brw-url" type="text" value="${esc(addressDraft ?? brw.url)}" placeholder="Type a website address, e.g. github.com or example.com" aria-label="Website address">
-      <button class="btn-sec btn-sm" data-act="brw-go">Go</button>
+    ${tabStrip()}
+    <div class="brw-bar" role="group" aria-label="Browser controls">
+      <button class="wb-btn" data-act="brw-back" aria-label="Back" title="Back" ${brw.running ? "" : "disabled"}>${icon("back",16)}</button>
+      <button class="wb-btn" data-act="brw-forward" aria-label="Forward" title="Forward" ${brw.running ? "" : "disabled"}>${icon("forward",16)}</button>
+      <button class="wb-btn" data-act="brw-reload" aria-label="Reload" title="Reload" ${brw.running ? "" : "disabled"}>${icon("refresh",15)}</button>
+      <div class="brw-address">${icon("globe",15)}
+        <input id="brw-url" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(addressDraft ?? (brw.url==="about:blank" ? "" : brw.url))}" placeholder="Enter a web address" aria-label="Website address">
+        <button class="wb-btn" data-act="brw-go" aria-label="Go to address" title="Go to address (Enter)">${icon("forward",16)}</button>
+      </div>
       <span id="brw-fill-host">${fillControlHtml()}</span>
-      <button class="btn-sec btn-sm ${brw.visible ? "on" : ""}" data-act="brw-popout" aria-pressed="${brw.visible}" title="Open in a separate browser window" style="display:inline-flex;align-items:center;gap:5px">${icon("external", 12)}<span>Separate window</span></button>
-      <button class="btn-sec btn-sm ${pc.open ? "on" : ""}" data-testid="brw-inspect-pc" data-act="brw-inspect-pc" aria-pressed="${pc.open}" title="See your PC screen and open apps" style="display:inline-flex;align-items:center;gap:5px">${icon("monitor", 12)}<span>Inspect PC screen</span></button>
-      <button class="btn-sec btn-sm" data-act="toggle-rp-expand" title="${state.rpExpanded ? "Exit full screen" : "Open full screen"}" style="display:inline-flex;align-items:center;gap:5px">${icon(state.rpExpanded ? "collapse" : "expand", 12)}<span>${state.rpExpanded ? "Exit full screen" : "Open full screen"}</span></button>
-      <button class="${brw.running ? "btn-ghost btn-sm btn-danger" : "btn-cta btn-sm"}" data-brw-power data-act="${brw.running ? "brw-stop" : "brw-start"}" ${brw.loading ? "disabled" : ""}>${brw.running ? "Stop" : "Start"}</button>
+      ${brw.running ? `<button class="wb-btn" data-act="brw-stop" title="Stop browser" aria-label="Stop browser" ${brw.loading ? "disabled" : ""}>${icon("stop",15)}</button>` : ""}
+      <details class="brw-options">
+        <summary class="wb-btn" title="Browser options" aria-label="Browser options">${icon("more",17)}</summary>
+        <div class="brw-menu">
+          <button data-act="brw-copy-link" ${brw.running ? "" : "disabled"}>${icon("link",16)}Copy page link</button>
+          <button data-act="brw-save-frame" ${brw.running && lastFrameImg ? "" : "disabled"}>${icon("monitor",16)}Save page screenshot</button>
+          <hr>
+          <button data-act="brw-popout" aria-pressed="${brw.visible}" ${brw.loading || (brw.running && addressDraft!==null) ? "disabled" : ""}>${icon("external",16)}
+            <span>Separate window<small>${brw.running ? "Restarts this page. Unsaved input may be lost." : "Also show the browser in its own window on start."}</small></span>
+          </button>
+          <hr>
+          <button data-testid="brw-inspect-pc" data-act="brw-inspect-pc" aria-pressed="${pc.open}">${icon("monitor",16)}
+            <span>${pc.open ? "Close screen snapshot" : "Take screen snapshot"}<small>Captures your whole monitor and open app names on Windows.</small></span>
+          </button>
+        </div>
+      </details>
     </div>
     <div id="brw-pc-host">${pcDrawerHtml()}</div>
     <div class="brw-stage" id="brw-canvas-wrap">
       <canvas id="brw-canvas" class="brw-canvas" tabindex="${brw.running ? 0 : -1}" aria-label="Live built-in browser view" style="${brw.running ? "width:100%;height:100%" : "position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none"}"></canvas>
       <div class="brw-idle ${brw.running ? "hidden" : ""}" data-testid="browser-idle">
-        <div style="color:var(--text-3)">${icon("globe", 26)}</div>
-        <div style="font-size:15px;font-weight:600;color:var(--text)">Built-in Browser</div>
-        <p>Preview websites, fill saved logins from your vault, and let helpers check live pages right inside VectoCode.</p>
+        <div class="brw-globe">${icon("globe", 27)}</div>
+        <strong>Browse with VectoCode</strong>
+        <p>Enter an address above or choose a shortcut to open a page.</p>
         <div class="btn-row" style="justify-content:center">
           <button class="btn-cta" data-testid="brw-start-btn" data-act="brw-start" ${brw.loading ? "disabled" : ""}>${brw.loading ? "Starting..." : "Start browser"}</button>
         </div>
-        <div class="pill-row" style="justify-content:center">
-          ${QUICK_URLS.map((u) => `<button class="pop-chip" data-act="brw-quick" data-url="${esc(u.url)}" title="${esc(u.url)}">${esc(u.label)}</button>`).join("")}
+        <div class="brw-quick">
+          ${QUICK_URLS.map((u) => `<button data-act="brw-quick" data-url="${esc(u.url)}" title="${esc(u.url)}">${icon(u.label === "GitHub" ? "github" : u.label === "Local app" ? "code" : "globe",15)}${esc(u.label)}</button>`).join("")}
         </div>
-        <div style="font-size:11.5px;color:var(--text-3);overflow-wrap:anywhere">${esc(detectionLine)}</div>
+        <div class="brw-detection" role="status">${esc(availability())}</div>
       </div>
     </div>
   </div>`;
@@ -686,30 +759,53 @@ export function initBrowserPane(): void {
     const t = e.target as HTMLInputElement;
     if (t.id === "brw-url") {
       addressDraft = t.value === brw.url ? null : t.value;
+      const pop = $<HTMLButtonElement>('[data-act="brw-popout"]');
+      if (pop) pop.disabled = brw.loading || (brw.running && addressDraft !== null);
       fillMenuOpen = false;
       updateFillControl();
     }
   });
   document.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
+    const menu = $<HTMLDetailsElement>(".brw-options[open]");
+    if (menu && (!menu.contains(target) || target.closest("button:not([data-act=brw-popout])"))) menu.open = false;
     if (fillMenuOpen && !target.closest("#brw-fill-wrap")) {
       fillMenuOpen = false;
       updateFillControl();
     }
   });
 
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    const menu = $<HTMLDetailsElement>(".brw-options[open]");
+    if (!menu && !fillMenuOpen) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (menu) { menu.open = false; $("summary", menu)?.focus(); }
+    if (fillMenuOpen) { fillMenuOpen = false; updateFillControl(); $(".brw-fill-btn")?.focus(); }
+  }, true);
+  acts["brw-new-tab"] = () => changeTab("new");
+  acts["brw-select-tab"] = b => changeTab("select",b.dataset.tabId);
+  acts["brw-close-tab"] = b => changeTab("close",b.dataset.tabId);
   acts["brw-start"] = () => void startBrowser();
-  acts["brw-stop"] = () => void stopBrowser();
+  acts["brw-stop"] = async () => {
+    if (tabs.length<2 || await confirmBox("Stop browser?", "Close all browser tabs? Unsaved page input will be lost.", "Close all")) await stopBrowser();
+  };
   acts["brw-go"] = () => {
     const v = $<HTMLInputElement>("#brw-url")?.value ?? brw.url;
     void navigateBrowser(v);
   };
-  acts["brw-home"] = () => {
-    const homeUrl = "https://example.com";
-    brw.url = homeUrl;
-    syncUrlInput();
-    if (brw.running) void navigateBrowser(homeUrl);
-    else void startBrowser(homeUrl);
+  acts["brw-copy-link"] = async () => {
+    if (!brw.running || !normalizeBrowserUrl(brw.url)) return;
+    try { await navigator.clipboard.writeText(brw.url); toast("Page link copied."); }
+    catch { toast("Select the page address and use Copy.", true); }
+  };
+  acts["brw-save-frame"] = () => {
+    if (!brw.running || !lastFrameImg?.src.startsWith("data:image/jpeg;base64,")) return;
+    const link = document.createElement("a");
+    link.download = "VectoCode-page.jpg";
+    link.href = lastFrameImg.src;
+    link.click();
   };
   acts["brw-quick"] = (b) => {
     const u = b.dataset.url;
@@ -736,13 +832,13 @@ export function initBrowserPane(): void {
       try { await post("/api/browser/live/action", { action: "reload", source: "user" }); } catch (e) { toast((e as Error).message, true); }
     }
   };
-  acts["brw-popout"] = () => {
+  acts["brw-popout"] = async () => {
     if (!brw.running) {
       brw.visible = !brw.visible;
       syncToolbarStates();
       return;
     }
-    void startBrowser(brw.url, !brw.visible);
+    if (addressDraft === null && await confirmBox("Restart browser?", "This closes all tabs and reopens the current page. Unsaved input will be lost.", "Restart")) void startBrowser(brw.url, !brw.visible);
   };
   acts["brw-fill-toggle"] = () => {
     fillMenuOpen = !fillMenuOpen;

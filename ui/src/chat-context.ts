@@ -121,6 +121,18 @@ export function memoryHtml(): string {
   const parts = ctx.breakdown;
   const details = parts ? [["Rules", parts.rulesTokens], ["Memory", parts.memoryTokens], ["Files", parts.filesTokens],
     ["Tools", parts.toolsTokens], ["Chat", parts.chatTokens]] as const : [];
+  const ratio=(value:unknown)=>valid(value)&&m ? (100*value/ctx.tokenBudget).toFixed(1)+"%" : "—";
+  const free=Math.max(0,ctx.tokenBudget-ctx.tokenCount);
+  const until=settings?.enabled && valid(threshold) ? Math.max(0,Math.min(threshold,ctx.tokenBudget)-ctx.tokenCount) : null;
+  const palette=["#cf9258","#44aa99","#79869e","#ad8fce","#599ede"];
+  const inventory=access?.scope===accessScope()?access.data:null;
+  const groups:[string,string[]|undefined][]=[
+    ["Rule sources",ctx.ruleEstimates?.map(v=>v.name+" · ≈"+tokens(v.tokens))],
+    ["Available skills",ctx.availableSkills],
+    ["MCP servers",inventory?.entries.filter(e=>e.kind==="inherited"||e.kind==="custom").map(e=>e.name+" · "+e.state)],
+    ["Built-in tools",inventory?.entries.filter(e=>e.kind==="builtin").map(e=>e.name+" · "+e.state)],
+    ["Plugins",inventory?.entries.filter(e=>e.kind==="plugin").map(e=>e.name+" · "+e.state)]
+  ];
   const processing = compacting.has(t.id);
   const running = ctx.running || state.busy || t.status === "running";
   const last = ctx.lastCompaction;
@@ -135,8 +147,14 @@ export function memoryHtml(): string {
       <div class="ctx-kv"><span class="k">${basis}</span><span class="v">${ctx.providerContextWindow ? tokens(ctx.providerContextWindow) : "Provider limit unknown"}</span></div>
       ${m.approximate ? '<div class="wc-s">Local estimate of saved context. The provider may include additional instructions or tools.</div>' : ""}`
       : '<div class="wc-s">Token usage unavailable.</div>'}
-    ${details.length ? `<details><summary>Token breakdown</summary>${details.map(([name, amount]) =>
-      `<div class="ctx-kv"><span class="k">${name}</span><span class="v">${valid(amount) ? tokens(amount) : "Unavailable"}</span></div>`).join("")}</details>` : ""}
+    ${m?`<div class="ctx-kv"><span class="k">Free space</span><span class="v">${tokens(free)} · ${ratio(free)}</span></div>
+      ${valid(until)?`<div class="ctx-kv"><span class="k">Before cleanup</span><span class="v">${tokens(until)} · ${ratio(until)}</span></div>`:""}`:""}
+    ${details.length ? `<details class="ctx-ledger"><summary>Token breakdown</summary>${details.map(([name, amount],i) =>
+      `<div class="ctx-kv"><span class="k"><i style="background:${palette[i]}"></i>${name}</span><span class="v">${valid(amount) ? tokens(amount) : "Unavailable"}</span><small>${ratio(amount)}</small></div>`).join("")}
+      <p class="wc-s">Rules and memory are separate estimates and may overlap the chat total. Each percentage uses the full window.</p>
+      </details>` : ""}
+    ${groups.map(([label,items])=>items?.length?`<details><summary>${label} · ${items.length}</summary>${items.map(item=>`<div class="wc-s">${esc(item)}</div>`).join("")}</details>`:"").join("")}
+    <div class="wc-s">Available tools and skills may stay unloaded. Provider instructions, deferred tools and reserved tokens are not itemized by this engine.</div>
     </section>
     <section class="rp-sec" data-testid="chat-compact">
       <div class="ctx-h"><span>Automatic memory cleanup</span><span class="badge ${settings?.enabled ? "green" : "dim"}">${!settings ? "Unavailable" : settings.enabled ? "On" : "Off"}</span></div>

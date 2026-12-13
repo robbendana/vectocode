@@ -1,0 +1,13 @@
+#voice-welcome { width:min(470px,96vw); max-height:94vh; padding:22px; margin:auto; overflow:auto; color:var(--text); background:var(--composer); border:1px solid var(--line-2); border-radius:17px; font:400 13px/1.5 var(--font); box-shadow:0 16px 70px #0005; }
+#voice-welcome::backdrop {background:#0007;}
+#voice-welcome h2 { font-size:21px; font-weight:550; letter-spacing:-.035em; }
+#voice-welcome p,#voice-welcome small,.setup-clis { color:var(--text-2); margin:7px 0; }
+#voice-welcome fieldset { margin:14px 0; border:0; padding:0; }
+#voice-welcome label,#voice-welcome footer,.setup-clis { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+#voice-welcome label { padding:9px 12px; margin:5px 0; border:1px solid var(--line-2); border-radius:10px; cursor:pointer; }
+#voice-welcome label:has(:checked) { background:var(--rail-active); border-color:var(--vc-accent-ink); }
+#voice-welcome label span { flex:1; }
+#voice-welcome small { display:block; font-size:12px; margin:0; }
+.setup-clis { font-size:11px; }
+#voice-welcome summary { cursor:pointer; }
+#voice-welcome footer { margin-top:18px; justify-content:end; }

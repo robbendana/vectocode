@@ -4,22 +4,23 @@ VectoCode can transcribe speech, read a finished reply and render document pages
 
 ## Speech packs
 
-1. Install a trusted standard 64-bit CPython on the system PATH. Supported builds are 3.10 through 3.14, starting at 3.11 on Windows ARM64. Restart the desktop app if you changed PATH. Allow 650 MiB free to install both packs.
+1. Install a trusted standard 64-bit CPython on the system PATH. Supported builds are 3.10 through 3.14, starting at 3.11 on Windows ARM64. Restart the desktop app if you changed PATH. Allow 650 MiB for the recommended pair. Additional voices use separate storage.
 2. In **Settings → Voice → Local speech**, choose **Local packs**. Leave **Keep dictation local** enabled. Choose **Install** beside Whisper, check the download notice and confirm. For dictation alone, stop here.
-3. To hear replies, install Kokoro, choose a voice and turn on **Read replies aloud after dictation**. Dictate a message into the normal composer. Review the text and send it. VectoCode reads the final answer once for that dictated turn. Typed prompts and live calls keep their own behavior.
+3. For the recommended English voice, install Kokoro. Kitten offers a smaller English download and Piper offers Mexican Spanish. Choose a speaker and use Read aloud under any completed reply. For hands-free replies after dictation, turn on **Read replies aloud after dictation**. Dictate a message into the normal composer. Review the text and send it. VectoCode reads the final answer once for that dictated turn. Typed prompts and live calls keep their own behavior.
 4. **Verify** checks the installed files and exercises each engine offline. If verification fails, check free space and the supported Python version, then remove and reinstall the affected pack. **Remove** acts only on the selected local pack. End an active voice session before changing its setup.
 
 Local speech needs no provider key. The chat model still receives text you choose to send, and its normal pricing and permissions apply. Browser dictation, when explicitly enabled, may send audio online. A missing or damaged pack stops local speech with an error. It never authorizes a cloud fallback.
 
 ### Downloads and compatibility
 
-Only **Install** retrieves files. The app uses private pack directories and the standard Python runtime. It leaves the global Python environment alone. The two model archives total about 249 MB. Platform-specific runtime files bring the maximum combined download to 292 MB. Each installation checks for 450 MiB of free working space.
+On first launch choose **Agree and download** to install the selected reader and Whisper together, or **Set up later**. In Settings only **Install** retrieves files. The app uses private pack directories and the standard Python runtime. It leaves the global Python environment alone. The recommended Kokoro and Whisper model archives total about 249 MB. Platform-specific runtime files bring the maximum combined download to 292 MB. Each installation checks for 450 MiB of free working space.
 
 | Component | Source and purpose |
 | --- | --- |
 | Whisper tiny | [sherpa-onnx ASR models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), multilingual transcription |
 | Kokoro int8 v1.0 | [sherpa-onnx TTS models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models), US English synthesis |
-| Runtime | [sherpa-onnx](https://pypi.org/project/sherpa-onnx/2.0.4/) and [sherpa-onnx-core](https://pypi.org/project/sherpa-onnx-core/2.0.4/) 2.0.4 wheels |
+| Kitten Nano 0.8 and Piper es_MX Claude | [Additional pinned assets and voice catalogs](../crates/vectocode-core/src/voice/speech-extra.lock.json) with sherpa-onnx 1.13.8 |
+| Whisper and Kokoro runtime | [sherpa-onnx](https://pypi.org/project/sherpa-onnx/2.0.4/) and [sherpa-onnx-core](https://pypi.org/project/sherpa-onnx-core/2.0.4/) 2.0.4 wheels |
 
 The manifest in `crates/vectocode-core/src/voice/speech.lock.json` pins source files and SHA-256 hashes. Supported wheel combinations cover x64 and ARM64 on Linux, macOS and Windows. This requires a compatible system Python and operating system. Availability of a wheel alone does not guarantee the machine can load it. Run **Verify** on the target computer. No weights are bundled in the desktop application.
 

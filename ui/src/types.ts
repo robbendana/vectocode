@@ -53,6 +53,7 @@ export interface ContextInfo {
   lastCompaction?: { id: string; reason: string; beforeTokens: number; afterTokens: number; createdAt: string } | null;
   autoCompact?: { enabled: boolean; windowPercent: number; windowTokens: number | null; effectiveCeilingTokens: number; source?: string };
   breakdown?: { rulesTokens: number; memoryTokens: number; filesTokens: number | null; toolsTokens: number | null; chatTokens: number };
+  ruleEstimates?: {name:string;tokens:number}[]; availableSkills?:string[];
   loadedRules?: string[]; envVars?: { key: string; layer: string }[]; shieldMode?: string; activeWorktree?: string;
 }
 export interface RunToolEvent { name: string; detail: string; status: "running" | "done" | "error" }

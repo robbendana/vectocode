@@ -1,0 +1,218 @@
+{
+  "models": {
+    "kitten": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-int8.tar.bz2",
+      "size": 31220690,
+      "sha256": "6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd",
+      "modelDigest": "913a3abdb3e712e6fc80dd3ab119306eb03b96be8cbbb46a2dfa213ae483ff98",
+      "voices": {
+        "kitten_1": 0,
+        "kitten_2": 1,
+        "kitten_3": 2,
+        "kitten_4": 3,
+        "kitten_5": 4,
+        "kitten_6": 5,
+        "kitten_7": 6,
+        "kitten_8": 7
+      }
+    },
+    "piper": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_MX-claude-high-int8.tar.bz2",
+      "size": 21216685,
+      "sha256": "0f9fc9c07d2e17bdc0f5f33a657addae92085da85704cb86a861e59d32f3bbfa",
+      "modelDigest": "a0faa31bc3bc533abf7c1016d41574b31e3b687b786b090cabd5eb1d59678458",
+      "voices": {
+        "es_MX-claude-high": 0
+      }
+    }
+  },
+  "platforms": {
+    "linux-x86_64": {
+      "core": {
+        "url": "https://files.pythonhosted.org/packages/b6/ca/e27c1fb5c54b181d4a5450f3d5c789d9da02eb42dc9b20cfdab5dda4c864/sherpa_onnx_core-1.13.8-py3-none-manylinux2014_x86_64.whl",
+        "sha256": "4da90acf435373d7b2ba9cc0be806e7e274d28f63f5780880b5dea6721626e36",
+        "size": 10642497
+      },
+      "310": {
+        "url": "https://files.pythonhosted.org/packages/00/1a/0f29700fcd04a741630d12830fb7030196138b6d5ca515e75e2fac309649/sherpa_onnx-1.13.8-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "sha256": "e4dc9c672a089c94c7bcb2439c2413928de58b98418907dc639c07dd557eacd7",
+        "size": 4398430
+      },
+      "311": {
+        "url": "https://files.pythonhosted.org/packages/ae/c6/1fe91047af08b30806f18fac55639037d3cf0247aeec97b7b7884407d6bf/sherpa_onnx-1.13.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "sha256": "94fd1476b56ed36b851da8db9bd5144e92f669007ad54e0d8094913e4fbf1418",
+        "size": 4398381
+      },
+      "312": {
+        "url": "https://files.pythonhosted.org/packages/13/78/2f712b7408ddbb64614c20388912414705b728516224e737b63f2adec94a/sherpa_onnx-1.13.8-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "sha256": "6949773017647febc0c3696dffb2c67dd3febd4737b87e3dd135a42773704a06",
+        "size": 4400575
+      },
+      "313": {
+        "url": "https://files.pythonhosted.org/packages/8f/eb/b77acde02d9eee359436ade9239d9ade4351b09fbe85387a293f341c19ed/sherpa_onnx-1.13.8-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "sha256": "0e5d870fb0648befb94e260c11de4cf4b293b2a90a63e3a6a2869be698927bc4",
+        "size": 4401242
+      },
+      "314": {
+        "url": "https://files.pythonhosted.org/packages/2d/e2/b1af63c1f6a9e0025cbc9aa3b1814ba97ede63db0ad9f297bb9f268fdfc2/sherpa_onnx-1.13.8-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "sha256": "97309e4b5d9850490085da61e35b0fca002a39ec9da93cd9e21d2d0dcc1cc62a",
+        "size": 4403669
+      }
+    },
+    "linux-arm64": {
+      "core": {
+        "url": "https://files.pythonhosted.org/packages/9c/72/02227b14cd3fb3d504a8814ad144ed321a53331948c893821e02f4abb1d7/sherpa_onnx_core-1.13.8-py3-none-manylinux2014_aarch64.whl",
+        "sha256": "a51a03d55c376c32e15dd63ea852236042ba91a5cd73e253bbf7cf21f6582ba9",
+        "size": 13353426
+      },
+      "310": {
+        "url": "https://files.pythonhosted.org/packages/3b/a6/a737e37411ff653a12570447964fb9ab98285f3520e32d725a60364eb7b1/sherpa_onnx-1.13.8-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+        "sha256": "5632772fbb7920c0ff447a4f610b8c1088e157c43bfd64f61fb727a7e4d8dd03",
+        "size": 4175633
+      },
+      "311": {
+        "url": "https://files.pythonhosted.org/packages/c6/02/f2300e5cb07a611afcac5699a97c8d6f229f53a7c751882818ed40a7f72f/sherpa_onnx-1.13.8-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+        "sha256": "b56808d19a79368dcaa507d02a4c1ce537ca713fab9fedd91256b4ec599c6bf7",
+        "size": 4177610
+      },
+      "312": {
+        "url": "https://files.pythonhosted.org/packages/1f/5f/22e1571146b2c0b581657562d5919b69da13ed93dc70049f42d45fe9e84c/sherpa_onnx-1.13.8-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+        "sha256": "2520b1e7b779a29a493a8cec893612218dfad7304786bf3f64df2ff7ac6c3302",
+        "size": 4176945
+      },
+      "313": {
+        "url": "https://files.pythonhosted.org/packages/13/e3/115476caa9f80cd5f55e4e7b777a6c2d01a133d10f8fae574ba869fc48c3/sherpa_onnx-1.13.8-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+        "sha256": "916ec38242e779ee3a99f7b161bd1bf3b02a7fad34cb073d091021c0469e0b58",
+        "size": 4177700
+      },
+      "314": {
+        "url": "https://files.pythonhosted.org/packages/4f/9a/51821829b5735b3d7ce607992a62fe93d5f7215cda324c11191c77d49b9b/sherpa_onnx-1.13.8-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+        "sha256": "45f16c9fabc3d7ce31ba9722ff8196627ddcaa5ffd02413ad0664ad1952ba419",
+        "size": 4182835
+      }
+    },
+    "win32-x86_64": {
+      "core": {
+        "url": "https://files.pythonhosted.org/packages/94/38/64356ad97f68fffcf01fe7545407ad18a2ea86c1ffae5b0950f7fac73638/sherpa_onnx_core-1.13.8-py3-none-win_amd64.whl",
+        "sha256": "5579e80196d516e6dae23c8f629292ce3142ab8869925d32b94612fd86f93733",
+        "size": 16903581
+      },
+      "310": {
+        "url": "https://files.pythonhosted.org/packages/1f/3a/9859af00fbc1f2642dab899eb18a9af559cee47ef7926e1fe8fff61b7700/sherpa_onnx-1.13.8-cp310-cp310-win_amd64.whl",
+        "sha256": "8daac368dc1988f314a201df1dd45b62e5fb39be4f87c3ee4359c4a4f2a3f18d",
+        "size": 2283132
+      },
+      "311": {
+        "url": "https://files.pythonhosted.org/packages/a8/95/9325a66149d5a54c53161eba9ba77f8ea7068dc8f921c3d8b75174261211/sherpa_onnx-1.13.8-cp311-cp311-win_amd64.whl",
+        "sha256": "171e6fac715bae20e11829e8dbfc70ed990ede1b35e6332f8121b27691a002de",
+        "size": 2283357
+      },
+      "312": {
+        "url": "https://files.pythonhosted.org/packages/24/af/33e9dcaa527bbc0c2526959713626607a46da2d7b19871b7773d8607d356/sherpa_onnx-1.13.8-cp312-cp312-win_amd64.whl",
+        "sha256": "566e49ad3fb2aa8ceb723a52f9809aa6c2ee0a5eb3b0946c3fd2374af807a5c6",
+        "size": 2287856
+      },
+      "313": {
+        "url": "https://files.pythonhosted.org/packages/52/1f/a96759b33dab99647e57f94040d678c332e0d7eb595127d1e0b4e0b9af27/sherpa_onnx-1.13.8-cp313-cp313-win_amd64.whl",
+        "sha256": "195455d8d6cc49f616e9d459b7d08f10a32daf2ddcbe90d4d479a8ba9aab28bf",
+        "size": 2288187
+      },
+      "314": {
+        "url": "https://files.pythonhosted.org/packages/24/a5/100a7c200e696b2756838b0bdb83e9cf96f62e524d44d43daba0a8e9d6fe/sherpa_onnx-1.13.8-cp314-cp314-win_amd64.whl",
+        "sha256": "1ced230bdd02f4d50106ce5c41e5f9142b45248e67ca532c84439d0475932bb8",
+        "size": 2353481
+      }
+    },
+    "win32-arm64": {
+      "core": {
+        "url": "https://files.pythonhosted.org/packages/e4/e0/236bde7b6b9909d2f7f4282b9e18f5fa8d64b841e63265b508a86c3687a8/sherpa_onnx_core-1.13.8-py3-none-win_arm64.whl",
+        "sha256": "85e9b12e9e985d73ad9165a1122c396e2c9384256a4023cd7cf9c91bc8d32073",
+        "size": 16067491
+      },
+      "311": {
+        "url": "https://files.pythonhosted.org/packages/86/e6/e86545b64d55e134f9eb15641d69943bc34b68d9db187043c6e95d002123/sherpa_onnx-1.13.8-cp311-cp311-win_arm64.whl",
+        "sha256": "41c3433fc044936808a9799b89a5e4c4f7b79d68eda8600d900a3f3724074099",
+        "size": 2242706
+      },
+      "312": {
+        "url": "https://files.pythonhosted.org/packages/ea/0e/237f9baaa3da5c029a06803a7587d4717ec191284d6f3972c679683ad6d8/sherpa_onnx-1.13.8-cp312-cp312-win_arm64.whl",
+        "sha256": "1613f14db38b6936098c660f610baee95541378edbdec39a973a591d8df58f5b",
+        "size": 2249666
+      },
+      "313": {
+        "url": "https://files.pythonhosted.org/packages/71/96/86a9571b95336e9968519acedcb33f17fb4c3512e961344f6daed47636cc/sherpa_onnx-1.13.8-cp313-cp313-win_arm64.whl",
+        "sha256": "15e2d2ac2524e42efb40057f6e1d7cc53529417e791f5cf1bdd721a0ec2b1f7e",
+        "size": 2245867
+      },
+      "314": {
+        "url": "https://files.pythonhosted.org/packages/1f/38/ce056f2cdcfa9abcf40ea572cc8ece2fac4fe19a5fe2f1ec589cf71e412c/sherpa_onnx-1.13.8-cp314-cp314-win_arm64.whl",
+        "sha256": "ecce26fe96e4b733356568fac1e99df7038e9871b94b70d9f731e2ea8656db67",
+        "size": 2314981
+      }
+    },
+    "darwin-x86_64": {
+      "core": {
+        "url": "https://files.pythonhosted.org/packages/17/2d/98e309811cff9fec48ae48a051b4caab44046755f6bc58daab0c475f40cb/sherpa_onnx_core-1.13.8-py3-none-macosx_10_15_x86_64.whl",
+        "sha256": "917422880287baa0f0ae1bd10d9528fa78af8cc7c233d2a953a185a4fe8d83f2",
+        "size": 10878335
+      },
+      "310": {
+        "url": "https://files.pythonhosted.org/packages/71/3c/8fcc17d15becd123001dc21032f5d3c7a56186de7307d74355cefe2defd3/sherpa_onnx-1.13.8-cp310-cp310-macosx_10_15_x86_64.whl",
+        "sha256": "985560e02f7b2dcf9d28afb1a055bf7d2f6c1da91d9537f15b098d30a903ed55",
+        "size": 2331118
+      },
+      "311": {
+        "url": "https://files.pythonhosted.org/packages/d6/be/c2b2a42ffcb22224fa95c62280cdc1f955f30f21805a2fda7fd182539628/sherpa_onnx-1.13.8-cp311-cp311-macosx_10_15_x86_64.whl",
+        "sha256": "a00d9ceeb4d9531d2f5bd90d194d53408461c5aa6ff46e65f8776ed37007f3d0",
+        "size": 2332701
+      },
+      "312": {
+        "url": "https://files.pythonhosted.org/packages/36/e6/a19257d7c60bf04c07f8d0772b943b6596b6b10cfb0694b7794d36630d40/sherpa_onnx-1.13.8-cp312-cp312-macosx_10_15_x86_64.whl",
+        "sha256": "ef218d6545a9dcc2aff7043f39026c7d78d6cf46a3876d450d508feebffc00a9",
+        "size": 2350796
+      },
+      "313": {
+        "url": "https://files.pythonhosted.org/packages/7d/4d/b442afd30eff64b83112b54fa866c5d2e3a5aeec13ee8bd665c7b146fba1/sherpa_onnx-1.13.8-cp313-cp313-macosx_10_15_x86_64.whl",
+        "sha256": "5f8df54514af5025b9d428403dd9a27f6fe252b5e162311bf5c47228a50d0cc5",
+        "size": 2351015
+      },
+      "314": {
+        "url": "https://files.pythonhosted.org/packages/f5/fb/e8a289419f38ed9eb1882d22c12a2680254e5eb945e8e2517c5b2281dd23/sherpa_onnx-1.13.8-cp314-cp314-macosx_10_15_x86_64.whl",
+        "sha256": "22f699e1fb2e8dafe02b1521ce74e0928b38cb68ad19f481380acf51e6a6965b",
+        "size": 2351239
+      }
+    },
+    "darwin-arm64": {
+      "core": {
+        "url": "https://files.pythonhosted.org/packages/8c/2a/2a47b423fe009bbbcb6d7eed7bcba755d6f9ae923b5664c7208128c32d06/sherpa_onnx_core-1.13.8-py3-none-macosx_11_0_arm64.whl",
+        "sha256": "9312bbd46c93e31cecd3abda9cc8e71881d86cc3da3c35c7445ab04025b9fc3e",
+        "size": 9552498
+      },
+      "310": {
+        "url": "https://files.pythonhosted.org/packages/c1/b5/0038c5290e0d50dc8bf874d1b092473e2a0df4f14e3380e4890db0d7ebdd/sherpa_onnx-1.13.8-cp310-cp310-macosx_11_0_arm64.whl",
+        "sha256": "de34065c973de30bf5cd333dbc1214e953f9fef61abc41e076b9afd9f8e22e63",
+        "size": 2140147
+      },
+      "311": {
+        "url": "https://files.pythonhosted.org/packages/a9/74/dafb3c1c1ff82fc00abd098ade44811e48f3af88b4e3c2f1628567d0e80b/sherpa_onnx-1.13.8-cp311-cp311-macosx_11_0_arm64.whl",
+        "sha256": "8bb2b86ce44b5c5bb9949977177ddc36954c51097f81284d5ac48588e821ec07",
+        "size": 2141306
+      },
+      "312": {
+        "url": "https://files.pythonhosted.org/packages/78/6e/8d9b92e95896ec500084e706529f5637eff797246e74c498922f6aa13a53/sherpa_onnx-1.13.8-cp312-cp312-macosx_11_0_arm64.whl",
+        "sha256": "04b9268c348e9f4bd61315754ad06b02a3c185d3d7770acd8e2dcee9c2e039f9",
+        "size": 2146858
+      },
+      "313": {
+        "url": "https://files.pythonhosted.org/packages/ce/7b/9829c8e222e6103fd3571523252974c1095c49ae7d1511babf46c4f0d6ea/sherpa_onnx-1.13.8-cp313-cp313-macosx_11_0_arm64.whl",
+        "sha256": "2c5a1799c326715b1ee69dae3be48883ddc6fb922fb813067606f7e9a29ea234",
+        "size": 2147122
+      },
+      "314": {
+        "url": "https://files.pythonhosted.org/packages/33/f5/ff7f45799a1a77f165410fce5080be2cb59cfc98375bf4a56d7d1fe80540/sherpa_onnx-1.13.8-cp314-cp314-macosx_11_0_arm64.whl",
+        "sha256": "7fa6ec595a8b4bba2b91e6f8e58647777050ac4eb9845f5a5026c20636c0e2be",
+        "size": 2149334
+      }
+    }
+  }
+}

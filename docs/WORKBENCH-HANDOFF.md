@@ -1,16 +1,19 @@
 # VectoCode desktop handoff
 
-**Pre-100 desktop scope** — Include [D01–D16 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D17 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
 
 **Start here when continuing this branch in Antigravity, Codex or another editor.** December 13, 2026 UTC. This is a development checkpoint. Changes belong on the checkpoint branch or a branch based on it. Preserve the default branch. No release, deployment or external account test is part of recovery.
 
 [Visual standard](PLATINUM-UI.md) · [Approved examples and screenshots](platinum/README.md) · [Desktop queue](DESKTOP-QUEUE.md) · [Workflow map](WORKFLOWS.md) · [API contracts](API-CONTRACT.md)
 
-## Next desktop checkpoint
+## Current desktop checkpoint
+
+Read the [desktop field guide](DESKTOP-FIELD-GUIDE.md) for the browser, speech packs, archives, local checks, scope and permission boundaries. The latest [verification record](DESKTOP-VERIFICATION.md) separates Linux runs from remaining device and account checks. Keep the sidebar compact. The latest layout reserves separate space for conversations and workspace tools.
+
 
 - Continue from the latest remote backup branch. Verify the presence of [the interruption test](../tests/voice-interruptions.mjs) and [the desktop menu study](proposals/desktop-menus/VectoCode-Desktop-Menus.md). Inspect the working tree before editing. Preserve all unrelated edits.
-- [File, Edit, View and Help](proposals/desktop-menus/VectoCode-Desktop-Menus.md) are approved. The four labels beside the title felt crowded. The new offline study defaults to a single button. Wire live commands with focus, keyboard, terminal and active-work protection. Preserve the cross-platform UI and the separate workspace summary.
+- [File, Edit, View and Help](proposals/desktop-menus/VectoCode-Desktop-Menus.md) are approved. The four labels beside the title felt crowded. The workbench uses one button. Retain focus, keyboard, terminal and active-work protection when extending the menu. Preserve the cross-platform UI and the separate workspace summary.
 - The newest voice work covers returning to mute after one manual utterance, preserving hands-free capture, suppressing interrupted replies and naming the actual local speech engine. Verify the combined app against the same source revision. Use the [test record](DESKTOP-VERIFICATION.md) to separate earlier passes from remaining checks.
 - Triage each active item in the [queue](DESKTOP-QUEUE.md) against current behavior. Fleet controls beyond the supported engine, checks for all work modes, direct editing of unsupported file types and real device coverage remain separate questions. Keep simulation labels and permissions intact.
 - Rebuild the Linux desktop with its matching server, rerun launch and recovery, and make a clean, verified handoff. Keep Windows hardware, real microphone and authenticated provider acceptance with the owner. Leave phone development and the 100-improvement pass paused.

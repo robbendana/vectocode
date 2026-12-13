@@ -5,9 +5,9 @@ import "./appearance.css";
 import "./settings-dialog.css";
 import "./settings-voice.css";
 import "./settings-pages.css";
-import { state, emit, on, toast, activeProject, activeThread } from "./state";
+import { state, persist, emit, on, toast, activeProject, activeThread } from "./state";
 import { get, post, tryGet, ApiError } from "./api";
-import { loadQuota } from "./data";
+import { loadQuota, patchThread, openThread } from "./data";
 import { acts } from "./actions";
 import { confirmBox } from "./overlays";
 import { PARITY_SETTINGS, PARITY_COMMANDS, type SettingDef } from "./generated/parity";
@@ -581,12 +581,27 @@ function advancedGroup(name: string, items: SettingDef[], extra = ""): string {
   return items.length ? `<details class="adv-fold set-advanced"><summary>${esc(name)}</summary>${items.map(control).join("")}${extra}</details>` : "";
 }
 
+function archivedChats(): string {
+  const chats = state.threads.filter(t => t.archived);
+  return `<details class="saved-chats"><summary>Archived chats · ${chats.length}</summary>
+    ${chats.length ? `<input class="field" type="search" id="archive-filter" placeholder="Search archived chats" aria-label="Search archived chats">
+    ${chats.map(t => {
+      const project = state.projects.find(p => p.id === t.projectId);
+      const label = project ? project.name + " · " + (t.worktree || "main") : t.projectId && t.projectId !== "default" ? "Project unavailable" : "General";
+      return `<div class="set-row"><div><strong>${esc(t.title)}</strong><p>${esc(label)}</p></div>
+        <button class="btn-sec btn-sm" data-act="restore-chat" data-id="${esc(t.id)}">Restore and open</button>
+        <button class="btn-ghost" title="Delete conversation" aria-label="Delete conversation" data-act="ctx-delete" data-id="${esc(t.id)}">${icon("trash",16)}</button></div>`;
+    }).join("")}` : "<p>Archived chats appear here. Restoring a chat keeps its history and working copy.</p>"}
+  </details>`;
+}
+
 function generalSectionHtml(items: SettingDef[]): string {
   const model = String(effectiveOf(items.find(d => d.key === "model")!).value ?? "");
   const source = (state.providers.length ? state.providers : providers).find(p => p.models.includes(model) || p.modelItems?.some(m => m.id === model));
   const status = source ? source.authenticated ? "Signed in" : source.installed ? "Sign-in needed" : "Not installed" : "";
   return `<div class="hline-card">
     ${settingGroup("New chats",items)}
+    ${archivedChats()}
     <div class="set-link-row set-row">
       ${icon("chart",19)}<div><strong>${source ? esc(source.name) : "Model availability"}</strong>
       <p>${source ? `${status} · ${esc(model)}` : "Check which providers and models are available on this computer."}</p></div>
@@ -1204,6 +1219,29 @@ async function addChipValue(sv: string, rawVal: string): Promise<void> {
 }
 
 export function initSettingsView(): void {
+  document.addEventListener("input", e => {
+    const field = e.target as HTMLInputElement;
+    if (field.id !== "archive-filter") return;
+    const query = field.value.trim().toLocaleLowerCase();
+    for (const row of $$(".saved-chats .set-row")) row.hidden = !row.firstElementChild?.textContent?.toLocaleLowerCase().includes(query);
+  });
+  on("threads", () => {
+    if (state.view === "settings" && $(".saved-chats")) rerender();
+  });
+  acts["restore-chat"] = async b => {
+    const t = state.threads.find(t => t.id === b.dataset.id && t.archived);
+    if (!t || b.hasAttribute("disabled")) return;
+    const project = state.projects.find(p => p.id === t.projectId);
+    if (project?.archived) { toast("Restore the project first to reopen this chat.", true); return; }
+    b.setAttribute("disabled","");
+    const before = state.threadId;
+    const ok = await patchThread(t.id, {archived:false});
+    b.removeAttribute("disabled");
+    if (!ok || state.view !== "settings" || before !== state.threadId || activeSec() !== "general") return;
+    state.sb.archivedOnly = false;
+    persist();
+    await openThread(t.id);
+  };
   initializeAppearance();
   initConnectorAccess();
   let returnTo: HTMLElement | null = null;

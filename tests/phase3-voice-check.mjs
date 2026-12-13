@@ -342,6 +342,11 @@ async function main() {
 
     const preStatus = await apiJson(baseUrl, "GET", "/api/voice/status");
     assert.equal(preStatus.status, 200);
+    assert.equal(preStatus.json.config.provider, "local_whisper_piper");
+    assert.equal(preStatus.json.config.localVoiceSource, "built_in");
+    assert.equal(preStatus.json.config.localTtsEngine, "kokoro");
+    assert.equal(preStatus.json.config.speaker, "af_heart");
+    assert.equal(preStatus.json.state.active, false);
     assert.equal(
       preStatus.json.config.keychainConfigured.gemini_live,
       false,
@@ -370,8 +375,11 @@ async function main() {
       true,
       "Saving GEMINI_API_KEY via PUT must immediately flip keychainConfigured.gemini_live"
     );
-    assert.equal(statusAfterKeySave.json.bridge.transport, "gemini_live_ws");
-    assert.equal(statusAfterKeySave.json.bridge.ready, true);
+    assert.equal(statusAfterKeySave.json.bridge.transport, "local_whisper_kokoro_pack");
+    const selectedCloud = await apiJson(baseUrl, "PUT", "/api/voice/config", {provider: "gemini_live"});
+    assert.equal(selectedCloud.json.bridge.transport, "gemini_live_ws");
+    assert.equal(selectedCloud.json.config.speaker, "Kore");
+    assert.equal(selectedCloud.json.bridge.ready, true);
 
     // 1. Voice status + config + SSRF + Keychain booleans + persistence
     logStep("1/7 Testing GET /api/voice/status, PUT /api/voice/config, SSRF guard, and persistence...");

@@ -660,3 +660,19 @@ export function initGithub(): void {
   };
 
 }
+
+export function reviewInbox(){
+  const ov=currentCheckout()?projState.data:null;
+  const rows=ov?.pullRequests??[];
+  const login=ghStatus.login?.toLowerCase();
+  const group=(own:boolean)=>rows.filter(r=>!!login && r.author.toLowerCase()===login ? own : !own);
+  return `<h3>Pull requests</h3>${!ov?.connected?'<button data-act="gh-open-settings">Check GitHub connection</button>':
+    ov.reviewsAvailable===false?"Review list unavailable.":!rows.length?"No open requests returned.":
+    `<input class="field" id="review-filter" type="search" placeholder="Search or paste a PR link" aria-label="Search pull requests">
+    ${[true,false].map(own=>group(own).length?`<h3>${own?"Authored by me":"Open in this repository"}</h3>${group(own).map(r=>{
+      const link=safeHttps(r.url);
+      return `<button class="review-pr" data-act="gh-open-external" data-url="${esc(link||"")}" ${link?"":"disabled"} data-key="${esc([link,r.author,r.title,"#"+r.number].join(" ").toLowerCase())}">
+        #${r.number} · ${esc(r.title)} ${icon("external",12)}
+        <small>${esc(r.author)} · ${esc(r.headBranch)} → ${esc(r.baseBranch)}</small></button>`;
+    }).join("")}`:"").join("")}`}`;
+}
