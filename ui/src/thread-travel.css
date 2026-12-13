@@ -1,0 +1,35 @@
+.thread-stage { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; }
+#center:has(#voice-dock.voice-stage) .thread-stage { display:none; }
+#center .thread-stage:has(.thread-travel:not([hidden])) .thread-scroll { padding-left:clamp(40px, 3.5vw, 54px); }
+.thread-travel:not([hidden]) {
+  position:absolute; left:4px; inset-block:3px; margin-block:auto; max-height:340px;
+  width:26px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:5px; color:var(--text-3); user-select:none; overflow:hidden;
+}
+.thread-travel button {
+  width:26px; flex:0 1 26px; min-height:0; display:grid; place-items:center;
+  color:inherit; padding:0; border-radius:6px;
+}
+.thread-travel button:last-child svg { transform:rotate(180deg); }
+.thread-travel button[aria-disabled=true] { opacity:.46; cursor:default; }
+.thread-travel button[aria-disabled=false]:hover { background:var(--hover); color:var(--text); }
+#center .thread-travel button:focus-visible { outline:1px solid var(--vc-accent-ink); outline-offset:-2px; }
+.thread-travel [role=slider] {
+  position:relative; flex:1; width:100%; margin-block:3px; touch-action:none; cursor:pointer;
+  background:linear-gradient(var(--line-3),var(--line-3)) center/1px 100% no-repeat;
+}
+.thread-travel [role=slider] span, .thread-travel [role=slider]::after {
+  position:absolute; left:50%; transform:translate(-50%,-50%); height:1px; width:7px;
+  background:currentColor; opacity:.66;
+}
+.thread-travel [role=slider] span::before { content:""; position:absolute; inset:-2px -6px; }
+.thread-travel [role=slider] span:hover { color:var(--vc-accent-ink); width:10px; }
+.thread-travel [role=slider]::after {
+  content:""; pointer-events:none; top:var(--position); width:6px; height:6px; opacity:1;
+  border-radius:50%; box-shadow:0 0 0 2px var(--canvas); background:var(--vc-accent-ink);
+}
+.thread-travel [role=slider]:is(:hover,:focus-visible) span { opacity:1; }
+#center .thread-travel [role=slider]:focus-visible { outline:none; }
+#center .thread-travel [role=slider]:focus-visible::after {
+  outline:1px solid var(--vc-accent-ink); outline-offset:2px;
+}

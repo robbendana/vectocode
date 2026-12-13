@@ -21,6 +21,115 @@ class Reading(Thread):
             document.documentElement.scrollWidth<=innerWidth"""))
         expect(self.prompt).to_have_value("Keep my draft.")
 
+    def test_navigation(self):
+        p=self.page
+        self.appearance()
+        turns=[
+            ("What should I check before editing?", "Start with the draft. Save a copy and check which branch is open."),
+            ("How can I see the changes?", "Open Review to compare the changed lines with the original."),
+            ("Can I keep working while the tests run?", "Yes. You can follow the results here while you work on another draft."),
+            ("Where will I find the report?", "The report will appear here when the checks finish."),
+            ("What happens to my notes?", "Your notes stay with this conversation. You can reopen it from the sidebar."),
+        ]
+        self.answer("Let’s prepare a working copy.", [
+            dict(id=f"turn-{i}", role="assistant" if i%2 else "user", kind="chat",
+                 content=turns[(i//2)%len(turns)][i%2]) for i in range(20)])
+        sc=p.locator("#thread-scroll")
+        nav=p.locator(".thread-travel")
+        track=nav.get_by_role("slider")
+        first=nav.get_by_role("button",name="Jump to beginning")
+        last=nav.get_by_role("button",name="Jump to latest")
+        expect(track).to_have_attribute("aria-valuenow","100")
+        first.click()
+        expect(self.row).to_be_in_viewport()
+        self.assertEqual(sc.evaluate("e=>e.scrollTop"),0)
+        track.press("ArrowDown")
+        self.assertGreater(sc.evaluate("e=>e.scrollTop"),0)
+        track.press("Home")
+        expect(track).to_have_attribute("aria-valuenow","0")
+        mark=track.locator("span").nth(6).bounding_box()
+        p.mouse.click(mark["x"]+3,mark["y"])
+        self.assertTrue(sc.evaluate("""e=>Array.from(e.querySelectorAll('.message-row')).some(
+            row=>Math.abs(row.getBoundingClientRect().top-e.getBoundingClientRect().top-8)<2)"""))
+        self.capture("thread-timeline")
+        for w,h in [(735,426),(480,360),(1440,900)]:
+            p.set_viewport_size(dict(width=w,height=h))
+            p.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+            self.assertTrue(nav.evaluate("""n=>{
+              const b=n.getBoundingClientRect(), c=document.querySelector('#thread-col').getBoundingClientRect();
+              return b.right<=c.left && b.top>=document.querySelector('.thread-head').getBoundingClientRect().bottom
+                && b.bottom<=document.querySelector('#comp-host').getBoundingClientRect().top &&
+                [...n.children].every(el=>el.getBoundingClientRect().height>=24);
+            }"""))
+            if w==480: self.capture("thread-timeline-tile")
+            last.click()
+            expect(track).to_have_attribute("aria-valuenow","100")
+            first.click()
+            expect(track).to_have_attribute("aria-valuenow","0")
+            self.no_overflow()
+        track.press("End")
+        expect(p.locator('[data-message="turn-19"]')).to_be_in_viewport()
+        track.press("PageUp")
+        # A reader just above the bottom should stay there even on a small delta.
+        sc.evaluate("e=>e.scrollTop=e.scrollHeight-e.clientHeight-45")
+        before=sc.evaluate("e=>e.scrollTop")
+        self.assertGreater(before,0)
+        def stream(text):
+            p.evaluate("data=>eventSocket.onmessage({data:JSON.stringify(data)})",
+                       dict(type="run.delta",runId="run_recover",threadId="recover",text=text))
+            expect(p.locator('[data-run-delta="run_recover"]')).to_contain_text(text.strip())
+            p.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        stream(" The first check passed.")
+        self.assertEqual(sc.evaluate("e=>e.scrollTop"),before)
+        last.click()
+        stream(" The second check passed. You can review the updated report here.")
+        p.wait_for_function("()=>{const e=document.querySelector('#thread-scroll');return e.scrollHeight-e.clientHeight-e.scrollTop<=1}")
+        self.no_overflow()
+
+    def test_dense_timeline(self):
+        p=self.page
+        self.answer("Project notes.", [dict(id=f"note-{i}",role="user",kind="chat",
+                    content=f"Review paragraph {i}.") for i in range(160)])
+        p.set_viewport_size(dict(width=480,height=360))
+        track=p.locator(".thread-travel [role=slider]")
+        expect(track).to_be_visible()
+        p.wait_for_function("document.querySelector('.thread-travel [role=slider]').clientHeight < 130")
+        p.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        ticks=track.locator("span")
+        self.assertGreater(ticks.count(),2)
+        self.assertLessEqual(ticks.count(),track.bounding_box()["height"]/6)
+        # The arrow keys still reach consecutive turns when the ticks are combined.
+        track.press("Home")
+        track.press("ArrowDown")
+        for i in range(4):
+            track.press("ArrowDown")
+            expect(p.locator(f'[data-message="note-{i}"]')).to_be_in_viewport()
+        track.press("End")
+        expect(track).to_have_attribute("aria-valuenow","100")
+        self.no_overflow()
+
+    def test_single_answer(self):
+        p=self.page
+        self.answer("A short answer.")
+        p.locator("[data-lang-toggle]:visible").first.click()
+        nav=p.locator(".thread-travel")
+        expect(nav).to_be_hidden()
+        self.row.locator(".lead-text").evaluate("el=>el.textContent='A paragraph about a project. '.repeat(800)")
+        track=nav.get_by_role("slider",name="Cronología de la conversación")
+        expect(track).to_be_visible()
+        box=track.bounding_box()
+        x=box["x"]+12
+        p.mouse.move(x,box["y"]+8)
+        p.mouse.down()
+        p.mouse.move(x+45,box["y"]+box["height"]*.64,steps=6)
+        p.mouse.up()
+        expect(track).to_have_attribute("aria-valuenow","64")
+        track.press("Home")
+        expect(track).to_have_attribute("aria-valuenow","0")
+        self.row.locator(".lead-text").evaluate("el=>el.textContent='A short answer.'")
+        expect(nav).to_be_hidden()
+        self.no_overflow()
+
     def test_split_reading(self):
         p=self.page
         self.appearance()

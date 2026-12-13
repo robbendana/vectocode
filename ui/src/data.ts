@@ -1,3 +1,4 @@
+import { atLatest } from "./thread-travel";
 import { showDetailedSteps } from "./appearance";
 import { get, post, patch, del, q, tryGet, wsUrl, ApiError } from "./api";
 import { modeLabel } from "./modes";
@@ -409,11 +410,12 @@ function handleRunEvent(m: any): void {
         emit("thread");
         return;
       }
+      const sc = document.getElementById("thread-scroll");
+      const follow = sc && atLatest(sc);
       el.textContent = r.outputText || "";
       const sum = document.querySelector<HTMLElement>(`[data-run-summary="${CSS.escape(r.id)}"]`);
       if (sum) sum.textContent = runSummaryText(r);
-      const sc = document.getElementById("thread-scroll");
-      if (sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 120) sc.scrollTop = sc.scrollHeight;
+      if (sc && follow) sc.scrollTop = sc.scrollHeight;
     } else emit("thread");
   } else if (m.type === "run.tool") {
     r.toolEvents ??= [];

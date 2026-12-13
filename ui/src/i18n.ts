@@ -8,6 +8,10 @@ let lang: Lang = lsGet<Lang>("vc.lang", "en") === "es" ? "es" : "en";
 export const getLang = (): Lang => lang;
 
 const ES: Record<string, string> = {
+  "Conversation navigation": "Navegar por la conversación",
+  "Conversation timeline": "Cronología de la conversación",
+  "Jump to beginning": "Ir al inicio",
+  "Jump to latest": "Ir al final",
   "The model, mode or permissions changed. Reopen your reply to review.": "Cambió el modelo, el modo o los permisos. Vuelve a abrir la respuesta para revisarla.",
   "The original message or checkout changed. Select the quote again in its chat.": "Cambió el mensaje original o la copia de trabajo. Selecciona el pasaje otra vez en el chat.",
   "Check the quote and enter your reply.": "Revisa la cita y escribe tu respuesta.",

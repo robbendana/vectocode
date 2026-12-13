@@ -1,4 +1,4 @@
-# Main conversation audit · D18–D25
+# Main conversation audit · D18–D26
 
 [Roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) · [Evidence](DESKTOP-VERIFICATION.md) · [Mixed answer](continuity/pre-100/thread.png) · [HTML preview](continuity/pre-100/thread-html.png)
 
@@ -8,6 +8,14 @@
 - “Compare the choices in a table.” Use **Copy table** to paste the headers and rows into a spreadsheet. VectoCode separates columns with tabs and protects formula-like values. Copy the whole message to keep the original Markdown.
 - “Give me the HTML in a code block.” Use **Preview** to see the structure. Choose **Source** to go back. **Copy code** always gives the original block.
 - “Link the finished files using paths relative to this project.” Select a local recording to show the player. The play button stays under your control. Select the same link to close the player.
+
+## Conversation timeline
+
+[Desktop](continuity/pre-100/thread-timeline.png) · [Small tile](continuity/pre-100/thread-timeline-tile.png)
+
+Show the timeline only when the conversation scrolls. Keep the arrows and the position dot in their own left margin. The track represents scroll distance, so dragging also works within a single long answer. Use the actual message positions for marks. Merge crowded marks visually and keep individual stops available by keyboard. Keep the dot small and center it on the track, including when focused. Keep pointer targets wider than the marks.
+
+Follow new text only when the reader is at the end. Preserve the draft and leave the voice stage clear. Recalculate after changes to message height, viewport or thread. Test a live update just above the end as well as one at the end.
 
 ## Reading and activity
 

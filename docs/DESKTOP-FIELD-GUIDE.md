@@ -18,6 +18,12 @@ Use the chat’s options to archive. Open Settings → General → Archived chat
 
 Under a completed answer, use Copy, Reply, Pin, Read aloud, reactions or More. Search reactions or choose a recent one. Removing one message hides it in the chat and leaves a Restore action. Its original content remains in local storage. This does not retract anything already sent to a model. Context shows where token figures come from. Its free space and cleanup threshold use the displayed budget. Estimated rules and memory can overlap. The tools available to a model can exceed the tools actually loaded.
 
+## Move through a long chat
+
+Use the **up arrow** on the left of the conversation to reach the beginning. The **down arrow** returns to the latest output and follows new replies. The small dot shows where you are. Select a mark to jump to a message, or drag anywhere along the line to skim a long reply. This [timeline](continuity/pre-100/thread-timeline.png) appears when the chat is taller than the available space.
+
+With the timeline focused, use ↑ and ↓ to move between messages, Page Up and Page Down to move by screen, or Home and End to go straight to either end.
+
 ## Make a conversation easier to read
 
 Under **Settings → Appearance**, choose **Chat text size** and select **Apply**. Try 20 or 24 px first. The largest choice is 32 px. This changes messages, code, tables and live output while leaving menus, the sidebar and typing area at their own size. **Automatic** follows the interface setting. Use **Text size** for the interface and **Contrast → Strong** for more contrast. These choices stay on this computer.

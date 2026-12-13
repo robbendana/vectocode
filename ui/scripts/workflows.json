@@ -3328,6 +3328,26 @@
       "desktop-menu.ts button data-command=\"${id}\""
     ]
   },
+  "thread-travel": {
+    "title": "Move through a long conversation",
+    "check": "Check the first and latest arrows, individual turns, a continuous drag within one answer, keyboard access, resize and new output while reading. Keep the draft intact.",
+    "events": [
+      "thread-travel.ts sc scroll"
+    ],
+    "callbacks": [
+      "thread-travel.ts up.onclick",
+      "thread-travel.ts down.onclick",
+      "thread-travel.ts track.onpointerdown",
+      "thread-travel.ts track.onpointermove",
+      "thread-travel.ts track.onkeydown",
+      "thread-travel.ts new ResizeObserver",
+      "thread-travel.ts new MutationObserver"
+    ],
+    "fields": [
+      "thread-travel.ts button id=\"thread-first\"",
+      "thread-travel.ts button id=\"thread-latest\""
+    ]
+  },
   "thread-content": {
     "title": "Read, copy and preview an answer",
     "check": "Keep clipboard content exact, protect spreadsheet cells, restrict previews to inert content and local media, wrap long links and fold noisy logs.",

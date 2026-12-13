@@ -40,7 +40,7 @@ def main():
         sys.exit("Missing checkpoint files in HEAD or checkout. Stay read-only. " + ", ".join(missing))
     roadmap = (ROOT / "docs/ROADMAP-CHECKLIST.md").read_text(encoding="utf-8")
     ids = re.findall(r"^\| (D[0-9]+) \|", roadmap, re.MULTILINE)
-    required = {f"D{i:02}" for i in range(1, 26)}
+    required = {f"D{i:02}" for i in range(1, 27)}
     if required.difference(ids) or len(ids) != len(set(ids)):
         sys.exit("Missing or duplicate roadmap IDs. Check the roadmap against the handoff.")
     print("Local checkpoint files present. Roadmap entries", len(ids))

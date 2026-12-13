@@ -1,3 +1,4 @@
+import { atLatest, mountThreadTravel } from "./thread-travel";
 import { initThreadContent, organizeAnswer } from "./thread-content";
 import { initMessageActions, messageRow, deletedRow } from "./message-actions";
 import { initSummary, summaryButton } from "./summary";
@@ -244,7 +245,7 @@ function updateVoiceLines(): void {
   const partial = last?.meta?.interim && col.querySelector<HTMLElement>(`[data-interim="true"][data-voice-line="${CSS.escape(last.id)}"] [data-voice-words]`);
   if (!partial) { renderThread(); return; }
   const scroll = col.parentElement!;
-  const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+  const nearBottom = atLatest(scroll);
   partial.textContent = last!.content;
   if (nearBottom) scroll.scrollTop = scroll.scrollHeight;
 }
@@ -256,7 +257,7 @@ export function renderThread(): void {
   const col = document.getElementById("thread-col");
   if (!col) return;
   const sc = col.parentElement!;
-  const nearBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
+  const nearBottom = atLatest(sc);
   const groups = new Map(Array.from(col.querySelectorAll<HTMLDetailsElement>("details.thread-activity"),el=>[el.dataset.log,el.open]));
   const openLogs = new Set(Array.from(col.querySelectorAll<HTMLElement>("details[data-log][open], .worker-line.open[data-log]"),el=>el.dataset.log));
   const previousAnswers = new Map<string,HTMLElement>();
@@ -459,6 +460,8 @@ function quickPillsHtml(): string {
   </div>`;
 }
 
+let disposeTravel: (() => void) | undefined;
+
 export function renderCenter(): void {
   const r = root();
   const comp = composerEl();
@@ -478,6 +481,8 @@ export function renderCenter(): void {
     else renderSettings(surface);
     return;
   }
+  disposeTravel?.();
+  disposeTravel = undefined;
   const restoreScroll = !layer.hidden ? document.getElementById("thread-scroll")?.scrollTop : undefined;
   if (!layer.hidden) {
     layer.hidden = true;
@@ -517,11 +522,12 @@ export function renderCenter(): void {
       ${t.projectId && t.projectId !== "default" ? `<span class="thread-branch" title="${esc(t.worktree && t.worktree !== "main" ? "Safe copy · " + t.worktree : "Main folder · main")}">${icon("branch", 16)}<span class="ell">${esc(t.worktree || "main")}</span></span>` : ""}
       ${summaryButton()}
     </div>
-      <div class="thread-scroll" id="thread-scroll"><div class="thread-col" id="thread-col"></div></div>
+      <div class="thread-stage"><div class="thread-scroll" id="thread-scroll"><div class="thread-col" id="thread-col"></div></div></div>
       <div class="thread-dock" id="comp-host"></div>`;
     document.getElementById("comp-host")!.appendChild(comp);
     renderThread();
     const sc = document.getElementById("thread-scroll")!; sc.scrollTop = restoreScroll ?? sc.scrollHeight;
+    disposeTravel = mountThreadTravel(sc);
   }
   renderComposer();
 }

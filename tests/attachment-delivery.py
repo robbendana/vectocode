@@ -17,7 +17,11 @@ from pathlib import Path
 if '-p' in sys.argv or 'exec' in sys.argv:
     assert all('fixture-body' not in a for a in sys.argv)
     data=sys.stdin.buffer.read()
-    (Path.home()/(Path(sys.argv[0]).name+'.received')).write_bytes(data)
+    # Publish the capture only after the whole stream is on disk.
+    received=Path.home()/(Path(sys.argv[0]).name+'.received')
+    pending=received.with_suffix(".pending")
+    pending.write_bytes(data)
+    pending.replace(received)
     print("Read the attachment.")
 """)
     try:

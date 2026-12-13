@@ -1,7 +1,25 @@
 # Desktop verification record
 
-**Pre-100 desktop scope** — Include [D01–D25 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D26 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
+
+## Conversation timeline · December 13, 2026 UTC
+
+[Desktop](continuity/pre-100/thread-timeline.png) · [480 × 360 tile](continuity/pre-100/thread-timeline-tile.png) · [How to navigate](DESKTOP-FIELD-GUIDE.md#move-through-a-long-chat)
+
+### Linux evidence for D26
+
+- GitHub returned `8135a2c39c6a9c76e43721119dabb4fcdea4f346` for D21–D25. The fetched tree matched `5163017fbdf0fffaf868d7a60404007e7c1d3bb2`.
+- A 21-message conversation supported one-click jumps to the first message, a marked turn and the latest output. At 735 × 426, 480 × 360 and back to 1440 × 900, the draft remained intact and the controls stayed between the header and composer. With a simulated live run the view held 45 px above the end during an update. After jumping to the latest output it followed the next update.
+- The Spanish timeline appeared after a short answer grew and disappeared when it fit again. Dragging beyond the track reached the requested position within a single long reply. A 161-message test kept consecutive messages reachable by keyboard in the smallest tile.
+- A horizontal accent crowded the text. A second reviewer checked the revised dot at full size and in the smallest tile. The interaction tests independently checked pointer, keyboard and focus behavior. Run `python3 -B tests/thread-reading.py -v` against the built UI to repeat the checks.
+- The first combined run failed while decoding a partially written test capture. The local CLI substitute now publishes its capture by renaming a completed file. The full text and stored document comparisons are unchanged.
+- The rerun passed both CLI substitutes with complete Unicode input and retained text, the 66 MiB download and refusals, five targeted workflows, parity, narration, interruption and media checks. Seven focused desktop suites passed 51 tests, including 11 reading tests. The inventory covered 110 paths and 410 actions. All 39 rendered Impeccable reports were empty. The offline replay passed along with 49 reference files and 136 source and asset hashes.
+- The D26 Debian package SHA-256 is `845ccbab807a1bf3ec34890abe3eb7af94258ca9ae664f5ee71c1f6ee2faaf5b`. Both installed binaries and the UI matched the tested release. Packaged continuity, recovery, two browser tabs, clean quit, all seven end-to-end checks, Linux halves, quarter, minimize, maximize, restore and embedded asset comparison passed.
+
+### Open acceptance for D26
+
+Check [hardware and account behavior](#open-acceptance) separately. Linux tiling does not verify the Windows Snap flyout. Browser-based timeline checks used synthetic conversations and run events.
 
 ## Files, reading and desktop layout · December 13, 2026 UTC
 

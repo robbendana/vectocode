@@ -4,7 +4,7 @@ Open-source, local-first, harness-agnostic coding workbench (MIT). Runs locally 
 
 Start with [the master specification](docs/MASTER-SPEC.md) for the current product decisions, implementation order, and links to the detailed designs.
 
-For VectoCode desktop work, load the repository-only [VectoCode desktop skill](.agents/skills/vectocode-desktop/SKILL.md) at the start of each session, including after a handoff. Keep its decision guide and regression checks current when a new lesson emerges.
+For VectoCode desktop work, load the repository-only [VectoCode desktop skill](.agents/skills/vectocode-desktop/SKILL.md) at the start of each session, including after a handoff. If your agent does not discover skills automatically, read that file as Markdown and follow its linked test map. Keep the decision guide and regression checks current when a new lesson emerges.
 
 For the desktop checkpoint, start with the [continuation guide](docs/WORKBENCH-HANDOFF.md) and [work queue](docs/DESKTOP-QUEUE.md). Before changing the UI, compare the closest [approved reference](docs/platinum/README.md) and follow the [Platinum standard](docs/PLATINUM-UI.md). Keep the saved reference images separate from new captures.
 
