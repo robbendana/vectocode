@@ -1523,24 +1523,27 @@ async function main() {
     assert.equal(afterAskEsc, 0, "Pressing Escape did not close askText modal cleanly");
 
     // 4) Clicking New Chat after selecting a project clears active project -> general chat in sidebar Conversations + sends cleanly without 422
-    const newChatResetAudit = await cdp.eval(`(() => {
-      const btn = document.querySelector('#sidebar .new-conv-btn[data-act="new-chat"]');
-      if (btn) btn.click();
-      return new Promise((resolve) => {
-        setTimeout(() => {
-          const projLabel = (document.querySelector('#project-label')?.textContent || '').trim();
-          const projBtn = document.querySelector('#project-btn');
-          if (projBtn) projBtn.click();
-          setTimeout(() => {
-            const curItem = document.querySelector('#menu-project .mi.cur');
-            const curText = (curItem?.textContent || '').trim();
-            const curId = curItem?.getAttribute('data-id');
-            if (projBtn) projBtn.click();
-            resolve({ projLabel, curText, curId });
-          }, 120);
-        }, 250);
-      });
+    const newChatResetAudit = await cdp.eval(`(async () => {
+      document.querySelector('#sidebar .new-conv-btn[data-act="new-chat"]').click();
+      const label = () => document.querySelector('#project-label')?.textContent.trim();
+      const shield = () => document.querySelector('#shield-btn')?.dataset.shield;
+      // New Chat clears the label immediately. This profile switches from
+      // Guarded to Balanced only after the general chat settings have loaded.
+      const ready = () => label() === "No project" && shield() === "Balanced";
+      const until = performance.now() + 8000;
+      while (!ready() && performance.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (!ready()) return { projLabel: label(), shield: shield() };
+      document.querySelector('#project-btn').click();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const curItem = document.querySelector('#menu-project .mi.cur');
+      const curText = (curItem?.textContent || '').trim();
+      const curId = curItem?.getAttribute('data-id');
+      document.querySelector('#project-btn').click();
+      return { projLabel: label(), shield: shield(), curText, curId };
     })()`);
+    assert.equal(newChatResetAudit.shield, "Balanced", "New Chat failed to load this profile's permissions");
     assert.equal(newChatResetAudit.projLabel, "No project", `New Chat did not clear project label: ${JSON.stringify(newChatResetAudit)}`);
     assert.ok(
       newChatResetAudit.curId === "" && /No project \(general chat\)/i.test(newChatResetAudit.curText),
@@ -1554,7 +1557,8 @@ async function main() {
       setter.call(ta, 'General chat without project check');
       ta.dispatchEvent(new Event('input', { bubbles: true }));
       const sendBtn = document.querySelector('#send-btn');
-      if (sendBtn) sendBtn.click();
+      if (!sendBtn || sendBtn.disabled) return { sent: false };
+      sendBtn.click();
       return new Promise((resolve) => {
         let tries = 0;
         const tick = () => {
@@ -1582,9 +1586,11 @@ async function main() {
     const generalThreadsRes = await fetch(`${baseUrl}/api/threads`);
     assert.equal(generalThreadsRes.status, 200);
     const generalThreadsJson = await generalThreadsRes.json();
-    const createdGeneralThread = (generalThreadsJson.threads || []).find((t) =>
+    const generalMatches = (generalThreadsJson.threads || []).filter((t) =>
       String(t.title || "").includes("General chat without project")
     );
+    assert.equal(generalMatches.length, 1, "One submission should create exactly one general chat");
+    const [createdGeneralThread] = generalMatches;
     assert.ok(
       createdGeneralThread && (!createdGeneralThread.projectId || createdGeneralThread.projectId === ""),
       `Expected general thread with empty/null projectId in backend, got: ${JSON.stringify(createdGeneralThread)}`

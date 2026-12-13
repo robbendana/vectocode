@@ -1,6 +1,41 @@
 # Desktop verification record
 
-**Pre-100 desktop scope** — Include [D01–D30 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D36 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+
+## Linux preview dev2 · December 13, 2026 UTC
+
+[Application revision 35dfa8c](https://github.com/robbendana/vectocode/commit/35dfa8c15217c649424ac8d8c09cec2b50110578) includes the 18 previous desktop commits after `15cd953`. See [the complete scope](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) and [the work modes guide](WORK-MODES.md). This report records checks on a Linux preview. The final documentation and checksum update leaves the app sources untouched.
+
+### What went into this build
+
+| Area | Evidence |
+| --- | --- |
+| Earlier work, D01–D30 | Verified ancestry through `72056de`. Rechecked project and draft recovery, browser tabs, reactions, archive, settings, file delivery, document and slide previews, inline feedback, the timeline, Code Review, Security, VectoCheck and return to the original chat. See [the original tests and boundaries](#dedicated-reviews-and-voice-coordination--december-13-2026-utc). |
+| Modes and commands, D31–D32 | Exercised 15 primary commands in each mode and checked compatibility handling. The lead consulted two approved helpers, finished another task alone and rejected stale approvals. An actual failing test overruled a simulated positive review. A retry had to pass. Changed checks, stalled progress, pausing and resuming were tested separately. |
+| Fleet, D33 | Checked proposals, distinct reviewer, capacity, queued permissions, stops and dependencies. Forty local stand-in processes overlapped in separate Git copies. A two-slot policy queued the others in preview. The combined copy received the goal checks. The visual fixtures covered 20, 30, 40 and 64 assignments, keyboard controls, elapsed time, real report events and reduced motion. |
+| Interface, D34 | Source Impeccable passed. All 85 rendered reports were empty, including advisories. The paired contrast checks returned zero failures. Two sweeps of 240 states exercised chat and Team goal across light, dark, custom colors, accent choices, font sizes and two widths. Thresholds were 4.5 to 1 for regular text and 3 to 1 for meaningful graphics. Checked all 143 source and asset hashes. Replayed both Platinum examples and preserved all 49 original references. |
+| Voice and dictation, D35 | The local server exchanged voice tool messages with Gemini, OpenAI and xAI simulators. Verified same-title chats, pending approvals, rejected duplicates, interruptions and mute. Five focused mic cases covered recording, transcription, preserving drafts, reduced motion, live mute and the saved sound preference. The approved default is silent. |
+| GitHub tour and delivery, D36 | Checked links and screenshots, the mobile signup example at six widths and two text sizes, and the README with details open and closed. Built the interface again from `git archive 35dfa8c` using the lockfile. All 35 output files matched the extracted installer. Both installed executables matched the release build byte for byte. |
+
+An independent UI review flagged the presentation of Send during dictation and feedback while waiting for transcription. Both were addressed. Impeccable also reported a long explanation below Fleet assignments while returning a successful exit code. The paragraph now wraps at 65ch. The capture check reads the JSON report and rejects any remaining finding.
+
+The first full visual check attempted to send before a project-free chat had loaded its settings. A deliberate 1.2-second delay reproduced the refusal. The test now waits for this profile’s Balanced permissions, submits once and verifies exactly one chat in the correct location. The ordinary and delayed runs both passed with the same packaged binaries. The app’s permission check stayed intact.
+
+### Test results
+
+Formatting and strict workspace Clippy passed. All 195 Rust tests, 100 main UI workflows and 62 focused UI cases passed. The workflow inventory checked 110 paths, 432 actions, 543 controls, 50 settings, 15 primary commands and 195 server endpoints. The package passed launch with an isolated profile, restart, standalone launch, native halves, maximization, restoration, quarter tiling and quit. The standalone app served the same assets. See [reproduction](#reproduction).
+
+| File | SHA-256 |
+| --- | --- |
+| `vectocode_0.1.0~dev2_amd64.deb` | `bcf9f3eb610d302f3ee70a29df0bfa2c6bd011719d6e1faf2ec3a44041c9101c` |
+| `vectocode-desktop` | `cfd9f7ac1893b7270a4cee222943104274f4a7c984cc785030d5af5f5269600f` |
+| `vectocode-server` binary | `cd5c3c91d0e19f33523fd5477fb199c0d1563b06292f504ec21e2e6e2aa787a6` |
+
+The package is an unsigned Linux amd64 preview. The Debian package version suffix distinguishes it from dev1. The app version remains 0.1.0. These hashes identify this build. Packaging times and compiler versions can affect a rebuild.
+
+### Remaining checks
+
+Physical microphone and speaker behavior, real-time latency, signed-in model and GitHub workflows, Windows and macOS still need their own tests. A local simulation does not establish provider reliability, the number of full models a particular machine can run, or continuous operation over a 24-hour goal. The build still reports a Vite bundle-size advisory. See [open acceptance](#open-acceptance) for platform and scope details.
 
 ## Review pins and high-density displays · December 13, 2026 UTC
 
@@ -157,16 +192,18 @@ for suite in ui-workflows desktop-continuity browser-tabs voice-packs voice-coor
 do
   python3 -B "tests/$suite.py" || exit 1
 done
-for suite in engine-recovery recovery-provider recovery-terminal media-windows fleet-engine
+for suite in engine-recovery recovery-provider recovery-terminal media-windows fleet-engine director-engine workbench-commands fleet-scale
 do
   python3 -B "tests/$suite.py" "$VECTOCODE_SERVER_BIN" || exit 1
 done
 python3 -B tests/review-board.py --documents
 python3 -B tests/attachment-delivery.py "$VECTOCODE_SERVER_BIN"
+python3 -B tests/signup-example.py
+python3 -B tests/theme-contrast.py -v
 mkdir -p private/rendered
-for suite in desktop-additions desktop-menu workspace-summary attachments thread-reading thread-links
+for suite in desktop-additions desktop-menu workspace-summary attachments thread-reading thread-links fleet-activity fleet-overview mic-feedback
 do
-  VECTOCODE_MENU_SHOTS="$PWD/private/rendered" VECTOCODE_LINT_SHOTS=1 python3 -B "tests/$suite.py" -v || exit 1
+  VECTOCODE_MENU_SHOTS="$PWD/private/rendered" VECTOCODE_LINT_SHOTS=1 VECTOCODE_CONTRAST=1 python3 -B "tests/$suite.py" -v || exit 1
 done
 python3 -B tests/thread-content.py -v
 # Optional clipboard round trip in an isolated disposable display only
@@ -186,7 +223,7 @@ bash tests/linux-tiling.sh
 
 - **Owner hardware and accounts** — Windows native Snap Layouts, close and quit behavior, installed CLI discovery and sign-in reuse, provider-specific connectors, real capacity and quotas, hearing each voice, microphone and speaker switching, latency on slower hardware, and individual computer action grants. Check that denied and expired requests do nothing. Native macOS menus also need a platform test.
 - **Coverage limits** — Local rule coverage is limited. No security guarantee or hosted model validation. PR filtering uses the pages returned by GitHub. The connector exercise used local tool requests. Existing HTML, viewport and cookie options in other apps are design references. The browser adds no arbitrary local file access or cookie deletion. Live provider reviews, screen sharing and publish operations were not run.
-- **Queue boundaries** — F06 extra Fleet controls and M03 helper routing remain proposals. F07 uses separate approved project assignments. Unsupported direct editing stays unavailable. Phone work and the 100-improvement pass are parked.
+- **Queue boundaries** — F06 extra individual Fleet controls remain proposed. D31 now implements M03 through approved helper assignments. F07 uses separate approved project assignments. Unsupported direct editing stays unavailable. Phone work and the 100-improvement pass are parked.
 
 ## Earlier development checkpoint · December 12, 2026
 

@@ -9,7 +9,7 @@
 
 ## Current desktop checkpoint
 
-D31–D36 follow the earlier tour at `72056de`. Read [Work modes](WORK-MODES.md) for Director delegation, Fleet, optional budgets and goals. The [command menu](WORK-MODES.md#the-command-menu) contains fifteen primary commands. Check [dictation](DESKTOP-FIELD-GUIDE.md#dictation) on each new editor. The approved listening design uses an inset mic and responds to actual capture. Stop sound is opt-in. The public example is [a responsive signup form](examples/signup.html).
+The [Linux dev2 verification record](DESKTOP-VERIFICATION.md#linux-preview-dev2--december-13-2026-utc) identifies the build from `35dfa8c`. D31–D36 follow the earlier tour at `72056de`. Read [Work modes](WORK-MODES.md) for Director delegation, Fleet, optional budgets and goals. The [command menu](WORK-MODES.md#the-command-menu) contains fifteen primary commands. Check [dictation](DESKTOP-FIELD-GUIDE.md#dictation) on each new editor. The approved listening design uses an inset mic and responds to actual capture. Stop sound is opt-in. The public example is [a responsive signup form](examples/signup.html).
 
 Use the [repository skill](../.agents/skills/vectocode-desktop/SKILL.md) and its [decision guide](../.agents/skills/vectocode-desktop/references/decisions.md) to resume. Start with the read-only inventory. Any agent can follow the [workflow guide](../.agents/skills/vectocode-desktop/references/workflows.md) and [milestone history and exact diffs](../.agents/skills/vectocode-desktop/references/history.md) without loading previous conversations. Compare the requested scope with the live branch and the verification record.
 
