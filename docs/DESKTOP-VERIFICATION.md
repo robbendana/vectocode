@@ -3,6 +3,23 @@
 **Pre-100 desktop scope** — Include [D01–D18 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
 
+## Main conversation · December 13, 2026 UTC
+
+[Conversation audit and sources](THREAD-DISPLAY.md) · [Mixed answer](continuity/pre-100/thread.png) · [HTML preview](continuity/pre-100/thread-html.png)
+
+### Verified on Linux
+
+- The D18 source is `8ac1438d03a679fd91c50e8e711db0b385bae7d7`. GitHub returned tree `ab561beafecbed6bf590cfc9892cbeb8bad417d7`. The prior D01–D17 evidence below still applies to the unchanged Rust source.
+- All eight conversation cases passed with the final production UI and a private display. A real Chromium Copy followed by Ctrl+V returned the intended note, code and tab-separated table. Other cases used a clipboard substitute to check exact whitespace, whole-message Markdown, folded tables, formula-like cells, denied access and keyboard actions. A numbered step initially swallowed an indented text block. The regression test now covers a nested list, a separate Copy text action and an inline pipe inside a table cell.
+- Generated PNG, WAV and WebM fixtures opened only on request. Unsupported links stayed inert. Selecting a relative path opened Files in the active working copy. The HTML preview showed the heading, discarded the script and image and made no external request. A live refresh initially closed previews. The tests now check that the same audio element and HTML preview survive polling, with the draft intact. Long code and command output folded. The test resized through 960 × 620, 480 × 360, 683 × 690 and 1440 × 900.
+- During integration the complete 94-case workbench suite passed. After the live refresh and reaction changes, all seven desktop additions, six menu scenarios, four workspace summary checks and twelve targeted workflows passed. Review exercised generated 40-page or slide documents and the local media player. Speech normalization, both interruptions and all seven voice and media checks passed. The workflow inventory covered 108 paths. The final reference audit checked 49 files and 129 checksums and replayed both offline examples. All seven parity checks and the visual walkthrough passed.
+- The transcript walkthrough now waits for the saved session panel to appear. The voice fixture waits for the intercepted request before replying. A private screenshot folder was read-only inside the isolated display. Captures ran separately from the clipboard test. The expanded 47-case rerun passed after the fixture correction.
+- The extracted unsigned Linux amd64 package had SHA-256 `4e38a37385af5bd8758dc2a8d6f3dd1f847fbdfabe66c8632946ccd84b60d5a5`. The release binaries and tested UI matched. Continuity, recovery, two real tabs, menu quit and all seven end-to-end checks passed. An intermediate package had older embedded assets. The final standalone assets matched. Two windows tiled to 735 × 886 each. After maximize, restore and minimize the Send control was visible on the first sample at 735 × 426 and 480 × 360.
+
+### Still to check
+
+Run the [owner and platform checks](#open-acceptance) below. Verify the native clipboard in each desktop webview, platform codecs, assistive technology and long answers from signed-in providers. Test physical speaker timing separately. Static HTML previews intentionally omit supplied styling, scripting and remote resources. Unknown formats remain source.
+
 ## Integrated desktop candidate · December 12, 2026
 
 Started at `20de529` after checking the interruption fixes, the [voice test](../tests/voice-interruptions.mjs) and [menu proposal](proposals/desktop-menus/VectoCode-Desktop-Menus.md). The [pre-100 roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) and [field guide](DESKTOP-FIELD-GUIDE.md) cover the current implementation. The earlier entries below are historical.
@@ -55,6 +72,9 @@ do
   python3 -B "tests/$suite.py" "$VECTOCODE_SERVER_BIN" || exit 1
 done
 python3 -B tests/review-board.py --documents
+VECTOCODE_MENU_SHOTS=private/thread python3 -B tests/thread-content.py -v
+# Optional clipboard round trip in an isolated disposable display only
+# VECTOCODE_ISOLATED_CLIPBOARD=1 python3 -B tests/thread-content.py -v
 node --experimental-strip-types tests/narration.mjs
 for suite in workflow-coverage parity-check phase2-review-check phase3-voice-check voice-interruptions phase4-e2e-check
 do
