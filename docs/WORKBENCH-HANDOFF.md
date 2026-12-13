@@ -1,5 +1,8 @@
 # VectoCode desktop handoff
 
+**Pre-100 desktop scope** — Include [D01–D16 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+
+
 **Start here when continuing this branch in Antigravity, Codex or another editor.** December 13, 2026 UTC. This is a development checkpoint. Changes belong on the checkpoint branch or a branch based on it. Preserve the default branch. No release, deployment or external account test is part of recovery.
 
 [Visual standard](PLATINUM-UI.md) · [Approved examples and screenshots](platinum/README.md) · [Desktop queue](DESKTOP-QUEUE.md) · [Workflow map](WORKFLOWS.md) · [API contracts](API-CONTRACT.md)

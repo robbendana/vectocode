@@ -1,5 +1,8 @@
 # Desktop continuity queue
 
+**Pre-100 desktop scope** — Include [D01–D16 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+
+
 [Handoff](WORKBENCH-HANDOFF.md) · [Visual standard](PLATINUM-UI.md) · [Reference gallery](platinum/README.md)
 One row per request. **Active** means a requirement under implementation or verification. **Baseline** means preserve the behavior on this branch. **Approved** records design direction. None of those labels certifies the latest combined build. **Verified** applies only to the recorded check. Keep the older Linux evidence distinct from live acceptance.
 

@@ -1,5 +1,8 @@
 # Desktop verification record
 
+**Pre-100 desktop scope** — Include [D01–D16 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+
+
 December 12, 2026 · Development checkpoint
 
 This record describes the checks performed while integrating the desktop changes. Focused results refer to the fixtures and code available at the time of each run. They do not certify a release. An independent checkout can check the stored UI with [the replay and checksum commands](WORKBENCH-HANDOFF.md).

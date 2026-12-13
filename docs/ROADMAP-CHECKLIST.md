@@ -2,6 +2,31 @@
 
 Mapping every requirement from `private/START-HERE.md`, `private/vectocode-slash-commands.md`, and `private/vectocode-workbench-proposal.md` across Phases 1–4.
 
+## Desktop before the 100-improvement pass
+
+**Resume here first.** Follow [the handoff](WORKBENCH-HANDOFF.md), [desktop queue](DESKTOP-QUEUE.md), [verification record](DESKTOP-VERIFICATION.md) and [Platinum design](PLATINUM-UI.md). The phase checkmarks below describe older milestones. For current acceptance use the queue and the dated evidence. All of the following belong to the pre-100 desktop scope.
+
+| ID | Product commitment | Acceptance check |
+| --- | --- | --- |
+| D01 | Preserve silver Platinum, compact chat, workspace summary, numbered Review pins, grouped inline replies and voice controls. Keep Fleet and its approval, scope and stop rules. | Rerun the original queue across all modes, recovery, legacy paths, Review and Fleet. Preserve approved references and audit intentional changes. |
+| D02 | One desktop menu beside history with File, Edit, View and Help. | Check keyboard, focus, protected drafts, clipboard, terminal, shortcuts, quit and each OS convention. See B09. |
+| D03 | Discover supported installed CLIs and reuse existing local sign-ins on launch. | Show each provider’s actual state. No credential copying, new login, paid call or change of billing route on launch. |
+| D04 | Offer local speech on first launch. Recommend Kokoro by default, with Kitten and Piper options. Include language, speaker choices, Whisper dictation, licenses, size in KB and MB, free space and estimated time at a stated speed. | No automatic downloads. Require consent, verify integrity, report failure and support retry, removal, voice and speed changes in Settings. Respect previous configuration. |
+| D05 | Read aloud and Stop on each finished answer, separate from automatic readback after dictation and live calls. | Check each engine with long prose, headings, lists, units, dates, links, long numbers, tables and code. Keep useful labels, skip noisy strings, prepare the next phrase during playback, cancel on interruption or chat change. Measure on slower hardware and listen before claiming fluent playback. |
+| D06 | Compact message actions for copy, reply, pin, timestamp, searchable emoji with recents, reply counts, more, delete and restore. | Test both authors, scoped persistence, cancellation, keyboard, stale edits and recovery. No publishing or rerunning a model on click. Distinguish reversible message removal from thread deletion. |
+| D07 | Every sidebar chat can be archived or permanently deleted with confirmation. Settings lists archived chats across projects, with search, restore and resume. | Check pinned, general, project and safe-copy chats, drafts, restart, active jobs, missing copies, cancellation and failure. No deletion of code files. |
+| D08 | Detailed Context for each chat. Show used, remaining and cleanup threshold against the model window, colored usage, categories, percentages, source details and available tools. | Separate provider measurements, estimates, overlapping sources, deferred tools and unavailable breakdowns. Never fabricate token totals, memory, skills or buffer amounts. |
+| D09 | Native window snapping side by side with other apps, narrow and short tiles, minimize, maximize and restore. | Keep the system title bar, resize and maximize. Check half-screen, quarter-screen and minimum bounds. No collisions, lost focus, inaccessible actions or lost drafts. Confirm Snap Layouts on Windows. |
+| D10 | Refine the browser toolbar, address entry, shortcuts and options, independent of the workbench tabs. Distinguish page screenshots, whole-monitor capture and separate-window mode. | Show actual desktop and narrow layouts. Check disabled actions, copy link, page capture, snapshot consent, privacy and dismissals. Review local HTML, viewport and cookie options only against supported behavior. |
+| D11 | Real browser tabs with a visible plus, active page, title, close and switch. | Keep history, page state and address drafts isolated. Test two local pages, stale frames, close, resize, stop, agent target and restart. |
+| D12 | Workspace agents can navigate and interact with the selected managed browser through approved tools. | Verify connector assignment, scope, screenshots, input, interruption and denied actions without exposing personal browser sessions or secrets. |
+| D13 | Separate computer use from browser use. Show how models gain access, which OS actions are supported, scope and how to stop. | Require explicit permission for OS access. Enforce policy in the engine. Check unsupported, denied, revoked and approved actions. Reserve real Windows input and screen testing for the owner. |
+| D14 | Code Review entry for scoped project changes, diffs and actionable review. Evaluate PR search, authored and requested reviews with provider availability. | Retain existing Review and line feedback. Distinguish local changes from remote pull requests. Never post a review without approval. |
+| D15 | Security entry for scoped defensive checks, scan history, findings, source and remediation. | Identify what was checked, what was skipped and when. Keep results local and redact secrets. An empty result is never proof that a project is secure. |
+| D16 | Finish the combined checks, rebuild and launch the matching Linux package and record reproducible evidence. | Publish verified milestones only to the workbench backup branch, read back the GitHub tree, preserve main and edits. Separate automated evidence from owner checks for Windows, physical audio and signed-in providers. |
+
+**Stop point** — Leave phone work parked and stop before the 100-improvement pass. Keep proposed controls distinct from supported features. Every continuation should record tested scope, failures and remaining work in the verification record.
+
 ## Phase 1 — Core Workbench (Done)
 - [x] Neutral Carbon 3-column dark matte workbench (`Quick` / `VectoFlow` / `VectoHive`, `Needs OK` / `Active` / `Ready to Ship`, plain-English Git actions + `Under the hood` toggle)
 - [x] Left navigation sidebar (`+ New Chat`, `Schedules`, `Extensions`, `Pinned`, `Projects` tree with Group/Sort/Archive/Filter, `Conversations`, 3-plan Quota Preview, `Settings` — zero duplicate `Artifacts`/`Swarm` items)
