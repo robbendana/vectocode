@@ -1,0 +1,38 @@
+#thread-col :is(.user-bubble,.lead-text,.md-prose,.md-link,.sys-line,.rev-note,.vt-sum,.thread-file) {
+  min-width:0; overflow-wrap:anywhere;
+}
+.thread-block {
+  position:relative; margin:12px 0; background:var(--panel); border:1px solid var(--line-2);
+  border-radius:10px; min-width:0; overflow:hidden; color:var(--text);
+}
+.thread-block summary,.thread-block-tools,.thread-log summary {
+  font:500 12px/1.4 var(--font); color:var(--text-2); user-select:none;
+}
+.thread-block summary,.thread-log summary {
+  padding:10px 112px 10px 12px; cursor:pointer; min-height:40px;
+}
+.thread-block:has([data-act=thread-preview]) summary { padding-right:190px; }
+.thread-block-tools { display:flex; align-items:center; gap:4px; position:absolute; top:5px; right:6px; }
+.thread-block-tools button,.thread-file {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:4px 7px;
+  min-height:28px; border-radius:6px; color:var(--text-2);
+}
+.thread-file { max-width:100%; font:500 .9em/1.45 var(--font); color:var(--vc-accent-ink); background:var(--rail-active); text-align:left; vertical-align:middle; }
+.thread-file span { min-width:0; overflow-wrap:anywhere; }
+.thread-file svg { flex:none; }
+.thread-block-tools button:hover,.thread-block summary:hover,.thread-file:hover { background:var(--rail-active); color:var(--text); }
+.thread-payload { overflow:auto; max-height:min(50vh,460px); border-top:1px solid var(--line); }
+.thread-payload .md-code { padding:12px 14px; tab-size:4; }
+.thread-plain .md-code, .thread-plain .md-code code { font:400 15px/1.6 var(--font); white-space:pre-wrap; overflow-wrap:anywhere; }
+.thread-payload .md-table { overflow-wrap:normal; }
+.thread-payload :is(td,th) { min-width:7em; max-width:32em; overflow-wrap:anywhere; }
+.thread-payload th { position:sticky; top:0; background:var(--elevated); }
+.thread-payload iframe { display:block; width:100%; height:min(48vh,420px); background:white; border:0; }
+.thread-media { display:block; margin:8px 0; font-size:13px; color:var(--text-2); }
+.thread-media :is(video,img,audio) { display:block; width:100%; max-height:45vh; object-fit:contain; border-radius:10px; background:var(--panel); }
+.thread-log summary { padding-right:12px; }
+.thread-log pre { max-height:36vh; overflow:auto; }
+@container chat (max-width:420px) {
+  .thread-block:has([data-act=thread-preview]) summary { padding:8px 10px 38px; }
+  .thread-block:has([data-act=thread-preview]) .thread-block-tools { top:31px; left:8px; }
+}

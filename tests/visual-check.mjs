@@ -1244,9 +1244,12 @@ async function main() {
       const openBtn = document.querySelector('[data-testid="voice-transcript-open"]');
       if (openBtn) openBtn.click();
       return new Promise((resolve) => {
-        setTimeout(() => {
+        // Opening the drawer waits for the saved transcript from the local engine.
+        const deadline = performance.now() + 5000;
+        function checkPanel() {
           document.querySelectorAll('#toasts > *').forEach((n) => n.remove());
           const panel = document.querySelector('[data-testid="voice-transcript-panel"]');
+          if (!panel && performance.now() < deadline) return setTimeout(checkPanel, 75);
           const hasPanelBullets = !!panel?.querySelector('ul, .vt-bullets');
           resolve({
             dockHiddenAfterEnd,
@@ -1258,7 +1261,8 @@ async function main() {
             hasPanelBullets,
             panelText: (panel?.innerText || '').slice(0, 200),
           });
-        }, 300);
+        }
+        checkPanel();
       });
     })()`);
     assert.ok(transcriptAudit.dockHiddenAfterEnd, "Voice dock must hide/close after clicking × End");

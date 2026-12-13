@@ -14,6 +14,12 @@ Use the chat’s options to archive. Open Settings → General → Archived chat
 
 Under a completed answer, use Copy, Reply, Pin, Read aloud, reactions or More. Search reactions or choose a recent one. Removing one message hides it in the chat and leaves a Restore action. Its original content remains in local storage. This does not retract anything already sent to a model. Context shows where token figures come from. Its free space and cleanup threshold use the displayed budget. Estimated rules and memory can overlap. The tools available to a model can exceed the tools actually loaded.
 
+## Read a mixed answer
+
+Use **Copy text** for a ready-to-send note, **Copy code** for one snippet, or **Copy table** for spreadsheet columns. Use the small disclosure arrow to bring a long block back into view. **Copy message** still copies the original response. HTML starts as source. The optional preview shows structure with scripts and network requests disabled.
+
+Open a relative project file in Files or choose a local recording to display a player. A web link opens only when selected. The [conversation audit](THREAD-DISPLAY.md) includes examples, limits and the comparison with ChatGPT, Codex, Claude Code and Antigravity.
+
 ## Review a change
 
 1. Select the project and working copy. Open **Code Review** in Workspace. Check the name shown above the run button. GitHub connections can show the repository’s returned open pull requests. Search by title, author, number or link. A matching account name enables the authored group. Opening a request goes to GitHub. No review or approval is published.

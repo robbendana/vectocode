@@ -3326,6 +3326,14 @@
       "desktop-menu.ts button data-command=\"${id}\""
     ]
   },
+  "thread-content": {
+    "title": "Read, copy and preview an answer",
+    "check": "Keep clipboard content exact, protect spreadsheet cells, restrict previews to inert content and local media, wrap long links and fold noisy logs.",
+    "actions": ["thread-copy", "thread-preview", "thread-file"],
+    "controls": ["thread-content.ts sets \"thread-file\"", "thread-content.ts thread-preview", "thread-content.ts thread-copy"],
+    "callbacks": ["thread-content.ts media.onerror"],
+    "fields": ["thread-content.ts creates button"]
+  },
   "messages": {
     "title": "Manage individual saved messages",
     "check": "React, remove, pin, read, stop, reply and restore. Check scope, history, partial speech, permissions and keyboard focus.",

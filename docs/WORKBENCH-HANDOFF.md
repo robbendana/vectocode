@@ -9,7 +9,7 @@
 
 ## Current desktop checkpoint
 
-The D01–D17 implementation is preserved at `1f833a1`. Use the latest backup head for the D18 thread work. Read the [desktop field guide](DESKTOP-FIELD-GUIDE.md) for the browser, speech packs, archives, local checks, scope and permission boundaries. The latest [verification record](DESKTOP-VERIFICATION.md) separates Linux runs from remaining device and account checks. Keep the sidebar compact. The latest layout reserves separate space for conversations and workspace tools.
+The D01–D17 implementation is preserved at `1f833a1`. Use the latest backup head for the [D18 conversation audit](THREAD-DISPLAY.md). Read the [desktop field guide](DESKTOP-FIELD-GUIDE.md) for the browser, speech packs, archives, local checks, scope and permission boundaries. The latest [verification record](DESKTOP-VERIFICATION.md) separates Linux runs from remaining device and account checks. Keep the sidebar compact. The latest layout reserves separate space for conversations and workspace tools.
 
 
 - Continue from the latest remote backup branch. Verify the presence of [the interruption test](../tests/voice-interruptions.mjs) and [the desktop menu study](proposals/desktop-menus/VectoCode-Desktop-Menus.md). Inspect the working tree before editing. Preserve all unrelated edits.

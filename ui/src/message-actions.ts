@@ -105,6 +105,15 @@ function show(button:HTMLElement, html:string, label:string) {
   box.addEventListener("cancel", close);
   box.addEventListener("click", e => { const r=box.getBoundingClientRect(); if (e.target===box && (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)) close(); });
   box.addEventListener("keydown", e => {
+    // A search field can consume Escape to clear its value before the
+    // native dialog sees a cancel request. One press should close the picker.
+    if (e.key==="Escape" && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      if (button.isConnected) button.focus({preventScroll:true});
+      return;
+    }
     const keys = ["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"];
     if (!keys.includes(e.key)) return;
     const buttons = $$("button[data-glyph], button[data-jump], button[data-act=message-delete]",box);

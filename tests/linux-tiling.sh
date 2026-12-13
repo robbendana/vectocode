@@ -68,7 +68,7 @@ xdotool search --onlyvisible --name '^VectoCode' | grep -Fx "$win"
 # A successful snap alone can hide stale media rules in WebKitGTK. With the
 # fresh dark theme the lower-right area contains a solid silver Send circle
 # (over 800 bright pixels). No dot or label alone can satisfy this bound.
-check_composer() {
+measure_composer() {
     import -window "$win" -depth 8 rgb:- | python3 -c '
 import sys
 width, height = map(int, sys.argv[1:])
@@ -80,6 +80,19 @@ bright = sum(min(pixels[i:i+3]) > 170
              for i in range((y*width + width-80)*3, (y*width + width-8)*3, 3))
 if bright < 650:
     sys.exit("Send control missing or cut off at %s x %s" % (width, height))' "$1" "$2"
+}
+# Window geometry changes before WebKit has painted. Wait for a matching
+# frame without resizing again or changing the pixel threshold.
+check_composer() {
+    for attempt in 1 2 3 4 5 6; do
+        if measure_composer "$@" 2>frame.log; then
+            echo "Send visible at $1 x $2 on sample $attempt"
+            return 0
+        fi
+        sleep .25
+    done
+    cat frame.log >&2
+    return 1
 }
 tile "$win" super+KP_Home 735x426
 check_composer 735 426

@@ -196,6 +196,8 @@ class Additions(Menu):
         expect(p.locator(".emoji-grid button").first).to_be_visible()
         self.capture("reactions")
         p.keyboard.press("Escape")
+        expect(p.locator(".message-popup")).to_have_count(0)
+        expect(m.locator('[data-act=message-react]')).to_be_focused()
         m.locator('[data-act=message-more]').click()
         self.action("message-delete").click()
         p.locator("[data-no]").click()

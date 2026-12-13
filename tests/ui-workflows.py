@@ -840,6 +840,7 @@ class Workbench(unittest.TestCase):
                 p.locator("#mic-btn").click()
             self.voice_status["state"] = dict(active=True, sessionState="listening", sessionId=sid)
             self.voice_status["bridge"]=dict(transport="browser_fallback",ready=False,sampleRate=24000)
+            self.wait_for_routes(self.pending_starts, 1)
             self.pending_starts.pop().fulfill(json=self.voice_status)
             expect(p.locator(".voice-note")).to_be_visible()
         start("no-key-local")
@@ -868,6 +869,7 @@ class Workbench(unittest.TestCase):
         with p.expect_request("**/voice/session/start"):
             p.locator("#mic-btn").click()
         self.voice_status["state"]=dict(active=True,sessionState="listening",sessionId="test-local")
+        self.wait_for_routes(self.pending_starts, 1)
         self.pending_starts.pop().fulfill(json=self.voice_status)
         p.wait_for_function("grants.length===1")
         p.evaluate("grants.shift()()")
@@ -996,6 +998,7 @@ class Workbench(unittest.TestCase):
         with p.expect_request("**/voice/session/start"):
             p.locator("#mic-btn").click()
         self.voice_status["state"]=dict(active=True,sessionState="listening",sessionId="fixture")
+        self.wait_for_routes(self.pending_starts, 1)
         self.pending_starts.pop().fulfill(json=self.voice_status)
         p.wait_for_function("grants.length === 1")
         p.evaluate("grants.shift()()")
@@ -1333,6 +1336,7 @@ class Workbench(unittest.TestCase):
         with self.page.expect_request("**/voice/session/start"):
             self.page.locator("#mic-btn").click()
         self.voice_status["state"] = dict(active=True, sessionState="listening", sessionId="fixture")
+        self.wait_for_routes(self.pending_starts, 1)
         self.pending_starts.pop().fulfill(json=self.voice_status)
         self.page.wait_for_function("grants.length === 1")
         self.page.evaluate("grants.shift()()")
@@ -1409,6 +1413,7 @@ class Workbench(unittest.TestCase):
         with p.expect_request("**/voice/session/start"):
             p.locator("#mic-btn").click()
         self.voice_status["state"] = dict(active=True, sessionState="listening", sessionId="manual")
+        self.wait_for_routes(self.pending_starts, 1)
         self.pending_starts.pop().fulfill(json=self.voice_status)
         p.wait_for_function("!!window.voiceSocket?.onmessage")
         self.assertEqual([0, 0], p.evaluate("[grants.length, recStarts]"))
@@ -1661,6 +1666,7 @@ class Workbench(unittest.TestCase):
             p.locator("#mic-btn").click()
         self.choose("second")
         with p.expect_response("**/voice/session/stop"):
+            self.wait_for_routes(self.pending_starts, 1)
             self.pending_starts.pop().fulfill(json=call("old"))
         self.assertEqual(requests[-1][1]["sessionId"], "old")
         self.assertEqual(0, p.evaluate("grants.length"))
@@ -1668,6 +1674,7 @@ class Workbench(unittest.TestCase):
             p.locator("#mic-btn").click()
         self.assertEqual(started.value.post_data_json["threadId"], "second")
         expect(self.action("voice-close")).to_be_visible()
+        self.wait_for_routes(self.pending_starts, 1)
         self.pending_starts.pop().fulfill(json=call("current"))
         p.wait_for_function("grants.length === 1")
         with p.expect_response("**/voice/session/stop"):

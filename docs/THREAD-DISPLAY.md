@@ -1,0 +1,43 @@
+# Main conversation audit · D18
+
+[Roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) · [Evidence](DESKTOP-VERIFICATION.md) · [Mixed answer](continuity/pre-100/thread.png) · [HTML preview](continuity/pre-100/thread-html.png)
+
+## How to ask for a useful answer
+
+- “Write a short thank-you note. Put only the finished note inside a text block.” Use **Copy text** to paste the note without the explanation.
+- “Compare the choices in a table.” Use **Copy table** to paste the headers and rows into a spreadsheet. VectoCode separates columns with tabs and protects formula-like values. Copy the whole message to keep the original Markdown.
+- “Give me the HTML in a code block.” Use **Preview** to see the structure. Choose **Source** to go back. **Copy code** always gives the original block.
+- “Link the finished files using paths relative to this project.” Select a local recording to show the player. The play button stays under your control. Select the same link to close the player.
+
+## Comparison and decisions
+
+This comparison uses published product documentation and the supplied examples. It does not depend on access to a signed-in service. The layout keeps VectoCode’s Platinum typography, compact chat and existing Review tools.
+
+| Reference | Published behavior | VectoCode choice |
+| --- | --- | --- |
+| [ChatGPT release notes](https://help.openai.com/en/articles/6825453-chatgpt-release-notes) and [search](https://help.openai.com/en/articles/9237897-searching-the-web-with-chatgpt) | Code blocks support interaction and previews. Citations lead to sources. | Put Copy next to the requested material. Keep destinations inspectable. Treat an ordinary web link as a link, with no claim that the source was checked. |
+| [Codex review](https://developers.openai.com/codex/code-review) and [review guidance](https://developers.openai.com/codex/learn/best-practices) | Changes can be inspected in a dedicated diff panel. | A concise response stays in the thread. Use the working copy’s Files, Changes and Review panes for deeper work. |
+| [Claude Code desktop](https://code.claude.com/docs/en/desktop#switch-view-modes) and [interactive controls](https://code.claude.com/docs/en/interactive-mode) | Normal view keeps full answers and summarizes tool calls. A transcript exposes details. | Keep the primary answer readable. Fold lengthy command output, retain the activity controls and leave approvals and failures visible. |
+| [Antigravity artifacts](https://antigravity.google/docs/artifacts/) and [walkthroughs](https://antigravity.google/docs/walkthrough/) | Short summaries connect to plans, diffs, images and recordings. | Keep summaries in the conversation. Let a person choose when to load a referenced project image, video or recording. Keep versions and annotations in Review. |
+
+## Content inventory
+
+| Content | Rendering, interaction and fallback |
+| --- | --- |
+| Ordinary answers and plans | Headings, paragraphs, emphasis, lists, checkboxes, inline code, quotes and separators. Indent a text block or table to the start of a numbered step’s text to keep it under that step. Copy removes the list indentation and keeps the spacing within the block. Original Markdown remains available through Copy message. Unknown markup remains text. |
+| User messages and voice turns | Keep the original words. User chat bubbles preserve line breaks and recognize web addresses. Voice turns keep speaker, time and interim state. Session cards open the transcript. |
+| Text to paste | A fenced `text`, `txt`, `plain`, `plaintext` or `copy` block uses wrapped prose. Copy preserves indentation, line breaks and punctuation inside the fences. Unlabeled blocks also offer Copy text. |
+| Code and structured data | Use a language fence such as `js`, `json`, `sql`, `diff` or `sh`. Code scrolls within the block. More than 14 lines start folded. Copy works while folded. Source is never run. A longer fence can contain shorter fences. An incomplete fence displays the remaining source. |
+| Tables | A Markdown header and separator define the columns. Escaped pipes and pipes inside inline code stay in their cells. Header cells stay visible during vertical scrolling. More than 14 body rows start folded. Plain spreadsheet export replaces tabs and newlines inside cells with spaces. It prefixes formula-like strings with an apostrophe and preserves signed decimal numbers. |
+| HTML | Fenced `html` and `htm` offer a static structural preview up to 200,000 characters. It rebuilds only selected text and layout elements, discards supplied attributes and scripts, and uses an isolated frame with network requests blocked. Styling, forms and app behavior need a separate reviewed preview. Raw HTML outside a fence stays text. |
+| Links and file references | Use `[Guide](docs/guide.md)` for a file and `[Site](https://example.invalid)` for the web. Long external addresses shorten visually with a full destination on hover. Web images remain links until selected. Local file buttons resolve inside the current project and working copy. Quoted relative paths like `src/ui.ts` can open Files. Absolute paths and unsupported schemes stay inert. Line suffixes on quoted paths open the file without a line jump. |
+| Images, audio and video | Use `![Result](shots/result.png)`, `[Listen](clips/summary.wav)` or `[Watch](clips/demo.webm)`. The main thread loads supported local media on request through the existing scoped media stream. No autoplay, remote embedding or capture. Unsupported codecs or missing media show an availability message. PDF and office documents use the existing file and Review flows. |
+| Thread activity and recovery | Worker traces retain disclosure controls. Commands longer than eight lines or 1,200 characters collapse under a command summary. Ongoing runs retain status, stop, tool and helper details. A refresh can replace a changed answer or clear it on navigation. Unchanged saved answers keep their open controls during polling. |
+| Review, feedback and replies | Preserve checkpoints, approval state, versioned pins and grouped replies. Keep the selected quote tied to the original saved message. Copy message and Read aloud use the stored response so controls do not become part of the answer. |
+| Other content | Preserve system notices, compaction dividers and the Restore action for removed messages. Treat unsupported formats such as specialist diagram languages as source. Do not infer a file attachment from ordinary prose. |
+
+## Recheck after changes
+
+Run `python3 -B tests/thread-content.py -v` against the built UI with Playwright Chromium and FFmpeg. Set `VECTOCODE_MENU_SHOTS` to a private folder for new captures. The test creates media locally, uses a private clipboard substitute and exercises keyboard copy, source and preview, refresh during a running task, spreadsheet safety, inaccessible paths, file handoff, long code, narrow windows and unsent drafts. To exercise Copy followed by Ctrl+V with Chromium’s own clipboard, run the suite in a disposable, isolated display with `VECTOCODE_ISOLATED_CLIPBOARD=1`. This additional case writes sample text to that display’s clipboard. Use the [desktop verification commands](DESKTOP-VERIFICATION.md#reproduction) for the wider regression suite.
+
+Keep signed-in provider formatting, system clipboard behavior, platform codecs, physical audio, accessibility hardware and native Windows layout checks separate from browser automation.

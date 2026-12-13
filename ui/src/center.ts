@@ -1,3 +1,4 @@
+import { initThreadContent, organizeAnswer } from "./thread-content";
 import { initMessageActions, messageRow, deletedRow } from "./message-actions";
 import { initSummary, summaryButton } from "./summary";
 import { showDetailedSteps } from "./appearance";
@@ -15,9 +16,9 @@ import { renderSchedules } from "./schedules-view";
 import type { Message, ThreadRun, VoiceTranscriptCard } from "./types";
 import { ox, selected, bigHtml, fitAll, openReviewWorkspace } from "./outputs";
 import { showPanel } from "./panels";
-import { renderMarkdownHtml } from "./markdown";
+import { renderMarkdownHtml, plainWithLinks } from "./markdown";
 import { fmtMinSec, liveVoiceMessages } from "./voice";
-import { translated } from "./i18n";
+import { translated, getLang } from "./i18n";
 import { modeFor, modeLabel } from "./modes";
 
 const root = () => document.getElementById("center")!;
@@ -74,7 +75,11 @@ function msgHtml(m: Message): string {
       const lines = (m.content ?? "").split("\n"); const who = m.meta?.worker && !(lines[0] ?? "").startsWith(m.meta.worker) ? `${esc(m.meta.worker)} ` : "";
       return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false">${icon("chevr", 13, "arrow")}<span class="ell">${who}${esc(lines[0])}</span></button><div class="detail">${esc(lines.slice(1).join("\n") || lines[0])}</div></div>`;
     }
-    case "shell": return `<div class="viewer" role="region" aria-label="Command output"><div class="viewer-h"><span class="rf-path">${icon("term", 12)}<span class="ell">${esc(m.meta?.command ?? "command")}</span></span></div><pre>${c}</pre></div>`;
+    case "shell":
+      if (m.content.length > 1200 || m.content.split("\n").length > 8) {
+        return `<details class="viewer thread-log"><summary>${icon("term",12)} ${esc(m.meta?.command || "Command output")} · ${m.content.split("\n").length} lines</summary><pre tabindex="0">${c}</pre></details>`;
+      }
+      return `<div class="viewer" role="region" aria-label="Command output"><div class="viewer-h"><span class="rf-path">${icon("term", 12)}<span class="ell">${esc(m.meta?.command ?? "command")}</span></span></div><pre>${c}</pre></div>`;
     case "review_checkpoint": return reviewCard(m);
     case "review_feedback": return `<div class="review-note"><div class="rn-h">${icon("pin", 12)}<span>Review notes sent</span></div><div class="rn-b">${c}</div></div>`;
     case "plan": {
@@ -82,7 +87,7 @@ function msgHtml(m: Message): string {
       return md ? `<div class="lead-text plan-block" style="white-space:normal">${md}</div>` : `<div class="lead-text plan-block">${c}</div>`;
     }
     default:
-      if (m.role === "user") return `<div class="user-turn"><div class="user-bubble">${c}</div></div>`;
+      if (m.role === "user") return `<div class="user-turn"><div class="user-bubble">${plainWithLinks(m.content??"")}</div></div>`;
       if (m.role === "system") return `<div class="sys-line">${c}</div>`;
       if (m.role === "worker") return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false">${icon("chevr", 13, "arrow")}<span class="ell">${esc((m.content ?? "").split("\n")[0])}</span></button><div class="detail">${c}</div></div>`;
       {
@@ -229,11 +234,19 @@ function updateVoiceLines(): void {
   if (nearBottom) scroll.scrollTop = scroll.scrollHeight;
 }
 
+// Keep unchanged, saved answer nodes mounted while a run is polling. Even
+// reattaching the same iframe or player resets its document or playback.
+const answerKeys = new WeakMap<HTMLElement,string>();
 export function renderThread(): void {
   const col = document.getElementById("thread-col");
   if (!col) return;
   const sc = col.parentElement!;
   const nearBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
+  const previousAnswers = new Map<string,HTMLElement>();
+  for (const row of col.querySelectorAll<HTMLElement>(":scope > .answer[data-message]")) {
+    previousAnswers.set(row.dataset.message!,row);
+  }
+  const owner = [state.projectId, state.worktree, state.threadId, activeThread()?.archived, state.demo, getLang()];
   const existingCards = new Map<string, HTMLElement>();
   col.querySelectorAll<HTMLElement>(".live-run-card[data-run-id]").forEach((el) => { existingCards.set(el.dataset.runId!, el); });
   const seenVt = new Set<string>();
@@ -278,7 +291,18 @@ export function renderThread(): void {
       nodes.push(deletedRow(m));
       continue;
     }
+    const key = authored.has(m) && m.role==="assistant" && m.id
+      ? JSON.stringify([owner,m.id,m.role,m.kind,m.content,m.createdAt,m.threadId,m.meta?.pinned,m.meta?.reaction,replies.get(m.id)?.length]) : "";
+    const previous=previousAnswers.get(m.id);
+    if (key && previous && answerKeys.get(previous)===key) {
+      nodes.push(previous);
+      previousAnswers.delete(m.id);
+      continue;
+    }
     const parts = htmlNodes(msgHtml(m));
+    if (m.role === "assistant" && (m.kind === "chat" || m.kind === "plan")) {
+      for (const part of parts) if (part instanceof HTMLElement) organizeAnswer(part);
+    }
     // Bind only saved author messages, never a live delta, tool trace, voice
     // transcript or locally optimistic post that lacks a stable message ID.
     if (authored.has(m) && m.id && !m.id.startsWith("local-") && (!m.threadId || m.threadId === state.threadId)
@@ -286,7 +310,9 @@ export function renderThread(): void {
       const row = parts.find(n => n instanceof HTMLElement) as HTMLElement | undefined;
       const text = row?.matches(".lead-text") ? row : row?.querySelector<HTMLElement>(".user-bubble");
       if (row && text) {
-        parts[parts.indexOf(row)] = messageRow(m, row, replies.get(m.id) ?? []);
+        const wrapper = messageRow(m, row, replies.get(m.id) ?? []);
+        parts[parts.indexOf(row)] = wrapper;
+        if (key) answerKeys.set(wrapper,key);
         text.dataset.replySource = m.id;
         text.tabIndex = 0;
         text.translate = false;
@@ -299,7 +325,13 @@ export function renderThread(): void {
   const trailing = runs.filter((r) => !placed.has(r.id));
   for (const r of trailing) nodes.push(runCardEl(existingCards.get(r.id), r, r.id === primaryId));
   if (state.busy && !runs.some((r) => r.status === "running")) nodes.push(...htmlNodes('<div class="sys-line" aria-live="polite">Working...</div>'));
-  col.replaceChildren(...nodes);
+  const retained = new Set(nodes);
+  for (const old of Array.from(col.childNodes)) if (!retained.has(old)) old.remove();
+  let cursor = col.firstChild;
+  for (const node of nodes) {
+    if (node === cursor) cursor = cursor.nextSibling;
+    else col.insertBefore(node,cursor);
+  }
   if (nearBottom) sc.scrollTop = sc.scrollHeight;
   const t = activeThread();
   if (t) {
@@ -449,6 +481,7 @@ export function renderCenter(): void {
 
 export function initCenter(): void {
   initMessageActions();
+  initThreadContent();
   const comp = buildComposer();
   void comp;
   on("nav", renderCenter);
