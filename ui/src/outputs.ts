@@ -112,8 +112,11 @@ export function stageHtml(a: Artifact): string {
     const media = a.kind === "image"
       ? `<img class="stage-img" alt="${esc(a.title)}" src="${esc(a.content && /^(data:image\/|https?:)/.test(a.content) ? a.content : `/api/artifacts/${encodeURIComponent(a.id)}/raw`)}" draggable="false">`
       : `<iframe class="stage-frame" ${still?`inert tabindex="-1"`:""} title="${esc(a.title)}" sandbox="${still?"":SANDBOX}" referrerpolicy="no-referrer" ${r.src ? `src="${esc(r.src)}"` : `srcdoc="${esc(r.srcdoc ?? "")}"`} style="width:${L.w}px;height:${L.h}px${still?";pointer-events:none":""}" scrolling="no"></iframe>`;
-    const pins = pinsFor(a).map((c) => `<button class="pin ${c.status}" data-pin-number="${c.pinNumber ?? ""}" data-act="pin-open" data-id="${esc(c.id)}" style="left:${c.xPct}%;top:${c.yPct}%" aria-label="Pin ${c.pinNumber}">${c.pinNumber ?? ""}</button>`).join("");
-    const tmpPin = ox.pop && ox.pop.artifact === a.id && !ox.pop.id && ox.pop.version === currentVersion(a) ? `<span class="pin draft" data-pin-number="${ox.pop.number}" style="left:${ox.pop.x}%;top:${ox.pop.y}%">${ox.pop.number}</span>` : "";
+    // Only the visible number moves inward. Keep the original review coordinates.
+    const pinPosition = (x: number, y: number) =>
+      `left:clamp(18px,${x}%,100% - 18px);top:clamp(18px,${y}%,100% - 18px)`;
+    const pins = pinsFor(a).map((c) => `<button class="pin ${c.status}" data-pin-number="${c.pinNumber ?? ""}" data-act="pin-open" data-id="${esc(c.id)}" style="${pinPosition(c.xPct ?? 50, c.yPct ?? 50)}" aria-label="Pin ${c.pinNumber}">${c.pinNumber ?? ""}</button>`).join("");
+    const tmpPin = ox.pop && ox.pop.artifact === a.id && !ox.pop.id && ox.pop.version === currentVersion(a) ? `<span class="pin draft" data-pin-number="${ox.pop.number}" style="${pinPosition(ox.pop.x, ox.pop.y)}">${ox.pop.number}</span>` : "";
     body = `<div class="stage-scroll" data-stage="${esc(a.id)}"><div class="stage-box" data-logical="${L.w}x${L.h}">${media}<div class="pin-layer ${ox.pin ? "on" : ""}" data-act="${ox.pin ? "pin-drop" : ""}" ${ox.pin ? 'role="button" tabindex="0" aria-label="Place a pin. Use arrow keys to move, Enter to drop."' : ""}></div><div class="pin-markers">${pins}${tmpPin}</div>${popHtml(a)}</div></div>
       <div class="rev-note" style="margin-top:6px">${temporary ? "Temporary preview. Create a saved preview for pins and approvals." : ox.pin ? "Click the page to drop pin " + (nextNumber(a)) + "." : "Pins stick to what you see in the frame."}</div>`;
   } else if (docArt && ox.docMode === "reader") {

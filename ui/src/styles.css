@@ -3802,6 +3802,15 @@ pre.code {
   -webkit-user-drag: none;
 }
 
+/* A pin can land on any pixel, including the accent itself. Keep the same
+   opaque ink, white rim and dark outside edge across both review surfaces. */
+.pin-markers, .pin-layer, #review-board {
+  --pin-surface: #171a20;
+  --pin-ink: #fff;
+  --pin-edge: 0 0 0 1px var(--pin-surface);
+  --pin-selected: 0 0 0 1px var(--pin-ink), 0 0 0 3px var(--pin-surface);
+}
+
 .pin-markers,
 .pin-layer {
   position: absolute;
@@ -3825,9 +3834,9 @@ pre.code {
   place-items: center;
   border-radius: 50%;
   background: transparent;
-  color: var(--vc-on-accent);
+  color: var(--pin-ink);
   font-weight: 700;
-  font-size: 12px;
+  font-size: 13px;
   font-family: var(--mono);
   isolation: isolate;
   pointer-events: auto;
@@ -3838,17 +3847,28 @@ pre.code {
 .pin::before {
   content: "";
   position: absolute;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
+  box-sizing: border-box;
   border-radius: 50%;
-  background: var(--vc-accent);
+  border: 2px solid var(--pin-ink);
+  background: var(--pin-surface);
   z-index: -1;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5), 0 0 0 2px rgba(255, 255, 255, 0.9);
+  box-shadow: var(--pin-edge);
 }
 
-.pin.sent::before,
-.pin.resolved::before {
-  background: #8b93a7;
+.pin:is(.draft, :hover, :focus-visible)::before {
+  box-shadow: var(--pin-selected);
+}
+
+.pin:is(.sent, .resolved)::before {
+  border-style: dashed;
+}
+
+.pin:focus-visible {
+  outline: 2px dashed var(--pin-surface);
+  outline-offset: -3px;
+  border-radius: 50%;
 }
 
 .pin-pop {

@@ -46,7 +46,7 @@ export function frame(s:CheckState){
     <div class="ck-scroll">
     ${tabs(security?["Scans","Findings","Repositories"]:["Pull requests","History","Rules"],s.tab,"check-tab")}
     <div class="ck-tools">
-     <label>${icon("search",16)}<input type="search" id="review-filter" placeholder="${s.tab==="Pull requests"?"Search or paste a PR link":"Search "+s.tab.toLowerCase()}" aria-label="Search ${s.tab}" value="${esc(s.query)}"></label>
+     <label>${icon("search",16)}<input type="search" id="review-filter" placeholder="${s.tab==="Pull requests"?"Search or paste link":"Search "+s.tab.toLowerCase()}" aria-label="Search ${s.tab}" value="${esc(s.query)}"></label>
      <button data-act="check-reload" title="Refresh" aria-label="Refresh">${icon("refresh",15)}</button>
      ${s.tab==="Pull requests"?`<button data-act="check-options" title="View options" aria-label="View options">${icon("filter",17)}</button>`:""}
     </div>

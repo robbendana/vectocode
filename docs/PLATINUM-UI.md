@@ -84,6 +84,9 @@ See the [reference gallery](platinum/README.md) and [rebuild steps](WORKBENCH-HA
 - In chat, use `reply-editor.ts` and `reply-editor.css` for the selection, microphone and independent text box. Keep Quote in chat, Add to batch and Send distinct, with accessible names. Preserve the main draft.
 - In the Review board, use `review-board.ts`, `review-board.css`, `review-workspace.css` and `review-voice.ts`. Keep the small point visible beside its number and the editor clear of the target. Place advanced position fields behind a disclosure. A resolved thread can reopen. Saving feedback, preparing an instruction and approving a version are different actions.
 
+- Every numbered review pin uses an opaque charcoal surface (`#171A20`), white digits, a white rim and a dark outer edge. Selection changes the edge. Keep focus separate. This applies to saved and pending marks on the preview and Review board, including their matching comment numbers. [Check the marker against five backgrounds](continuity/pre-100/pin-contrast.png). A point near the edge must keep its original coordinates even when the label moves inward.
+- Check the painted voice symbol at 100%, 125% and 200% display scaling. Canvas translations use backing pixels. Measuring the canvas box alone misses an off-center drawing.
+
 ## Component review
 
 Use one accent cue for a selection. Tabs, including Week and 5h, get a thin underline. Rows get a short edge mark and clearer type. Menus use a checkmark for a saved choice. Keep actual switches and radio choices recognizable. Never add a second fill, border or shadow behind the selected item or its enclosing strip. Do not move content on selection. Actions can still look like buttons. Preserve a separate keyboard focus outline with breathing room. Exercise [rendered selection lint](../tests/selection-lint.js) via `tests/desktop-additions.py` alongside Impeccable. Inspect both themes and the user’s chosen accent.

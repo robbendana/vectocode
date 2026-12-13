@@ -10,7 +10,7 @@ Use [the guide](DESKTOP-REVIEWS.md) and [dated results](DESKTOP-VERIFICATION.md)
 - **D15** Dedicated Security. Select a project, inspect coverage, triage findings and reopen history. Distinguish local evidence from optional model advice.
 - **D27** Live Voice. Check multiple projects without pausing work, route assignments to the intended threads, open a new project, switch idle modes and models, navigate and report confirmed results. Physical and signed-in checks remain separate.
 - **D28** VectoCheck. Keep the local verifier and optional built-in tool policy independent of model calls.
-- **D29** Flat selections throughout the workbench. Check both the selected element and its parent. Keep the smallest window usable.
+- **D29** Flat selections throughout the workbench. Check both the selected element and its parent. Keep the smallest window usable. Numbered review pins retain a [dark surface and two-tone edge](DESKTOP-VERIFICATION.md#review-pins-and-high-density-displays--december-13-2026-utc) across accents.
 - **D30** Fix in chat from either workspace. Retain the draft. Reject stale, ambiguous, repeated and mismatched targets.
 
 Defer additional visual themes and VectoSpec integration. Neither belongs to this milestone.

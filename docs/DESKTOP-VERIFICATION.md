@@ -2,6 +2,18 @@
 
 **Pre-100 desktop scope** — Include [D01–D30 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
+## Review pins and high-density displays · December 13, 2026 UTC
+
+Follow-up to `ca72170` for D25 and D29. A shared rule for selected buttons stripped the background from a selected Review board pin. The preview also inherited the workspace accent. The two surfaces now share a fixed charcoal disc, white digits and a two-tone perimeter. The board, preview and note list keep the same number. Selection thickens the rim. Keyboard focus has a separate outline.
+
+[Pin visibility test](continuity/pre-100/pin-contrast.png) shows white, black, charcoal, Glacier blue and patterned image areas. The second pin is selected. A second reviewer verified the markers in both themes. The image edge test checks that the number stays in view while the saved coordinates still identify the original point.
+
+The Live Voice canvas previously positioned the artwork using half the layout width and height even when its backing store was larger. The new test measures the painted mark at 100%, 125% and 200% display scaling. The voice and pin regressions failed on their earlier implementations and passed after correction. The visual pass also clarified the board title and shortened the pull request search prompt.
+
+- Run `python3 -B tests/review-board.py` for the real local server and Playwright checks. In `tests/ui-workflows.py`, run `Workbench.test_review_retries_and_ownership` and `Workbench.test_voice_mark_center_at_display_scales` for the edge and voice regressions.
+- The release UI build, Impeccable source lint, 96 main workflows, 55 focused cases and the separate board suite passed. The 64 rendered workbench reports, four board resize captures and two pin contrast checks contained no findings. Checked 49 original reference files, 139 hashes and both example replays. The original reference images are unchanged.
+- The extracted desktop, server and UI matched the release build. The packaged app passed launch, recovery, two browser tabs, quit, the seven local end-to-end checks, side-by-side tiling, quarter tiling, maximize, minimize, restore and 480 × 360 alignment on Linux. The updated unsigned `vectocode_0.1.0~dev1_amd64.deb` has SHA-256 `b85a1f0dabf58effd5e9883b9b82eb66e6848bdd458723adaa589e4b21790773`.
+- The Vite chunk-size advisory and the device, Windows and provider checks listed below still apply.
 
 ## Dedicated reviews and voice coordination · December 13, 2026 UTC
 

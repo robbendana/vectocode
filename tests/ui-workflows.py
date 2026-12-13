@@ -4016,6 +4016,39 @@ class Workbench(unittest.TestCase):
             expect(p.locator("#shield-btn")).to_have_attribute("data-shield","Full Auto")
         self.assertEqual([],posts)
 
+    def test_voice_mark_center_at_display_scales(self):
+        self.mute_devices()
+        self.page.emulate_media(reduced_motion="reduce")
+        self.demo()
+        self.choose("thr_d1")
+        cdp = self.context.new_cdp_session(self.page)
+        mark = self.page.locator("#voice-dock .voice-mark")
+        self.page.locator("#mic-btn").click()
+        expect(mark).to_be_visible()
+        for scale, width in ((1, 1260), (2, 1440), (1.25, 1150)):
+            cdp.send("Emulation.setDeviceMetricsOverride", dict(
+                width=width, height=850, deviceScaleFactor=scale, mobile=False))
+            self.page.wait_for_function("""() => {
+              const c = document.querySelector('#voice-dock .voice-mark');
+              return c.width === Math.round(c.clientWidth * devicePixelRatio);
+            }""")
+            # Use the painted pixels. The canvas box alone can be centered
+            # while the artwork drifts into a corner on a high-density screen.
+            offset = mark.evaluate("""c => {
+              const w = c.width, h = c.height;
+              const data = c.getContext('2d').getImageData(0, 0, w, h).data;
+              let left = w, right = -1, top = h, bottom = -1;
+              for (let i = 0; i < w * h; i++) {
+                if (data[i * 4 + 3] < 128) continue;
+                const x = i % w, y = Math.floor(i / w);
+                left = Math.min(left, x); right = Math.max(right, x);
+                top = Math.min(top, y); bottom = Math.max(bottom, y);
+              }
+              if (right < left) throw new Error("Missing voice mark");
+              return Math.max(Math.abs(left + right + 1 - w), Math.abs(top + bottom + 1 - h)) / 2;
+            }""")
+            self.assertLessEqual(offset, 3, (scale, offset))
+
     def test_platinum_voice_dock(self):
         p = self.page
         self.mute_devices()
@@ -4396,7 +4429,20 @@ class Workbench(unittest.TestCase):
         self.action("rp-tab", '[data-tab="outputs"]').click()
         self.action("open-art").click()
         self.action("pin-toggle").click()
-        self.action("pin-drop").click()
+        self.action("pin-drop").click(position={"x": 2, "y": 2})
+
+        def check_preview_pin():
+            pin = p.locator(".pin-markers .pin")
+            expect(pin).to_have_css("color", "rgb(255, 255, 255)")
+            self.assertEqual(pin.evaluate('el => getComputedStyle(el, "::before").backgroundColor'),
+                             "rgb(23, 26, 32)")
+            # The disc stays in view at an edge without changing the saved point.
+            self.assertTrue(pin.evaluate("""el => {
+                const box = el.getBoundingClientRect(), layer = el.parentElement.getBoundingClientRect();
+                return box.x + box.width / 2 >= layer.x + 18 && box.y + box.height / 2 >= layer.y + 18;
+            }"""))
+
+        check_preview_pin()
         p.locator("#pin-text").fill("Preserve this note")
         self.action("stage-mode", '[data-v="phone"]').click()
         expect(p.locator("#pin-text")).to_have_count(0)
@@ -4408,11 +4454,14 @@ class Workbench(unittest.TestCase):
         self.action("pin-save").click()
         expect(p.locator("#pin-text")).to_have_count(0)
         expect(p.locator(".pin-markers button.pin")).to_have_count(1)
+        check_preview_pin()
         expect(p.locator(".pin-layer button")).to_have_count(0)
         self.assertEqual(posts[0][1]["threadId"], "owner")
         self.assertEqual(posts[0][1]["projectId"], "one")
         self.assertEqual(posts[0][1]["worktree"], "main")
         self.assertEqual(posts[0][1]["version"], 7)
+        self.assertLess(posts[0][1]["xPct"], 2)
+        self.assertLess(posts[0][1]["yPct"], 2)
         expect(self.action("send-batch")).to_have_count(0)
         self.action("review-owner").click()
         expect(self.action("send-batch")).to_be_visible()

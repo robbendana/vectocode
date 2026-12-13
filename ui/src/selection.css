@@ -49,7 +49,7 @@
 #app .chip-toggle[data-act=rule-chip-toggle].on { color:var(--vc-accent-ink); }
 #settings-layer .set-pane .chip-toggle.on:not([data-act=scope]) { color:var(--text); box-shadow:none; background:transparent; }
 #app :is(.message-tools,.reply-pop,.voice-controls,.voice-mini,.fleet-rows) button[aria-pressed=true],
-#review-board button[aria-pressed=true]:not([data-act=board-region]) {
+#review-board button[aria-pressed=true]:not([data-act=board-region],[data-act=board-pin]) {
   background:transparent; color:var(--vc-accent-ink); box-shadow:none;
 }
 #app .sidebar .sb-utilities .sb-link.on, #app .sidebar .sb-utilities [aria-expanded=true] { background:transparent; }

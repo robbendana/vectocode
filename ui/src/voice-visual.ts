@@ -16,7 +16,8 @@ function draw(canvas: HTMLCanvasElement, time: number, opening: number, energy: 
   if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
   const g = canvas.getContext("2d");
   if (!g) return;
-  g.setTransform(dpr, 0, 0, dpr, w / 2, h / 2);
+  // The canvas translation uses backing pixels, including at fractional display scales.
+  g.setTransform(width / w, 0, 0, height / h, width / 2, height / 2);
   g.clearRect(-w / 2, -h / 2, w, h);
   const light = document.documentElement.dataset.vcAppearance === "light";
   const unit = Math.min(h * (mini ? .8 : .6) / 36, w * (mini ? .85 : .46) / 46);

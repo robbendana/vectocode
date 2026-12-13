@@ -195,6 +195,13 @@ def run(home, url, options):
         p.keyboard.press("ArrowRight")
         p.keyboard.press("Enter")
         expect(p.locator("#rb-body")).to_be_focused()
+        # A review marker sits on arbitrary artwork, including the workspace accent.
+        def check_pin(pin):
+            expect(pin).to_be_visible()
+            expect(pin).to_have_css("background-color","rgb(23, 26, 32)")
+            expect(pin).to_have_css("color","rgb(255, 255, 255)")
+            expect(pin).to_have_css("border-top-color","rgb(255, 255, 255)")
+        check_pin(p.locator(".rb-dot.pending"))
         note("Align this with the right edge.")
         expect(p.locator(".rb-dot")).to_have_count(1)
         box=surface.bounding_box()
@@ -257,6 +264,12 @@ def run(home, url, options):
         expect(p.locator(".rb-dot")).to_have_count(3)
         p.locator(".rb-dot").first.click()
         expect(p.locator(".rb-note.selected")).to_contain_text("Align this")
+        for accent in ("#ffffff","#171a20","#81b6ff"):
+            p.locator("#review-board").evaluate("(board,c)=>board.style.setProperty('--vc-accent',c)",accent)
+            check_pin(p.locator(".rb-dot.selected"))
+            check_pin(p.locator(".rb-dot").last)
+            check_pin(p.locator(".rb-note.selected .rb-pin-number"))
+        p.locator("#review-board").evaluate("board=>board.style.removeProperty('--vc-accent')")
         click("board-reset")
         click("board-send")
         expect(p.locator(".rb-notes")).to_contain_text("Delivered to")

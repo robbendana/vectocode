@@ -2,7 +2,7 @@
 .rb-launch span { color:var(--text-2); font-size:12px }
 .pin-layer.on:focus-visible::after {
   content:""; position:absolute; left:var(--pin-x,50%); top:var(--pin-y,50%); transform:translate(-50%,-50%);
-  width:15px; height:15px; border:2px solid #fff; box-shadow:0 0 0 2px var(--vecto); border-radius:50%; pointer-events:none
+  width:15px; height:15px; border:2px solid #fff; box-shadow:0 0 0 2px var(--pin-surface); border-radius:50%; pointer-events:none
 }
 
 #review-board {
@@ -42,7 +42,7 @@
 #review-board button.rb-icon[data-confirm=yes] { width:auto; color:var(--red); padding:0 6px }
 #review-board :focus-visible,#review-board .rb-filter:focus-within { outline:2px solid var(--vecto); outline-offset:2px }
 #review-board :is(h2,h3,p) { margin:0 }
-#review-board h2 { font-size:1.16em; line-height:1.35; font-weight:585; letter-spacing:-.023em; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+#review-board h2 { font-size:max(20px,1.3em); line-height:1.35; font-weight:585; letter-spacing:-.023em; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
 #review-board h3 { font-size:1.04em; line-height:1.4; font-weight:585; letter-spacing:-.018em }
 #review-board h3 span { color:var(--text-3); font-size:.9em; margin-left:7px; font-weight:450 }
 #review-board :is(p,small,.rb-caption,.rb-kind,.rb-verdict,.rb-status,.rb-target) {
@@ -130,8 +130,8 @@
 #review-board .rb-hit.rb-armed { touch-action:none; pointer-events:auto; cursor:crosshair }
 #review-board .rb-hit:focus-visible { outline-offset:-3px; outline:2px solid #1c222b; box-shadow:inset 0 0 0 1px white }
 #review-board .rb-rect {
-  position:absolute; pointer-events:none; border:1.5px solid #1d2734; border-radius:3px;
-  box-shadow:0 0 0 1px #f6faffdd,inset 0 0 0 1px #f6faffc4; background:color-mix(in srgb,var(--vc-accent) 15%,transparent)
+  position:absolute; pointer-events:none; border:1.5px solid var(--pin-surface); border-radius:3px;
+  box-shadow:0 0 0 1px #f6faffdd,inset 0 0 0 1px #f6faffc4; background:rgb(23 26 32 / 9%)
 }
 #review-board button.rb-dot,#review-board button.rb-pin-number {
   pointer-events:auto; flex:none; min-width:27px; height:27px; min-height:27px; border-radius:50%;
@@ -139,25 +139,29 @@
 }
 #review-board .rb-point {
   position:absolute; pointer-events:none; transform:translate(-50%,-50%); width:7px; height:7px;
-  border-radius:50%; background:#fff; border:2px solid #131c25; box-shadow:0 0 0 1px #ffffffcf
+  border-radius:50%; background:var(--pin-ink); border:2px solid var(--pin-surface); box-shadow:0 0 0 1px var(--pin-ink)
 }
 #review-board .rb-point::after {
   content:""; position:absolute; border-radius:2px; top:1px; width:19px; height:1.5px;
-  background:#17232d; box-shadow:0 0 0 1px #ffffffce
+  background:var(--pin-surface); box-shadow:0 0 0 1px var(--pin-ink)
 }
 #review-board .rb-point.before::after { right:4px }
 #review-board .rb-point.after::after { left:4px }
 #review-board button.rb-dot {
-  position:absolute; transform:translate(-50%,-50%); width:30px; height:30px; color:#fff; border:2px solid #f7f9fc;
-  background:#1a2028; box-shadow:0 1px 3px #05070977,0 4px 9px #0507091a; z-index:1
+  position:absolute; transform:translate(-50%,-50%); width:30px; height:30px; z-index:1
 }
-#review-board button.rb-dot:is(.selected,.pending,:hover,:focus-visible) {
-  background:var(--vc-accent); color:var(--vc-on-accent); border-color:#17202c; z-index:2;
-  box-shadow:0 0 0 2px #f6f9ff,0 0 0 4px #17202c5e,0 4px 12px #05070935
+#review-board button:is(.rb-dot,.rb-pin-number):enabled {
+  background:var(--pin-surface); color:var(--pin-ink); border:2px solid var(--pin-ink);
+  box-shadow:var(--pin-edge)
 }
-#review-board button.rb-dot:focus-visible { outline:2px dashed #151a20; outline-offset:5px }
-#review-board button.rb-pin-number { background:var(--elevated); color:var(--text); border-color:var(--line-3) }
-#review-board .selected button.rb-pin-number,#review-board button.rb-pin-number:hover { color:var(--vc-on-accent); background:var(--vc-accent) }
+#review-board button.rb-dot:is(.selected,.pending,:hover,:focus-visible),
+#review-board .selected button.rb-pin-number,#review-board button.rb-pin-number:is(:hover,:focus-visible) {
+  box-shadow:var(--pin-selected); z-index:2
+}
+#review-board button.rb-dot:focus-visible {
+  outline:2px dashed var(--pin-surface); outline-offset:4px;
+  box-shadow:var(--pin-selected),0 0 0 6px var(--pin-ink)
+}
 
 /* The discussion is one continuous list above a stationary composer. */
 #review-board .rb-aside {
