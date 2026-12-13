@@ -1,3 +1,4 @@
+import { micOn, micOff, micLevel } from "./mic-feedback";
 import { acts } from "./actions";
 import { icon } from "./dom";
 import { translated } from "./i18n";
@@ -59,6 +60,7 @@ function finish(message = ""): void {
   current = undefined;
   clearTimeout(test?.timeout);
   clearInterval(test?.timer);
+  if (test?.stream) micOff("device");
   test?.stream?.getTracks().forEach(t => t.stop());
   if (test) void Promise.resolve(test.context.close()).catch(() => {});
   feedback = message;
@@ -116,6 +118,7 @@ async function start(kind: Check["kind"]): Promise<void> {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     if (current !== test) { stream.getTracks().forEach(t => t.stop()); return; }
     test.stream = stream;
+    micOn("device");
     if (!open() || unavailable()) { finish(); return; }
     clearTimeout(test.timeout);
     test.timeout = window.setTimeout(() => {
@@ -136,6 +139,7 @@ async function start(kind: Check["kind"]): Promise<void> {
       analyser.getFloatTimeDomainData(samples);
       let peak = 0;
       for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+      micLevel("device", Math.min(1, peak * 4));
       panel()!.querySelector<HTMLMeterElement>("meter")!.value = Math.min(1, peak * 4);
       if (peak > .01 && !test.signal) {
         test.signal = true;

@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { esc, icon, timeAgo, $, $$ } from "./dom";
 import { state, emit, on, toast } from "./state";
 import { get, post, put, del, q, tryGet, ApiError } from "./api";
@@ -310,7 +311,7 @@ function importPanelHtml(): string {
       </ol>
       <input type="file" id="vp-csv-file" accept=".csv,text/csv" class="field" aria-label="Choose CSV file" style="height:auto;padding:6px;width:100%">
       <label class="sr" for="vp-csv-text">CSV logins</label>
-      <textarea class="field" id="vp-csv-text" rows="4" placeholder="name,url,username,password,note&#10;GitHub,https://github.com,you@example.com,..." aria-label="Paste CSV logins">${esc(v.csvText)}</textarea>
+      ${spokenField("CSV logins", `<textarea class="field" id="vp-csv-text" rows="4" placeholder="name,url,username,password,note&#10;GitHub,https://github.com,you@example.com,..." aria-label="Paste CSV logins">${esc(v.csvText)}</textarea>`, { local: true })}
       ${v.importResult ? `<div class="s" style="color:var(--green)">${esc(v.importResult)}</div>` : ""}
       <div class="btn-row" style="justify-content:flex-end">
         <button type="button" class="btn-ghost btn-sm" data-act="vp-import-cancel">Cancel</button>

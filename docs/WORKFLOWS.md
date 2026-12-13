@@ -34,7 +34,7 @@ A declaration change requires a review of its owning workflow. `node tests/workf
 * Closing to the tray preserves active work. Quitting with a timer, running task or call requires an explicit decision. On confirmed shutdown stop voice and timers, preserve saved definitions and describe interrupted work at next launch.
 * A voice briefing can identify project tasks without changing their state. Keep the original chat available. Resolve ambiguous targets in the plan, then use Recheck plan before applying the displayed steps. Edits and target changes invalidate the prior check. Test replay, expiration, a partial failure and return to the untouched origin draft. See the [voice plan contract](API-CONTRACT.md#post-apivoiceworkspace).
 
-* Spark, Conduct and Fleet retain permissions independently of mode. Bind the reviewed plan and exact assignments to the chat and checkout. Verify a changed target, missing pin, changed grant, queue and approval replay. A completed worker and a verified combined candidate are separate results.
+* Spark, Director and Fleet retain permissions independently of mode. Bind the reviewed plan and exact assignments to the chat and checkout. Verify a changed target, missing pin, changed grant, queue and approval replay. A completed worker and a verified combined candidate are separate results.
 * A review copy protects its original and previous versions. A note stays private until explicit delivery. Speech for a displayed HTML mockup uses a scoped request and can only return a new pending copy. Never reuse a late phrase against the next target or equate a model opinion with human approval.
 
 ## Running isolated regression checks

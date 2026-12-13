@@ -31,7 +31,7 @@
 .ck-tabs button[aria-pressed=true] { color:var(--text); border-color:var(--vc-accent-ink); }
 .ck-tools,.ck-tools label,.ck-guard,.ck-line,.ck-actions { display:flex; align-items:center; gap:10px; }
 .ck-tools { margin-bottom:18px; }
-.ck-tools label { min-width:0; flex:1; border-bottom:1px solid var(--line-2); color:var(--text-3); }
+.ck-tools label { min-width:0; flex:1; border-bottom:1px solid var(--vc-control); color:var(--text-3); }
 .ck-tools label:focus-within { border-color:var(--vc-accent-ink); }
 .ck-tools input { min-width:0; flex:1; background:none; padding:7px 0; font:inherit; border:0; outline:none; color:var(--text); }
 .ck-tools button { color:var(--text-2); width:25px; }

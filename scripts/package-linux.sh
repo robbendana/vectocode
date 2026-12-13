@@ -5,6 +5,8 @@ umask 022
 cd "$(dirname "$0")/.."
 arch=$(dpkg --print-architecture)
 version=$(node -p 'require("./crates/vectocode-desktop/tauri.conf.json").version')
+# Let package managers distinguish this preview from earlier dev1 installers.
+version="${version}~dev2"
 out=${1:-target/package}
 release=${CARGO_TARGET_DIR:-target}/release
 mkdir -p "$out"
@@ -47,7 +49,7 @@ Terminal=false
 DESKTOP
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: vectocode
-Version: $version~dev1
+Version: $version
 Section: devel
 Priority: optional
 Architecture: $arch
@@ -59,7 +61,7 @@ Description: VectoCode desktop and local server
  Local coding workbench with project chat, review and voice controls.
  Speech models are optional and installed separately.
 CONTROL
-deb="$out/vectocode_${version}~dev1_${arch}.deb"
+deb="$out/vectocode_${version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz -z4 --build "$stage" "$deb"
 dpkg-deb --info "$deb"
 sha256sum "$deb"

@@ -207,7 +207,7 @@ function edit(p: Popup) {
       <blockquote tabindex="0" translate="no">${esc(p.source.selection)}</blockquote>
       <button data-act="reply-close" aria-label="Cancel reply" title="Cancel reply (Esc)">${icon("x",15)}</button></div>
     <textarea id="reply-note" rows="2" aria-label="Your reply" placeholder="Write a reply…" autocomplete="off"></textarea>
-    <div role="status"></div>
+    <div role="status"></div><div class="mic-slot"></div>
     <div class="reply-actions"><button data-act="reply-quote" title="Quote in chat" aria-label="Quote in chat">${icon("compose",15)}</button>
       <button data-act="reply-batch" title="Add to batch" aria-label="Add to batch">${icon("layers",15)}</button>
       <span></span>${micButton()}

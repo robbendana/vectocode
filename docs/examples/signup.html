@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio Sessions</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f9f6ec; color: #171815; font: 1rem/1.48 Arial, sans-serif }
+  main { width: min(100% - 2.5rem, 53rem); margin: 0 auto; padding: clamp(1.25rem, 5vw, 2.5rem) 0 }
+  header, footer { display: flex; flex-wrap: wrap; gap: .25em; justify-content: space-between; align-items: baseline }
+  header { font-size: 1.15rem; letter-spacing: -.025em; margin-bottom: 1.25rem }
+  header span, footer { font-size: .875rem }
+  svg { width: 100%; height: clamp(10rem, 38vw, 18rem); display: block; background: #ff602e }
+  h1 { font: 500 clamp(2.7rem, 11vw, 5.6rem)/.96 Georgia, serif; letter-spacing: -.06em; margin: .32em 0 .24em }
+  p { max-width: 47ch; margin: .5rem 0 1.5rem }
+  label { display: block; margin: 0 0 .35rem; font-weight: bold; font-size: .9rem }
+  form { display: grid; gap: .65rem; grid-template-columns: minmax(0,1fr) auto }
+  input, button { font: inherit; min-width: 0; min-height: 3rem; padding: .65em 1em; border-radius: .35rem }
+  input { color: inherit; border: 1px solid #746f65; background: #fffef9 }
+  input::placeholder { color: #66635f }
+  button { font-weight: bold; cursor: pointer; border: 0; background: #171815; color: #fffef9 }
+  button:hover { background: #403932 }
+  :focus-visible { outline: 3px solid #1646ae; outline-offset: 3px }
+  footer { color: #525047; border-top: 1px solid #aba99c; margin-top: 2rem; padding-top: .8rem }
+  #result { color: #165535; margin-top: .8rem }
+  @media (max-width: 28rem) { form { grid-template-columns: minmax(0,1fr) } }
+</style>
+</head>
+<body>
+<main>
+  <header><strong>Studio Sessions</strong><span>Workshop 04</span></header>
+  <svg viewBox="0 0 600 235" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <path id="leaf" d="M0 0C-66 -91 -56 -169 0 -198C56 -169 66 -91 0 0Z"/>
+      <g id="fan">
+        <use href="#leaf" transform="rotate(-60)"/><use href="#leaf" transform="rotate(-30)"/>
+        <use href="#leaf"/><use href="#leaf" transform="rotate(30)"/><use href="#leaf" transform="rotate(60)"/>
+      </g>
+    </defs>
+    <use href="#fan" fill="#161613" transform="translate(130 242) rotate(20) scale(1.19)"/>
+    <use href="#fan" fill="#ffdc82" transform="translate(452 -7) rotate(204) scale(1.18)"/>
+    <circle cx="318" cy="122" r="45" fill="#faf6e9"/>
+  </svg>
+  <h1>Print in color</h1>
+  <p>Make a two-color poster by hand. Join the list for the next screen printing workshop.</p>
+  <label for="email">Email address</label>
+  <form>
+    <input id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+    <button>Join the list</button>
+  </form>
+  <div id="result" role="status"></div>
+  <footer>Local demo. No email is saved or sent.</footer>
+</main>
+<script>
+  const form = document.querySelector("form");
+  const result = document.querySelector("#result");
+  form.addEventListener("input", () => { result.textContent = ""; });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    result.textContent = "Thanks! The sign-up form works on this screen.";
+    form.reset();
+  });
+</script>
+</body>
+</html>

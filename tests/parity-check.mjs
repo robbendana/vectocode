@@ -424,13 +424,13 @@ async function main() {
     assert.equal(afterRestart.json.effective.effort, "high");
     assert.equal(afterRestart.json.effective.env.OVERRIDE_VAR, "from_local");
 
-    // 2. All 36 slash commands + aliases + custom .vectocode/commands/*.md + !cmd + @file + steer
-    logStep("2/7 Executing all 36 slash commands, aliases, custom commands, !cmd, @file, and mid-run steer...");
+    // 2. All 15 slash commands + aliases + custom .vectocode/commands/*.md + !cmd + @file + steer
+    logStep("2/7 Executing all 15 slash commands, aliases, custom commands, !cmd, @file, and mid-run steer...");
     const cmdListRes = await apiJson(baseUrl, "GET", `/api/commands?project_id=${projectId}`);
     assert.equal(cmdListRes.status, 200);
     const registeredNames = new Set((cmdListRes.json.commands || []).map((c) => c.name));
-    assert.equal(schema.slashCommands.length, 36);
-    assert.equal(cmdListRes.json.commands.filter((c) => c.source === "builtin").length, 36);
+    assert.equal(schema.slashCommands.length, 15);
+    assert.equal(cmdListRes.json.commands.filter((c) => c.source === "builtin").length, 15);
     const catalog = schema.slashCommands.flatMap((c) => [c.name, ...c.aliases]);
     assert.equal(catalog.length, new Set(catalog).size, "Built-in names and aliases must be unique");
     for (const c of schema.slashCommands) {
@@ -461,7 +461,7 @@ async function main() {
     ]);
 
     const invocations = [];
-    for (const c of schema.slashCommands) {
+    for (const c of [...schema.slashCommands,...schema.compatibilityActions]) {
       const arg = sampleArgs.get(c.name) || "";
       invocations.push(arg ? `${c.name} ${arg}` : c.name);
       for (const alias of c.aliases || []) {
@@ -485,6 +485,14 @@ async function main() {
         `Command "${input}" returned stub message: ${res.json.message}`
       );
     }
+
+    // The catalog exercise includes /fleet. Restore single-model chat before
+    // testing plain messages. A Fleet chat requires an approved team.
+    const single = await apiJson(baseUrl, "POST", "/api/commands/execute", {
+      input: "/spark", projectId, threadId, worktree: "main",
+    });
+    assert.equal(single.status, 200);
+    assert.equal(single.json.ok, true);
 
     // !cmd direct worktree execution
     const bangRes = await apiJson(baseUrl, "POST", "/api/commands/execute", {

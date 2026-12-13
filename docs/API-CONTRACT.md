@@ -298,8 +298,8 @@ The stored `gear` accepts `Quick`, `VectoFlow`, `Orchestrator` and `VectoHive`. 
 | Desktop choice | Stored ID | Command names |
 |---|---|---|
 | VectoSpark | `Quick` | `/quick`, `/spark`, `/vectospark` |
-| VectoConduct · Follow my plan | `VectoFlow` | `/flow`, `/vectoflow`, `/path` |
-| VectoConduct · Adapt as needed | `Orchestrator` | `/orchestrator`, `/orch`, `/conduct`, `/conductor`, `/vectoconduct` |
+| VectoDirector · Follow my plan | `VectoFlow` | `/flow`, `/vectoflow`, `/path` |
+| VectoDirector · Adapt as needed | `Orchestrator` | `/director`, `/vectodirector`, `/orchestrator`, `/orch` |
 | VectoFleet | `VectoHive` | `/hive`, `/swarm`, `/fleet`, `/vectofleet` |
 
 `/path` asks the composer to hold for approval when execution is allowed. Use `requirePlanApproval:true` for the equivalent API behavior. Plan only is a separate permission. `/fleet` prepares an unsent goal. `/hive` and `/swarm` retain their team brief behavior when given text in an existing conversation. No mode command starts workers.
@@ -566,17 +566,17 @@ Response `200`: `{ "item": { ... } }`
 ## 5. Slash Commands & Mentions
 
 ### `GET /api/commands?project_id=...`
-Returns all 36 built-in commands (with aliases and plain-English descriptions) plus custom commands discovered in `.vectocode/commands/*.md` and `~/.vectocode/commands/*.md`.
+Returns 15 primary built-in commands (with plain-English descriptions) plus custom commands discovered in `.vectocode/commands/*.md` and `~/.vectocode/commands/*.md`.
 Response `200`:
 ```json
 {
   "commands": [
     {
-      "name": "/quick",
+      "name": "/spark",
       "aliases": [],
-      "category": "Execution Modes & Strategy",
-      "args": "",
-      "description": "Switch to Quick single-pass execution in active worktree.",
+      "category": "Start work",
+      "args": "task",
+      "description": "Send a task to one model.",
       "source": "builtin"
     },
     {
@@ -593,6 +593,12 @@ Response `200`:
 ```
 
 ### `POST /api/commands/execute`
+
+[Menu and examples](WORK-MODES.md#the-command-menu). Older actions and their aliases remain reserved in `compatibilityActions`. A mode command selects the route. With a task, the desktop rechecks ownership and submits it through the normal run endpoint or Fleet preview. `/pulse` reads current activity. `/checks` returns the latest matching run. Local review and security commands direct the desktop to its existing project check flow.
+
+`/goal [1h–24h] outcome` prepares a single-use `goalId` for ten minutes. The result includes objective, hours, model, provider, gear, shield and eligible checks. Approval binds the chat, project, copy, effort, provider, model and current check definitions. Send `goalId` with the matching new run or Fleet preview. A timed request needs project tests and editing and planning support. `/goal` alone returns status. Pause targets the recorded run. Edit restores the objective. Resume prepares another decision. Clear retains the chat.
+
+A chat run may include `director` with `projectId`, `threadId`, `worktree`, `shieldMode`, `lead`, `helpers`, optional positive `maxAssignments` and `confirmed: true`. The lead and each helper use `{provider, model}`. The route is `Orchestrator`. A stale, duplicate or unauthorized target is refused. Only the lead can write. Omission of helper approval leaves the lead working alone.
 A specified thread must match its project and working copy. Stale targets fail before any mutation. Alias names are reserved. `/orch` selects `/orchestrator`. Text after a mode switch is returned in `data.draft`. `/boost` changes only this chat or the next selection. `/browser` stages a validated address. `/voice` opens settings and `/loop` opens a form.
 
 For `!` requests include the currently displayed `composerShield`. Plan mode and explicit denials block execution. A response with `kind` equal to `shell_confirmation_required` means no command ran. After the user approves the displayed command and working copy, resubmit the same request with `shellConfirmed` set to true. The engine checks the policy again. These checks govern the direct command and do not provide operating-system isolation.
@@ -1895,7 +1901,7 @@ On `POST /api/threads/{thread}/runs`, use `gear: "VectoFlow"` and `requirePlanAp
 }
 ```
 
-The preview contains the checkout, `reviewVersion`, effective limits, model eligibility, worker assignments, `selection` (automatic or pinned), tool names, blockers and optional reviewer. Compare the version, assignments and limits on recheck. A new preview supersedes older approvals in that chat. Team size is 1–32, parallelism 1–16 subject to the machine cap, calls 1–64 including review attempts, and elapsed time 1–1,440 minutes.
+The preview contains the checkout, `reviewVersion`, effective limits, model eligibility, worker assignments, `selection` (automatic or pinned), tool names, blockers and optional reviewer. Compare the version, assignments and limits on recheck. A new preview supersedes older approvals in that chat. Assignments and simultaneous slots each support 1–64, subject to capacity and project policy. Omit `maxCalls` and `maxMinutes` or send null for no user budget. When set, each must be a positive integer. A timed goal binds the matching minutes. `recommendedFleetSlots` in system information is advisory.
 
 - `POST /api/fleet/start` accepts only `projectId`, `threadId`, the two-minute single-use `approvalId` from a ready preview and `confirmed: true`. A successful response is `202` with a run. On an ambiguous response, inspect this chat before attempting another launch.
 - `GET /api/fleet/runs/{run}` returns the saved workers, exact models, statuses, summary and integration state. Each worker starts from the approved commit in a separate checkout. Dependencies govern order. The engine verifies the combined candidate in a new checkout after all assignments complete.

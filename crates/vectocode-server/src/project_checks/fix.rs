@@ -141,7 +141,7 @@ pub(crate) async fn start(
     if data["origin"]["gear"] == "VectoHive" {
         return Err(ApiError::conflict(
             "fleet_review",
-            "Choose Spark or Conduct for a single model fix, then recheck.",
+            "Choose Spark or Director for a single model fix, then recheck.",
         ));
     }
     let prompt = format!(

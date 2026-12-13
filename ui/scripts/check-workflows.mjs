@@ -136,6 +136,13 @@ function inspect(sf, file) {
     add("requests", file + " " + (method ?? "UNKNOWN") + " " + path, pos(node));
   }
 
+  // Existing editors with a dedicated recording workflow. All other multiline
+  // inputs use spokenField so a new text area cannot silently lose dictation.
+  const customMics = new Map(Object.entries({
+    prompt:"dictate", "cmp-steer-text":"cmp-mic", "reply-note":"reply-mic",
+    "pin-text":"pin-mic", "hl-text":"hl-mic", "inline-text":"inline-mic", "rb-body":"board-mic",
+  }));
+  const spoken = [];
   function visit(node) {
     // A new observer can activate a visible control without a user event.
     if (ts.isNewExpression(node) && /^(Resize|Mutation|Intersection)Observer$/.test(node.expression.getText(sf))) {
@@ -163,6 +170,10 @@ function inspect(sf, file) {
     if (ts.isCallExpression(node)) {
       const call = node.expression.getText(sf);
       const arg = node.arguments[0];
+      if (call === "spokenField" && node.arguments[1]) {
+        const field = node.arguments[1];
+        spoken.push([field.getStart(sf), field.end]);
+      }
       inspectRequest(node, call);
       if ((call.endsWith("addEventListener") || call === "on") && arg) {
         const target = tidy(call.replace(/\??\.addEventListener$/, ""));
@@ -170,6 +181,7 @@ function inspect(sf, file) {
       }
       if (/(^|\.)setInterval$|\.onData$|\.onResize$/.test(call)) add("callbacks", file + " " + call, pos(node));
       if (call.endsWith(".createElement") && /^(button|input|select|textarea|form|dialog|a)$/.test(arg?.text ?? "")) {
+        if (arg.text === "textarea") errors.push(file + ":" + pos(node) + " needs spokenField for dictation.");
         add("fields", file + " creates " + arg.text, pos(node));
       }
       if (call.endsWith(".setAttribute") && arg?.text === "data-act") {
@@ -212,7 +224,7 @@ if (ts.isVariableDeclaration(node)) {
   // Count literal HTML control sites independently of action registrations.
   // Anchoring on whitespace excludes CSS selector strings like [data-act=...].
   if (file === "demo.ts") return;
-  const text = sf.text.replace(/^[ \t]*\/\/.*$/gm, "");
+  const text = sf.text.replace(/^[ \t]*\/\/.*$/gm, comment => " ".repeat(comment.length));
   for (const match of text.matchAll(/\sdata-act\s*=\s*(["'])([\w-]+|\$\{[^}]+\})\1/g)) {
     const line = text.slice(0, match.index + 1).split("\n").length;
     add("controls", file + " " + tidy(match[2]), line);
@@ -220,6 +232,12 @@ if (ts.isVariableDeclaration(node)) {
   // Include forms, selectors and delegated controls that bypass data-act.
   for (const match of text.matchAll(/<(button|input|select|textarea|form|dialog|a)\b([^>]*)>/g)) {
     const [, tag, attrs] = match;
+    if (tag === "textarea" && !spoken.some(([start,end]) => match.index >= start && match.index < end)) {
+      const action = customMics.get(attrs.match(/\sid="([^"]+)"/)?.[1]);
+      if (!action || !text.includes(`data-act="${action}"`)) {
+        errors.push(file + ":" + text.slice(0,match.index).split("\n").length + " needs spokenField for dictation.");
+      }
+    }
     if (/\sdata-act\s*=/.test(attrs)) continue;
     if (tag === "a" && !/\shref\s*=/.test(attrs)) continue;
     const field = attrs.match(/\sid="[^"]*"/)?.[0]

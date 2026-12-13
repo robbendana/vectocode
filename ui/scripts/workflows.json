@@ -84,9 +84,6 @@
       "sidebar.ts new-chat",
       "sidebar.ts new-chat"
     ],
-    "commands": [
-      "/clear /new"
-    ],
     "requests": [
       "data.ts POST /api/threads"
     ],
@@ -116,9 +113,6 @@
       "draft-reload.ts worker.onerror",
       "draft-reload.ts worker.port.onmessage",
       "draft-worker.ts port.onmessage"
-    ],
-    "commands": [
-      "/resume /switch /conversation"
     ],
     "requests": [
       "data.ts GET /api/threads/{}/messages"
@@ -177,9 +171,6 @@
       "center.ts document keydown",
       "sidebar.ts document click",
       "sidebar.ts root() contextmenu"
-    ],
-    "commands": [
-      "/rename"
     ],
     "requests": [
       "data.ts DELETE /api/threads/{}",
@@ -441,7 +432,7 @@
   },
   "commands": {
     "title": "Run a slash command or insert a template",
-    "check": "Compare Tab, click, exact Enter, no arguments, wrong scope, disconnected engine and a result with ok set to false. Confirm template expansion is editable before dispatch.",
+    "check": "Verify all 15 actions and old action names separately. Preserve the typed task, project, permissions and aliases. Check duplicate Enter, changed destinations, service failures, approvals and time limits.",
     "actions": [
       "pick-command"
     ],
@@ -452,9 +443,21 @@
       "composer.ts on commands"
     ],
     "commands": [
-      "/changelog",
       "/goal",
-      "/grill /grill-me"
+      "/spark",
+      "/director",
+      "/path",
+      "/fleet",
+      "/pulse",
+      "/resume",
+      "/checks",
+      "/code-review",
+      "/security",
+      "/diff",
+      "/context",
+      "/compact",
+      "/usage",
+      "/doctor"
     ],
     "requests": [
       "composer.ts POST /api/commands/execute",
@@ -486,12 +489,6 @@
     "settings": [
       "effort",
       "model"
-    ],
-    "commands": [
-      "/boost",
-      "/effort",
-      "/model",
-      "/plan"
     ]
   },
   "access": {
@@ -513,9 +510,6 @@
       "sandbox.allowedDomains",
       "sandbox.enabled",
       "shieldMode"
-    ],
-    "commands": [
-      "/shield /permissions"
     ],
     "choices": [
       "SHIELDS Balanced -> Balanced",
@@ -621,7 +615,7 @@
       "overlays.ts button type=\"submit\"",
       "overlays.ts form",
       "overlays.ts select",
-      "overlays.ts textarea"
+      "overlays.ts textarea id=\"follow-up-request\""
     ],
     "requests": [
       "overlays.ts POST /api/threads/{}/runs"
@@ -632,9 +626,6 @@
     "check": "Launch overlapping and disjoint folders, reduce capacity, fail one helper and cancel another. Check no conflicting reservation survives failed setup and the main folder stays independent.",
     "settings": [
       "ramHeavyBuildCap"
-    ],
-    "commands": [
-      "/agents"
     ],
     "endpoints": [
       "POST /api/hive/runs -> lib.rs:post_hive_run"
@@ -687,9 +678,6 @@
       "center.ts window blur",
       "center.ts window focus"
     ],
-    "commands": [
-      "/review"
-    ],
     "requests": [
       "center.ts POST /api/work/triage/{}/action",
       "panels.ts POST /api/work/triage/{}/action"
@@ -717,9 +705,6 @@
     "fields": [
       "settings-view.ts select id=\"usage-period\""
     ],
-    "commands": [
-      "/usage /cost"
-    ],
     "requests": [
       "data.ts GET /api/quota",
       "settings-view.ts POST /api/quota/refresh"
@@ -737,11 +722,6 @@
       "autoCompact.windowPercent",
       "autoCompact.windowTokens",
       "autoMemoryEnabled"
-    ],
-    "commands": [
-      "/autocompact",
-      "/compact",
-      "/context"
     ]
   },
   "files": {
@@ -1060,9 +1040,6 @@
       "panels.ts document keydown",
       "panels.ts on changes"
     ],
-    "commands": [
-      "/diff"
-    ],
     "requests": [
       "panels.ts GET /api/projects/{}/diff",
       "panels.ts POST /api/projects/{}/diff/{}-hunk"
@@ -1090,9 +1067,6 @@
     ],
     "fields": [
       "panels.ts select id=\"ckpt-sel\""
-    ],
-    "commands": [
-      "/rewind"
     ],
     "requests": [
       "panels.ts GET /api/projects/{}/checkpoints",
@@ -1198,9 +1172,6 @@
       "browser.downloadsPath",
       "browser.linkHandling",
       "browser.saveHistory"
-    ],
-    "commands": [
-      "/browser"
     ],
     "requests": [
       "browser-pane.ts GET /api/browser/live/status",
@@ -1687,9 +1658,6 @@
       "statusLine",
       "workspaceDensity"
     ],
-    "commands": [
-      "/settings"
-    ],
     "requests": [
       "settings-store.ts GET /api/settings",
       "settings-store.ts PUT /api/settings/{}"
@@ -1753,10 +1721,6 @@
       "settings-view.ts refresh-quota",
       "settings-view.ts run-doctor"
     ],
-    "commands": [
-      "/doctor",
-      "/status"
-    ],
     "requests": [
       "data.ts GET /api/providers",
       "data.ts GET /api/system/info",
@@ -1800,9 +1764,6 @@
       "hooks.WorktreeCreate",
       "hooks.WorktreeRemove",
       "hooks.disableAllHooks"
-    ],
-    "commands": [
-      "/hooks"
     ],
     "requests": [
       "panels.ts POST /api/projects/{}/setup-scripts/run",
@@ -1866,10 +1827,6 @@
       "cliInheritance.codex",
       "cliInheritance.strictMcpConfig"
     ],
-    "commands": [
-      "/mcp",
-      "/plugins"
-    ],
     "requests": [
       "extensions-view.ts GET /api/extensions/mcp",
       "extensions-view.ts PUT /api/extensions/mcp",
@@ -1918,11 +1875,6 @@
     ],
     "settings": [
       "includeGitInstructions"
-    ],
-    "commands": [
-      "/init",
-      "/learn",
-      "/memory"
     ],
     "requests": [
       "extensions-view.ts DELETE /api/extensions/skills/{}/{}",
@@ -1993,9 +1945,6 @@
     "settings": [
       "cronTz"
     ],
-    "commands": [
-      "/schedule"
-    ],
     "requests": [
       "schedules-view.ts DELETE /api/schedules/{}",
       "schedules-view.ts GET /api/schedules",
@@ -2028,9 +1977,6 @@
     "fields": [
       "schedules-view.ts input id=\"loop-int\"",
       "schedules-view.ts input id=\"loop-task\""
-    ],
-    "commands": [
-      "/loop"
     ]
   },
   "color": {
@@ -2056,20 +2002,29 @@
   },
   "dictate": {
     "title": "Dictate words into one field",
-    "check": "Deny permission, switch conversations and close each note editor with recognition pending. Return a delayed transcript. Confirm original text survives and no message is sent.",
+    "check": "Speak a team goal and a schedule. Check every multiline field has a single mic, with local-only capture for private settings. Deny permission, switch conversations and close each editor with recognition pending. Return a delayed transcript. Confirm original text survives and no message is sent. Confirm the listening indicator appears after permission and disappears on stop, mute and navigation. Check the optional microphone off sound.",
     "actions": [
-      "dictate"
+      "dictate",
+      "field-mic",
+      "mic-off-sound"
     ],
     "controls": [
-      "composer.ts dictate"
+      "composer.ts dictate",
+      "field-mic.ts field-mic",
+      "local-voice.ts mic-off-sound"
     ],
     "events": [
-      "composer.ts ta beforeinput"
+      "composer.ts ta beforeinput",
+      "field-mic.ts field blur",
+      "field-mic.ts field change"
     ],
     "callbacks": [
+      "field-mic.ts window.setInterval",
       "mic.ts rec.onend",
       "mic.ts rec.onerror",
-      "mic.ts rec.onresult"
+      "mic.ts rec.onresult",
+      "mic.ts rec.onstart",
+      "voice.ts rec.onstart"
     ],
     "requests": [
       "mic.ts POST /api/voice/transcribe"
@@ -2177,9 +2132,6 @@
       "voice.ts u.onend",
       "voice.ts u.onstart",
       "voice.ts window.setInterval"
-    ],
-    "commands": [
-      "/voice"
     ],
     "requests": [
       "voice.ts GET /ws/voice",
@@ -2653,7 +2605,7 @@
     ]
   },
   "work-mode": {
-    "title": "Choose Spark, Conduct or Fleet without changing permissions",
+    "title": "Choose Spark, Director or Fleet without changing permissions",
     "check": "Open a saved Quick, VectoFlow, Orchestrator or VectoHive conversation. Compare the new name, underlying route and shield. Change the route, switch chats and return. Review and plan holds must stay limited to their own request.",
     "actions": [
       "modes-close",
@@ -2679,20 +2631,14 @@
       "fleet.ts on rp",
       "panels.ts on work-page"
     ],
-    "commands": [
-      "/flow /path /vectoflow",
-      "/hive /swarm /fleet /vectofleet",
-      "/orchestrator /orch /conduct /conductor /vectoconduct",
-      "/quick /spark /vectospark"
-    ],
     "choices": [
-      "MODES Orchestrator -> VectoConduct (VectoFlow · Orchestrator)",
-      "MODES Quick -> VectoSpark (Quick)",
-      "MODES VectoHive -> VectoFleet (VectoHive)"
+      "MODES Orchestrator -> VectoDirector (/director)",
+      "MODES Quick -> VectoSpark (/spark)",
+      "MODES VectoHive -> VectoFleet (/fleet)"
     ]
   },
   "plan-hold": {
-    "title": "Review a Conduct plan before it builds",
+    "title": "Review a Director plan before it builds",
     "check": "Request a pause after planning. Inspect the exact task and plan, then stop or approve. Repeat with an expired or already used approval, a changed checkout and a different thread. No second build may start.",
     "actions": [
       "plan-approve",
@@ -2706,6 +2652,8 @@
       "verification.ts on plan-ready"
     ],
     "fields": [
+      "fleet-view.ts input data-director-helper=\"${esc(h.provider)}\"",
+      "fleet-view.ts input id=\"director-assignments\"",
       "fleet-view.ts input id=\"mode-hold\""
     ],
     "endpoints": [
@@ -2715,7 +2663,7 @@
   },
   "fleet-team": {
     "title": "Compose the Fleet assignments",
-    "check": "Start from the composer and from Work. Inspect each role, task, folder, dependency, expected check and read-only constraint. Edit, cancel and retry. Prevent missing folders, duplicate worker IDs, conflicting edits and dependency cycles.",
+    "check": "Start from the composer and from Work. Inspect each role, task, folder, dependency, expected check and read-only constraint. Edit, cancel and retry. Prevent missing folders, duplicate worker IDs, conflicting edits and dependency cycles. Follow one numbered agent in a team of 40 and filter activity to its incoming and outgoing reports.",
     "actions": [
       "fleet-add",
       "fleet-cancel-edit",
@@ -2723,9 +2671,11 @@
       "fleet-member",
       "fleet-preview",
       "fleet-remove",
-      "fleet-save"
+      "fleet-save",
+      "fleet-customize"
     ],
     "controls": [
+      "fleet-map.ts fleet-member",
       "fleet-map.ts fleet-member",
       "fleet-map.ts fleet-member",
       "fleet-view.ts fleet-add",
@@ -2735,13 +2685,16 @@
       "fleet-view.ts fleet-member",
       "fleet-view.ts fleet-preview",
       "fleet-view.ts fleet-remove",
-      "fleet-view.ts fleet-save"
+      "fleet-view.ts fleet-save",
+      "fleet-view.ts fleet-customize",
+      "fleet-view.ts fleet-customize"
     ],
     "events": [
       "fleet.ts document change",
       "fleet.ts document input"
     ],
     "fields": [
+      "fleet-map.ts select id=\"fleet-owner\"",
       "fleet-view.ts input data-assignment=\"dependency\"",
       "fleet-view.ts input id=\"fleet-${id}\"",
       "fleet-view.ts input id=\"fleet-read-only\"",
@@ -2765,14 +2718,16 @@
   },
   "fleet-consent": {
     "title": "Review one Fleet plan and start it once",
-    "check": "Open a preview without starting work, change its goal, limits, team, working files or target and try to reuse it. Recheck, confirm once, double-click and retry after a lost reply. Recover the actual run before another launch.",
+    "check": "Open a preview without starting work, change its goal, limits, team, working files or target and try to reuse it. Recheck, confirm once, double-click and retry after a lost reply. Recover the actual run before another launch. Compare a fresh hardware estimate with requested slots and project policy. Applying the suggestion must invalidate approval. Start from the short summary. Check the same scope automatically and stop for any change before dispatch.",
     "actions": [
       "fleet-recheck",
+      "fleet-recommended",
       "fleet-start"
     ],
     "controls": [
       "fleet-view.ts fleet-recheck",
       "fleet-view.ts fleet-recheck",
+      "fleet-view.ts fleet-recommended",
       "fleet-view.ts fleet-start"
     ],
     "fields": [
@@ -2782,6 +2737,8 @@
       "fleet-view.ts input id=\"fleet-slots\""
     ],
     "requests": [
+      "fleet.ts GET /api/system/info",
+      "fleet.ts GET /api/system/info",
       "fleet.ts POST /api/fleet/start"
     ],
     "endpoints": [
@@ -2808,6 +2765,10 @@
     ],
     "endpoints": [
       "GET /api/fleet/runs/{id} -> fleet.rs:detail"
+    ],
+    "callbacks": [
+      "fleet.ts grid.onscroll",
+      "fleet.ts new ResizeObserver"
     ]
   },
   "fleet-stop": {
@@ -2837,7 +2798,6 @@
     ],
     "controls": [
       "center.ts run-checks",
-      "fleet-view.ts run-checks",
       "fleet-view.ts run-checks",
       "verification.ts check-decision",
       "verification.ts check-refresh"
@@ -3390,6 +3350,7 @@
       "message-category",
       "message-more",
       "message-replies",
+      "message-goal",
       "message-link",
       "message-jump"
     ],
@@ -3399,6 +3360,7 @@
       "message-actions.ts message-replies",
       "message-actions.ts message-emoji",
       "message-actions.ts message-category",
+      "message-actions.ts message-goal",
       "message-actions.ts message-link",
       "message-actions.ts message-jump",
       "message-actions.ts message-delete"
@@ -3537,7 +3499,7 @@
       "check-views.ts input id=\"review-filter\"",
       "check-views.ts form id=\"ck-form\"",
       "check-views.ts input",
-      "check-views.ts textarea",
+      "check-views.ts textarea id=\"check-context\"",
       "check-views.ts button type=\"submit\"",
       "check-views.ts select data-n=\"${i}\""
     ],

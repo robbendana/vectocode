@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { esc, icon, fuzzy, $ } from "./dom";
 import { state, emit, toast } from "./state";
 import { patch, post, ApiError } from "./api";
@@ -93,7 +94,7 @@ export function askText(title: string, placeholder: string, opts: { multiline?: 
     const settle = (v: string | null) => { if (!settled) { settled = true; resolve(v); } };
     const bg = shell(`<div class="modal-head"><span>${esc(title)}</span><button class="wb-btn" data-x aria-label="Close">${icon("x")}</button></div>
       <div style="padding:14px;display:flex;flex-direction:column;gap:12px">
-        ${opts.multiline ? `<textarea class="field" id="ask-in" rows="4" placeholder="${esc(placeholder)}" style="font-family:var(--font);font-size:13px">${esc(opts.value ?? "")}</textarea>` : `<input class="field" id="ask-in" placeholder="${esc(placeholder)}" value="${esc(opts.value ?? "")}" style="height:34px">`}
+        ${opts.multiline ? spokenField(title, `<textarea class="field" id="ask-in" rows="4" placeholder="${esc(placeholder)}" style="font-family:var(--font);font-size:13px">${esc(opts.value ?? "")}</textarea>`) : `<input class="field" id="ask-in" placeholder="${esc(placeholder)}" value="${esc(opts.value ?? "")}" style="height:34px">`}
         <div class="btn-row" style="justify-content:flex-end"><button class="btn-ghost" data-x>Cancel</button><button class="btn-cta" data-ok>${esc(opts.okLabel ?? "OK")}</button></div></div>`, () => settle(null));
     const input = $<HTMLInputElement>("#ask-in", bg)!;
     input.setAttribute("aria-labelledby", "modal-title");
@@ -135,7 +136,7 @@ export function openRunHandoff(run: ThreadRun): void {
     <form class="run-handoff-form">
       <p>The selected model receives up to 6,000 characters from the earlier reply and works in this conversation’s current worktree.</p>
       <label>Model<select name="model" class="field">${models.map((entry, index) => `<option value="${index}">${esc(entry.label)}</option>`).join("")}</select></label>
-      <label>What should this model do?<textarea name="request" class="field" rows="3" required>Review the earlier result and suggest the next step.</textarea></label>
+      ${spokenField("What should this model do?", `<textarea id="follow-up-request" name="request" class="field" rows="3" required>Review the earlier result and suggest the next step.</textarea>`, { id: "follow-up-request" })}
       <p role="alert" data-error hidden></p>
       <div class="btn-row"><button type="button" class="btn-ghost" data-x>Cancel</button><button class="btn-cta" type="submit">Start follow-up</button></div>
     </form>`);
@@ -337,7 +338,7 @@ export function openNewPreview(): void {
       ? `<input class="field mono" id="np-in" placeholder="http://localhost:3000" aria-label="Local web address" style="height:34px;width:100%"><div class="rev-note" style="margin-top:6px">Local addresses open right away. You can enable other sites in Settings &gt; Browser.</div>`
       : kind === "image"
         ? `<input type="file" id="np-file" accept="image/*" aria-label="Choose an image" class="field" style="height:auto;padding:6px"><input class="field mono" id="np-in" placeholder="or paste an image address" aria-label="Image address" style="height:34px;width:100%;margin-top:6px">`
-        : `<textarea class="field" id="np-in" rows="7" aria-label="${kind === "html" ? "HTML" : "Markdown"}" placeholder="${kind === "html" ? "Paste the page HTML" : "Paste the document text"}" style="font-size:12px"></textarea>`;
+        : spokenField(kind === "html" ? "HTML" : "Markdown", `<textarea class="field" id="np-in" rows="7" aria-label="${kind === "html" ? "HTML" : "Markdown"}" placeholder="${kind === "html" ? "Paste the page HTML" : "Paste the document text"}" style="font-size:12px"></textarea>`, { local: true });
     $<HTMLInputElement>("#np-in", bg)!.value = draftByKind.get(kind) ?? "";
     $<HTMLInputElement>("#np-file", bg)?.addEventListener("change", (e) => {
       const request = ++imageRequest;

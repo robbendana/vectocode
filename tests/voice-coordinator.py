@@ -98,7 +98,7 @@ def run(provider):
         assert result(3)["status"]=="desktop_required"
         call(4,"workspace_plan",{"steps":[dict(threadId="missing",instruction="Test")]})
         assert result(4)["status"]=="not_started"
-        steps=[dict(threadId=t,instruction="Check the saved draft",mode=m) for t,m in zip(threads,["VectoSpark","VectoConduct","VectoFleet"])]
+        steps=[dict(threadId=t,instruction="Check the saved draft",mode=m) for t,m in zip(threads,["VectoSpark","VectoDirector","VectoFleet"])]
         call(5,"workspace_plan",{"steps":steps})
         assert result(5)["status"]=="pending_user_review"
         draft=receive(app,"voice.dispatch")["clientAction"]["workspace"]

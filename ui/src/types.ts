@@ -40,7 +40,7 @@ export interface DiffHunk { id: string; header: string; patch: string; staged?: 
 export interface DiffFile { path: string; status: string; added: number; removed: number; hunks: DiffHunk[] }
 export interface Checkpoint { id: string; ref: string; sha?: string; message?: string; createdAt?: string; legacy?: boolean }
 export interface Schedule { id: string; name: string; cron: string; cronTz: string; prompt: string; enabled: boolean; maxIterations?: number; runCount?: number; worktree?: string }
-export interface SysInfo { os?: string; totalRamGb?: number; availableRamGb?: number; ramHeavyBuildCap?: number; activeHeavyBuilds?: number; cpuCount?: number }
+export interface SysInfo { os?: string; totalRamGb?: number; availableRamGb?: number; ramHeavyBuildCap?: number; activeHeavyBuilds?: number; recommendedFleetSlots?: number | null; cpuCount?: number }
 export interface ProviderModel { id: string; label: string }
 export interface Provider { id: string; name: string; kind: string; installed: boolean; authenticated: boolean; models: string[]; modelItems?: ProviderModel[] }
 export interface LocalEndpoint { name: string; url: string; reachable: boolean; models: string[]; ramRecommendation?: string }

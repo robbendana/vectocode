@@ -1,16 +1,16 @@
 <p align="center">
-  <a href="docs/assets/readme/vectocode-cover.png"><img src="docs/assets/readme/vectocode-cover.png" width="880" alt="VectoCode. One conversation. Your AI coding team. The Night Atlas star guide runs beside the chat that built it."></a>
+  <a href="docs/assets/readme/vectocode-cover.png"><img src="docs/assets/readme/vectocode-cover.png" width="880" alt="VectoCode. Desktop workbench showing a sign-up form beside the conversation that fixed it."></a>
 </p>
 
 <h1 align="center">VectoCode</h1>
 
 <p align="center">
-  <strong>Talk to your projects. See what changed. Send a fix back to the chat that made it.</strong>
+  <strong>Build software with the models you already use.</strong>
 </p>
 
 <p align="center">
   An open-source coding workbench that runs on your computer.<br>
-  Bring Claude Code, Codex, Antigravity, an API key or a local model.
+  Use Claude Code, Codex, Antigravity, an API key or a local model.
 </p>
 
 <p align="center">
@@ -32,80 +32,125 @@
 
 ---
 
+
 ## A tour of the workbench
 
-Imagine building a pocket guide to the stars for a camping trip. There's no signal at the campsite. You want to open the guide offline, find Orion and turn off the labels to see if you can still spot it.
+> I can see the signup button on my laptop. Why is it missing on my phone?
 
-> Make a star guide I can use at night without a signal. Start with Orion.
+The email field was too wide. It pushed the button off the screen.
 
-<p align="center">
-  <a href="docs/assets/readme/workbench.png"><img src="docs/assets/readme/workbench.png" width="920" alt="The Night Atlas project is selected on the left. The middle chat explains how to find Orion. Two tabs are open in the Browser on the right, with the guide lines turned on."></a>
-  <br>
-  <em>Open any screenshot at full size. These are real workbench views with sample projects, conversations, calls and review records. The browser is running the included Night Atlas page.</em>
-</p>
-
-**Keep the idea, the conversation and the result together.** Pick a project on the left. Ask for a change in the middle. Try it in the browser on the right. Open **+ New tab** to compare a second page without losing the first one.
-
-Now imagine the three stars in Orion’s Belt are hard to see. How do you explain exactly which ones you mean?
-
-### Point to what you want changed
-
-In **Review**, add a review copy of the screenshot. Choose **Place pin**, point to the stars and write a note. Dark numbered pins with a white rim stay visible over bright and dark images. Save it privately, then send the notes you want the model to act on. The pin stays with the version you reviewed.
+Open [Studio Sessions](docs/examples/signup.html) in the built-in browser. Drag the edge of the preview. At phone width **Join the list** drops below the field. Widen the page and the two sit side by side again. Try an invalid email, then use **Tab** and **Enter** to submit a valid one. This example keeps everything on your computer.
 
 <p align="center">
-  <a href="docs/assets/readme/review-board.png"><img src="docs/assets/readme/review-board.png" width="840" alt="Review board showing a numbered pin over Orion’s Belt and a private note asking for three brighter stars."></a>
-  <br>
-  <em>“Help me find Orion’s Belt. Could you make these three stars a little brighter?”</em>
+  <a href="docs/assets/readme/workbench.png"><img src="docs/assets/readme/workbench.png" width="920" alt="Studio Sessions in the built-in browser. The conversation and the working page stay side by side."></a>
 </p>
 
-You can also comment on a line of code, a passage, a document page or a moment in a recording. The [Review board](docs/DESKTOP-FIELD-GUIDE.md#mark-a-detail-on-an-image) is for feedback on something you can see or hear. [Code Review and Security](#code-review-and-security) check the project behind it.
+[The test for this page](tests/signup-example.py) covers six widths from 320 to 1,440 pixels at normal and double text size. It checks that the button stays on screen and that you can submit the form with the keyboard.
 
-### Try the guide yourself
+The screenshots here show the working interface with sample projects, conversations, model responses and review results. Select an image to see it at full size.
 
-The [Night Atlas example](docs/examples/night-atlas.html) is one self-contained HTML file. On GitHub, choose **Download raw file** and open it in a browser. Turn off **Guide lines**. The names and lines disappear while the stars stay in place. It’s an illustration, so it works without location access, a network connection or a model.
+## Get started
+
+**Desktop preview** · [Check GitHub Releases for installers](https://github.com/robbendana/vectocode/releases)
+
+This branch is still in testing. There is no public installer for this revision yet. We’re testing a development package for Debian and Ubuntu. Windows needs a native build and launch check. On macOS you can [build on a Mac](docs/BUILD.md) with Xcode Command Line Tools.
+
+If you already have the desktop app, open a project folder and choose **New Chat**. Start with a small request you can verify, like “Show me the page where someone joins the list.” Speech downloads are optional.
+
+### Connect a model
+
+| If you already have… | How to connect |
+| --- | --- |
+| Claude Code, OpenAI Codex or Google Antigravity | Install and sign in to the official `claude`, `codex` or `agy` command on this computer. VectoCode runs the tool locally using its existing sign-in. |
+| A supported provider API key | Add your key in the workbench. Keys use your operating system’s credential store. Provider charges and limits apply. |
+| A local model | Start an OpenAI-compatible server such as Ollama or LM Studio on this computer. Select the local connection and a model it offers. |
+
+VectoCode keeps the workbench and project files on your computer. Hosted models still receive the requests and context you send them. Each provider has its own terms, account limits and pricing. Live Voice uses a separate connection. You can check usage with `/usage` and troubleshoot connections with `/doctor`.
 
 <details>
-<summary>Run this example in VectoCode’s browser</summary>
+<summary>Let a model use the browser or request computer actions</summary>
 
-After [building the workbench](#get-started), open the repository as a project. If you have Python 3, run this from the repository root in a separate terminal. It serves only the example folder on your computer.
+Open **Settings → Connectors**, enable the built-in tools connector and check **Extensions → Model access**. The selected model needs tool support. Browser actions use the current managed tab. Keep unrelated pages closed. Stop the session or disconnect the connector to end access.
 
-```sh
-python3 -m http.server 3000 --bind 127.0.0.1 --directory docs/examples
-```
-
-On Windows you can use `py -3` in place of `python3`. Open **Browser** in VectoCode and enter `http://127.0.0.1:3000/night-atlas.html`. The built-in browser uses a local installation of Chrome, Chromium or Edge. Stop the example server with Ctrl+C.
-
-For a first change, ask “In `docs/examples/night-atlas.html`, make only the three belt stars brighter. Keep the guide switch working.” Refresh, toggle the switch and inspect the edit in **Changes**.
+Computer actions require an individual desktop decision. Check the foreground window before allowing an action. The optional VectoCheck guard adds a policy check. [Browser sessions, permissions and platform limits](docs/DESKTOP-FIELD-GUIDE.md#browser-and-computer-access)
 
 </details>
 
-## Live Voice
-
-Ask about three projects in the middle of a task. Give two of them new instructions. Come back to the first conversation with your draft still there.
-
-> “What’s running, and what needs me?”<br>
-> “Check that Night Atlas opens offline on a phone. In Field Notes, write a short guide to finding Orion’s Belt.”<br>
-> “Actually, make the guide just three sentences.”
+## Three ways to work
 
 <p align="center">
-  <a href="docs/assets/readme/vectocode-voice-flow.png"><img src="docs/assets/readme/vectocode-voice-flow.png" width="840" alt="The live model turns a spoken request into a plan for approval. Two separate chats work on Night Atlas and Field Notes. The workbench returns each job’s status."></a>
+  <a href="docs/assets/readme/vectocode-modes.png"><img src="docs/assets/readme/vectocode-modes.png" width="920" alt="Spark handles the task directly. Director asks approved specialists for evidence. Fleet combines work from separate copies."></a>
 </p>
 
-The **live model** follows the conversation. Each **working model** handles its own assignment. When you ask for progress, the live model can request fresh status from the workbench, including which jobs are running or waiting for you.
+| Mode | Who does what | Try it on the signup form |
+| --- | --- | --- |
+| **VectoSpark** | One model works directly in your selected copy. | `/spark Fix the form and test it at 320 pixels.` |
+| **VectoDirector** | You pick the lead and any helpers it may consult. The lead can ask several specialists, change direction after a reply and make the edits itself. | `/director Find why the button disappears. Have someone check keyboard access too.` |
+| **VectoFleet** | Review a team before it starts. Workers with independent assignments can work at the same time in their own copies. A worker can wait for another worker’s report. | `/fleet Fix the form in src and add phone coverage in tests. Check the combined result.` |
 
-1. In **Settings → Voice**, connect Gemini Live, OpenAI Realtime or xAI Realtime with your own key. Enable **Coordinate the workspace** for that provider.
-2. Start a call with the waveform beside Send. Ask for an update or name the projects you want to work on.
-3. Check the chat, model and permissions for each step. Edit or discard the plan, or choose **Apply** on the desktop. A changed plan needs a fresh decision.
+Open **Helpers for this request** in Director to allow other models. A helper can read the request and project and propose a change. The lead owns the final edit. If you want to approve the plan before the first edit, use `/path`.
+
+### Follow a Fleet run
+
+Describe the result in **Team goal** or use the microphone inside the field. If a reply already spells out the task, choose **Use as team goal** on that message. Select **Review team** to check the assignments and the starting commit, then **Start Fleet**.
+
+[See the setup](docs/assets/readme/fleet-start-panel.png) · [See how forty assignments fit](docs/assets/readme/forty-mixed-panel.png)
+
+The map shows which assignments depend on each other. A mark moves along the line when a report goes to the next worker. **Activity** shows the handoff time, the worker’s update and who received it. Select the recipient to read its incoming reports. Reduced motion keeps the same information visible.
 
 <p align="center">
-  <a href="docs/assets/readme/voice.png"><img src="docs/assets/readme/voice.png" width="900" alt="Live Voice with a two-step plan waiting for approval. One step goes to Draw Orion in Night Atlas and another to Write the field guide in Field Notes."></a>
-  <br>
-  <em>Two assignments ready for review. Neither job has started yet.</em>
+  <a href="docs/assets/readme/fleet-map.png"><img src="docs/assets/readme/fleet-map.png" width="920" alt="Two parallel workers hand their findings to a reviewer. Each role shows elapsed time."></a>
+</p>
+
+[Open the activity timeline](docs/assets/readme/fleet-activity.png) · [See how assignments and working copies work](docs/WORK-MODES.md)
+
+Fleet starts from a Git commit. Save the changes you want workers to see in a commit first. Review the combined copy before applying it to the original project.
+
+### Give the team a finish line
+
+```text
+/goal Keep the signup button visible at 320 and 390 pixels.
+Make sure Tab reaches it. Reject an invalid address.
+Run the tests and tell me what you verified.
+```
+
+`/goal` keeps your chat’s mode. When the project has supported checks and an editable model, VectoCode shows you what it will run. After you agree, it plans the next change, makes it, runs the checks and reviews the evidence. A failed test sends it back to work. It pauses if it needs a decision or repeats the same unsuccessful changes. In Fleet the checks run on the combined copy.
+
+There’s no default request limit. If you want a time limit, start with `/goal 5h`. You can set an optional assignment limit for Director or open **Usage limits** in Fleet. Your provider’s quotas still apply.
+
+Use `/goal` to check progress, `/goal pause` to stop the work and `/goal resume` to try again. If VectoCode can’t run project checks, an untimed goal goes through the selected mode once and the result needs your review. A timed goal requires checks.
+
+[All 15 commands and examples](docs/WORK-MODES.md#the-command-menu)
+
+## Live Voice
+
+> How’s the signup fix going? While they test it, have Studio Mail draft the welcome email.
+
+The live model follows the conversation. It can ask the workbench for fresh status, including which jobs are waiting on you. Each chat keeps its own working model, files and permissions.
+
+<p align="center">
+  <a href="docs/assets/readme/voice.png"><img src="docs/assets/readme/voice.png" width="920" alt="Review a voice request for two projects before dispatching work."></a>
+</p>
+
+1. Open **Settings → Voice**. Connect Gemini Live, OpenAI Realtime or xAI Realtime with your own key. Enable **Coordinate the workspace** for that provider.
+2. Start a call with the waveform beside Send. Name the projects and what you want each one to do.
+3. Review the destinations and choose **Apply**. You can correct a plan before starting. Changing the plan requires a new decision.
+
+<p align="center">
+  <a href="docs/assets/readme/vectocode-voice-flow.png"><img src="docs/assets/readme/vectocode-voice-flow.png" width="920" alt="The live model prepares assignments. VectoCode reports each job’s status back to the call."></a>
 </p>
 
 You can prepare up to eight assignments, open a chat, request a local check or change an idle chat’s model and work mode. To create a project folder, choose its parent on your computer and confirm the destination. **Interrupt** quiets the voice. Stopping a running job is a separate action.
 
 **What leaves your computer?** A live provider receives audio. Workspace coordination also shares information such as project names, model choices and progress. A status request excludes draft text, file contents and full chat histories. Mute the microphone for private conversations. [Supported actions and limits](docs/DESKTOP-REVIEWS.md#one-live-conversation)
+
+### Dictate a draft
+
+The microphone inside a text box writes into that field. The waveform responds as you speak. Stop recording, wait for the text and edit it before you send. The stop sound is off by default. Turn on **Settings → Voice → Microphone off sound** if you want a short tone.
+
+<p align="center">
+  <a href="docs/assets/readme/mic-listening.png"><img src="docs/assets/readme/mic-listening.png" width="570" alt="Dictating a team goal. The listening indicator, waveform, elapsed time and stop control sit inside the field."></a>
+</p>
 
 <details>
 <summary>Prefer to dictate or listen locally?</summary>
@@ -116,56 +161,37 @@ The local reader can stay ready for up to five idle minutes to shorten the next 
 
 </details>
 
-## Three ways to work
-
-<p align="center">
-  <a href="docs/assets/readme/vectocode-modes.png"><img src="docs/assets/readme/vectocode-modes.png" width="840" alt="Spark uses one model. Conduct coordinates steps in one working copy. Fleet splits work across separate copies and brings the results together for review."></a>
-</p>
-
-**VectoSpark · `/spark`**<br>
-“Make the stars brighter.” One model works in the current folder.
-
-**VectoConduct · `/conduct`**<br>
-“Plan a night mode, build it and check it.” The work happens in one copy of the project. Choose `/path` to review the plan first or `/flow` for a planner followed by a builder.
-
-**VectoFleet · `/fleet`**<br>
-“Work on the guide, tests and docs at the same time.” Review the proposed team, models, limits and folders. Once approved, each worker gets a separate Git working copy. Check the combined result before merging.
-
-**Start small.** Choose **Plan only** if you want to see a proposal first. Work mode controls how a task is organized. Permissions control what the tools may do. Before an experiment, open **Changes → Save checkpoint** so you have a place to return to.
-
 ## Code Review and Security
-
-Start in the chat that owns the work. Pick **Code Review → Review changes** or **Security → Start scan**. Each opens a dedicated workspace. Both start with local checks that use **zero model tokens**. A second opinion from a model is optional.
 
 ### Code Review
 
-**What changed, what could break and what should I test?** Check your edits for things like a disabled test or unfinished merge. Open **History** to revisit a check. With GitHub connected, browse pull requests, inspect changed files, read comments and see which checks ran. The inbox is read-only.
+What could this change break? Choose a pull request, inspect the changed files and see the comments and checks. Run **Review changes** on your own work to catch problems like a test someone disabled. Expand a finding for the file and line.
 
 <p align="center">
-  <a href="docs/assets/readme/code-review.png"><img src="docs/assets/readme/code-review.png" width="880" alt="Light theme Code Review workspace with a sample pull request to hide star labels and tabs for Overview, Files, Comments and Checks."></a>
-  <br>
-  <em>A pull request is a proposed change. Here, two checks passed. You can still open the files to see exactly what changed.</em>
+  <a href="docs/assets/readme/code-review.png"><img src="docs/assets/readme/code-review.png" width="920" alt="Code Review showing a mobile signup change and the pull request list."></a>
 </p>
 
 ### Security
 
-**What needs attention before I share this project?** Choose the project, working copy and scope. Check recent changes, a commit, a folder or project files. **Scans** keeps the history. **Findings** shows open, reviewed and dismissed items. **Repositories** lets you switch projects.
+Pick a project and select **Start scan**. The report explains the scope and any files it skipped. **Findings** keeps issues together across scans. **Repositories** helps you return to the project that needs attention.
 
 <p align="center">
-  <a href="docs/assets/readme/security.png"><img src="docs/assets/readme/security.png" width="880" alt="Security shows a sample preview server that may be reachable from another computer, the file and line, coverage and the Fix in chat action."></a>
-  <br>
-  <em>The example scan checked 12 files and skipped two. Open Coverage and limits to see what the scan missed.</em>
+  <a href="docs/assets/readme/security.png"><img src="docs/assets/readme/security.png" width="920" alt="A sample finding explains why a preview is available outside this computer."></a>
 </p>
 
-[See the scan setup](docs/assets/readme/new-scan.png) · [See a disabled test in Code Review](docs/assets/readme/review-fix.png)
+[Open the scan setup](docs/assets/readme/new-scan.png) · [See what the checks cover](docs/DESKTOP-REVIEWS.md#what-the-workbench-actually-checks)
+
+Local rules run without model tokens. You can ask a model for a second opinion. A report with no findings only tells you what the selected checks found in the files they could read.
 
 ### Fix in chat
 
+Open a local finding and check the chat name. **Fix in chat** sends the issue to that chat’s model and keeps your draft. A changed file, busy chat or missing original thread can block the handoff. Run the check again after reviewing the patch.
+
 <p align="center">
-  <a href="docs/assets/readme/vectocode-fix-flow.png"><img src="docs/assets/readme/vectocode-fix-flow.png" width="840" alt="A Code Review or Security finding goes to the original chat through Fix in chat. After the model edits the files, test the new version."></a>
+  <a href="docs/assets/readme/vectocode-fix-flow.png"><img src="docs/assets/readme/vectocode-fix-flow.png" width="920" alt="A local finding can start a repair in the original chat. Run the check again to verify the change."></a>
 </p>
 
-Open a finding and check the chat name and file location. **Fix in chat** sends a repair request to that exact chat, keeping your unsent draft separate. If the file changed, the chat is busy or the original destination can’t be verified, run a fresh check. After the model finishes, review the edits and rerun the relevant tests.
+[See the Fix in chat action](docs/assets/readme/review-fix.png)
 
 ### VectoCheck built in
 
@@ -182,6 +208,14 @@ If you request a model opinion, Code Review can send masked file names and parts
 [Scope, history, supported tools and privacy](docs/DESKTOP-REVIEWS.md#what-the-workbench-actually-checks) · [Native VectoCheck integration](crates/vectocode-core/src/vectocheck.rs)
 
 </details>
+
+## Review the page itself
+
+Open a screenshot on the review board and pin a comment where you see a problem. Another person can open the same version and see exactly which part you meant.
+
+<p align="center">
+  <a href="docs/assets/readme/review-board.png"><img src="docs/assets/readme/review-board.png" width="920" alt="A pin on the workshop signup page attaches feedback to that spot."></a>
+</p>
 
 ## Files and conversations
 
@@ -209,76 +243,6 @@ For page layout and slide comments, create a review copy. Page rendering uses [o
 
 </details>
 
-## Get started
-
-**This branch is a desktop preview.** Build from source for the features shown here. You can try the [star guide](docs/examples/night-atlas.html) on its own first. VectoCode runs locally without Docker or a hosted VectoCode account.
-
-### Build the desktop app
-
-Install [Git](https://git-scm.com/downloads), [stable Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) 22.12 or newer with npm. Then prepare your platform.
-
-| System | What you need |
-| --- | --- |
-| Windows | Visual Studio Build Tools with Desktop development with C++, the Windows SDK, WebView2 and the Rust MSVC toolchain. Use `npm.cmd` in PowerShell if needed. |
-| macOS | Xcode Command Line Tools. Run `xcode-select --install` and build on the Mac. |
-| Linux | WebKitGTK, GTK and development headers. See the package list below. |
-
-<details>
-<summary>Linux packages for Debian 13 and Ubuntu 24.04</summary>
-
-```sh
-sudo apt update
-sudo apt install build-essential pkg-config libdbus-1-dev libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev
-```
-
-</details>
-
-From a terminal, clone the **workbench branch** into a new folder. If you already have this branch checked out, start with the npm commands at the repository root.
-
-```sh
-git clone --branch backup/vectocode-workbench-2026-12-12 https://github.com/robbendana/vectocode.git
-cd vectocode
-npm --prefix ui ci
-npm --prefix ui run build
-cargo run --locked --release -p vectocode-desktop
-```
-
-On first launch, choose **Set up later** to skip speech downloads. Connect one model, open a project folder and start a chat. Try “Tell me what this project does and how to try it. Leave the files unchanged.”
-
-<details>
-<summary>Use the local server or build a Debian package</summary>
-
-After building the UI, you can run the local server separately.
-
-```sh
-cargo run --locked --release -p vectocode-server
-```
-
-Open `http://127.0.0.1:4177` on the same computer. Set `VECTOCODE_PORT` to change the port or `VECTOCODE_DATA_DIR` for a separate profile. Some native features, including desktop confirmation prompts, require the desktop app.
-
-On Debian or Ubuntu, run `bash scripts/package-linux.sh` from the repository root to produce an unsigned development package in `target/package/`. Review the [build and verification notes](docs/DESKTOP-VERIFICATION.md) before distributing a build.
-
-</details>
-
-### Connect a model
-
-| If you already have… | How to connect |
-| --- | --- |
-| Claude Code, OpenAI Codex or Google Antigravity | Install and sign in to the official `claude`, `codex` or `agy` command on this computer. VectoCode runs the tool locally using its existing sign-in. |
-| A supported provider API key | Add your key in the workbench. Keys use your operating system’s credential store. Provider charges and limits apply. |
-| A local model | Start an OpenAI-compatible server such as Ollama or LM Studio on this computer. Select the local connection and a model it offers. |
-
-VectoCode keeps the workbench and project files on your computer. Hosted models still receive the requests and context you send them. Each provider has its own terms, account limits and pricing. Live Voice uses a separate connection. You can check usage with `/usage` and troubleshoot connections with `/doctor`.
-
-<details>
-<summary>Let a model use the browser or request computer actions</summary>
-
-Open **Settings → Connectors**, enable the built-in tools connector and check **Extensions → Model access**. The selected model needs tool support. Browser actions use the current managed tab. Keep unrelated pages closed. Stop the session or disconnect the connector to end access.
-
-Computer actions require an individual desktop decision. Check the foreground window before allowing an action. The optional VectoCheck guard adds a policy check. [Browser sessions, permissions and platform limits](docs/DESKTOP-FIELD-GUIDE.md#browser-and-computer-access)
-
-</details>
-
 ## Guides and source code
 
 | I want to… | Where to start |
@@ -299,27 +263,7 @@ The same project, thread and permissions follow a request from its [voice tool](
 
 The [phone companion](docs/API-CONTRACT.md#13-phase-4-native-desktop-shell--phone-companion) can show progress and send new instructions after pairing.
 
-Use `/agents` in a chat to inspect runs and model choices. `/agents auto` and `/agents plan` need recent usage readings. For advanced setup, see the [API contract](docs/API-CONTRACT.md), [background coordination](docs/API-CONTRACT.md#background-coordination) and [settings and commands](docs/PARITY-SCHEMA.json).
-
-</details>
-
-<details>
-<summary>Build and check a local change</summary>
-
-Install the prerequisites above. Run these from the repository root with the UI dependencies installed. The UI build includes Impeccable source lint, workflow checks and TypeScript checks.
-
-```sh
-npm --prefix ui run build
-cargo build --locked --release --workspace
-cargo test --locked --workspace
-node tests/parity-check.mjs
-node tests/phase2-review-check.mjs
-node tests/phase3-voice-check.mjs
-node tests/phase4-e2e-check.mjs
-node tests/phase5-hardening-check.mjs --local-only
-```
-
-Keep `--local-only` to avoid a call to a signed-in provider in the last check. For interface changes, use the [desktop test setup](docs/WORKBENCH-HANDOFF.md) and compare rendered screens with the [approved examples](docs/platinum/README.md). Use disposable projects for tests. A local rehearsal can check the wiring, while long live calls, physical audio, Windows Snap and account-specific permissions still need hands-on testing.
+[Build and test instructions](docs/BUILD.md) · [API contract](docs/API-CONTRACT.md) · [Work modes and limits](docs/WORK-MODES.md)
 
 </details>
 
@@ -352,4 +296,4 @@ Keep `--local-only` to avoid a call to a signed-in provider in the last check. F
 
 VectoCode is available under the [MIT License](LICENSE). Please credit shared visuals as **VectoCode by Roberto J. Bendana** and link to [the repository](https://github.com/robbendana/vectocode).
 
-<p align="center"><a href="#get-started"><strong>Build VectoCode</strong></a> · <a href="#a-tour-of-the-workbench">Return to the tour</a></p>
+<p align="center"><a href="#get-started"><strong>Get started</strong></a> · <a href="#a-tour-of-the-workbench">Return to the tour</a></p>

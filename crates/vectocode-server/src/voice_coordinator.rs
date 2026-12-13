@@ -235,7 +235,7 @@ async fn configure(state: &AppState, sid: &str, args: &Value) -> Value {
     }
     let next = match args["mode"].as_str() {
         Some("VectoFleet") => "VectoHive",
-        Some("VectoConduct") => "Orchestrator",
+        Some("VectoDirector" | "VectoConduct") => "Orchestrator",
         Some("VectoSpark") => "Quick",
         None => gear.as_str(),
         _ => return denied,
@@ -267,7 +267,7 @@ async fn configure(state: &AppState, sid: &str, args: &Value) -> Value {
     let label = match next {
         "VectoHive" => "VectoFleet",
         "Quick" => "VectoSpark",
-        _ => "VectoConduct",
+        _ => "VectoDirector",
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
     let project = root
@@ -514,7 +514,7 @@ mod tests {
         assert_eq!(other["status"], "created");
         assert_ne!(other["threadId"], result["threadId"]);
         let tid = &result["threadId"];
-        for mode in ["VectoFleet", "VectoConduct", "VectoSpark"] {
+        for mode in ["VectoFleet", "VectoDirector", "VectoSpark"] {
             let r = configure(&state, &sid, &json!({"threadId":tid,"mode":mode})).await;
             assert_eq!(r["status"], "changed", "{r}");
             assert_eq!(r["started"], false);

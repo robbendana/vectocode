@@ -4,7 +4,7 @@
 
 ## What the user approves
 
-Prepare assignments proposes the smallest team it can identify from goal terms and familiar project folders. A simple goal can produce one owner. The proposal is a local rules-based starting point. Read the proposed scope, edit each task and acceptance check, and remove unnecessary roles. Repeated roles need separate owner names, IDs and disjoint paths. A dependency controls start order. Each worker starts from the approved Git commit, so a dependent worker does not automatically see an earlier worker’s uncommitted files.
+**Review team** proposes assignments using the goal and familiar project folders. Inspect the proposed owners and checks in **Customize**. The proposal is a local rules-based starting point. Read the proposed scope, edit each task and acceptance check, and remove unnecessary roles. Repeated roles need separate owner names, IDs and disjoint paths. A dependency controls start order. Each worker starts from the approved Git commit, so a dependent worker does not automatically see an earlier worker’s uncommitted files.
 
 | Selection | What happens at launch |
 | --- | --- |
@@ -19,22 +19,23 @@ Local models are limited to supported runtimes discovered on this computer. A co
 
 1. Recheck the source project, chat, working copy, revision, owners, scopes, model decisions, permissions and review choice. Each ready preview replaces the previous one in that chat. Its single-use approval expires after two minutes. A restart discards pending approvals.
 2. Start binds the reviewed copy on the local engine. A queued worker rechecks the source and its own clean worktree, exact model, provider allowance, local endpoint and grants. A changed input requires another review. Unavailable workers do not silently move to a different provider.
-3. Team size is 1–32 assignments. The separate parallel limit is 1–16, subject to the configured build cap and available slots. The job admits 1–64 provider invocations over 1–1,440 minutes. Review attempts consume the allowance even when the provider fails. These limits cover app launches. A CLI can make several internal requests. The timer requests cancellation and closes admission, without guaranteeing a remote process has already stopped.
+3. A proposal supports 1–64 assignments and 1–64 simultaneous slots, subject to available capacity and policy. See [team controls](../WORK-MODES.md#vectofleet). Time and provider-call limits are optional. When set, the call budget includes review attempts even if the provider fails. A CLI may issue several internal requests. A time limit requests cancellation and closes admission. Stopping the remote process can take longer.
 4. Stop one assignment to stop it and its unfinished dependents. Independent workers can finish. The summary reports completed, stopped and failed or blocked counts. A selective stop with no failures has canceled status. Stop all signals the team and prevents queued launches. Inspect saved worker copies before retrying.
 
 The source and its existing edits stay in place. Work begins from the committed revision. After successful workers finish, the engine inspects staged, working and ordinary untracked paths and transfers only approved changes into a separate combined copy. It checks that copy against the accepted file set and contents. A blocked, stopped or changed result withholds integration. A path check at integration cannot prevent an external tool from writing outside its assigned area. Use trusted tools and the appropriate operating-system protections.
 
 The individual and combined verification reports remain distinct. A completed assignment does not certify every check passed. Independent review requires a different eligible model and a separate action on the combined candidate. It receives a bounded code excerpt under read-only permissions. Publishing, merging and accepting the result remain separate decisions.
 
-## Conduct and Path
+## Director and Path
 
-A reviewed Path turn uses a read-only planner and holds execution for up to ten minutes. Approval is single use. New instructions during review stay queued. A changed checkout, model, policy or grant blocks execution. Cancel and request a new plan to change the proposal. Legacy VectoFlow requests that omit the explicit approval option retain their original two-phase behavior. Adaptive Conduct and Spark remain separate routes.
+A reviewed Path turn uses a read-only planner and holds execution for up to ten minutes. Approval is single use. New instructions during review stay queued. A changed checkout, model, policy or grant blocks execution. Cancel and request a new plan to change the proposal. Legacy VectoFlow requests that omit the explicit approval option retain their original two-phase behavior. Adaptive Director and Spark remain separate routes.
+
+See [VectoDirector](../WORK-MODES.md#vectodirector) for approved read-only helpers. The lead decides which specialist to consult after each answer and keeps edit authority. Test this with `tests/director-engine.py`. A separately confirmed independent review remains distinct.
 
 ## What still needs a decision
 
 - **Pause, resume, redirect, retry, handoff replay and combined-result comparison** remain prototype-only Fleet controls. I recommend implementing pause between assignments first. A running CLI would finish or be stopped explicitly. A resumed or redirected assignment would need a fresh scope, model and budget check.
 - **Cross-project Fleet** remains open. Today each team belongs to one project and chat. I recommend separate reviewed teams and isolated candidates per project, followed by a combined verification receipt that lists any missing result. A voice batch does not provide that guarantee.
-- **One focused Conduct helper** remains a proposal. Require explicit approval for a read-only question, show the precise context being shared, and exclude the helper from independent review.
 
 ## Evidence and limits
 

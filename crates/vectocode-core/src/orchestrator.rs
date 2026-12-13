@@ -1,3 +1,4 @@
+mod director;
 mod path;
 use crate::adapters::{
     AdapterRunRequest, StreamEvent, StreamRunRequest, detect_local_endpoints,
@@ -14,6 +15,7 @@ use crate::routing::{self, Decision};
 use crate::settings::{ResolvedSettings, SettingsStore, detect_system_ram};
 use crate::vault::SecretVault;
 use chrono::{DateTime, Utc};
+pub use director::DirectorApproval;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -657,7 +659,18 @@ pub struct RunRegistry {
 
 struct ExecutorLock {
     id: String,
-    _file: File,
+    file: File,
+}
+
+impl Drop for ExecutorLock {
+    fn drop(&mut self) {
+        // Release when the last registry clone exits. On Unix another thread
+        // can fork a child which briefly holds a duplicate until exec. Merely
+        // closing our handle would leave a dead run looking live on restart.
+        if let Err(error) = self.file.unlock() {
+            tracing::warn!(%error, "Could not release the local executor lock.");
+        }
+    }
 }
 
 impl RunRegistry {
@@ -680,7 +693,7 @@ impl RunRegistry {
 
         reconcile_interrupted_runs(db, &dir)?;
         Ok(Self {
-            executor: Some(Arc::new(ExecutorLock { id, _file: file })),
+            executor: Some(Arc::new(ExecutorLock { id, file })),
             ..Self::default()
         })
     }
@@ -985,6 +998,7 @@ pub fn infer_provider_for_model(model: &str, explicit: Option<&str>) -> String {
 }
 
 pub struct ThreadRunParams {
+    pub director: Option<DirectorApproval>,
     pub db: Db,
     pub settings: SettingsStore,
     pub vault: SecretVault,
@@ -1081,11 +1095,14 @@ pub fn spawn_frame_run(
 }
 
 fn spawn_checked_thread_run(
-    p: ThreadRunParams,
+    mut p: ThreadRunParams,
     voice_checkout: Option<(&str, &str)>,
     require_plan_approval: bool,
     frames: Option<crate::adapters::images::ApprovedFrames>,
 ) -> OrchResult<Value> {
+    if let Some(approval) = &p.director {
+        approval.validate(&p)?;
+    }
     let planner = p
         .routing
         .as_ref()
@@ -1176,6 +1193,12 @@ fn spawn_checked_thread_run(
                 "The conversation, working copy or permissions changed. Reopen the active conversation and check the destination.".into(),
             ))); }
         }
+        if p.director.is_some() && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1 AND mode='Orchestrator' AND model=?2 AND provider=?3 AND effort=?4)",
+            params![p.thread_id,p.model,p.provider,p.effort],|row|row.get::<_,bool>(0),
+        )? {
+            return Ok(Err(OrchError::Conflict("The lead or mode changed. Review your helpers again.".into())));
+        }
         if let Some((checkout, reviewed_mode)) = voice_checkout {
             let valid = checkout_key.as_deref() == Some(checkout) && tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM threads t WHERE t.id=?1 AND t.project_id=?2 AND t.archived=0
@@ -1188,11 +1211,12 @@ fn spawn_checked_thread_run(
             if !valid { return Ok(Err(OrchError::Conflict("The reviewed destination changed.".into()))); }
         }
         // Check after replay lookup. Retries must see the already-created run.
-        let coordinated = require_plan_approval || voice_checkout.is_some() || p.routing.is_some() || p.handoff.is_some();
+        let goal=p.user_message.as_ref().and_then(|m|m.metadata["goalId"].as_str()).map(str::to_owned);
+        let coordinated = goal.is_some() || p.director.is_some() || require_plan_approval || voice_checkout.is_some() || p.routing.is_some() || p.handoff.is_some();
         let busy: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM runs WHERE status = 'running' AND
              (thread_id = ?1 OR (checkout_key = ?2 AND
-                    (?3 OR id GLOB 'run_fleet_*' OR gear = 'VectoFlow' OR routing_json IS NOT NULL OR handoff_source_id IS NOT NULL))))",
+                    (?3 OR EXISTS (SELECT 1 FROM work_goals g WHERE g.run_id=runs.id AND g.proof<>'') OR id GLOB 'run_fleet_*' OR gear IN ('VectoFlow','Orchestrator') OR routing_json IS NOT NULL OR handoff_source_id IS NOT NULL))))",
             params![p.thread_id, checkout_key, coordinated], |row| row.get(0),
         )?;
         if busy {
@@ -1211,6 +1235,24 @@ fn spawn_checked_thread_run(
                 "The selected workspace is unavailable. Choose an existing folder or worktree and try again.".into(),
             )));
         };
+        if let Some(goal_id)=goal{
+            let grant=tx.query_row("UPDATE work_goals SET run_id=?1 WHERE id=?2 AND project_id=?3 AND thread_id=?4 AND wt=?5 AND objective=?6 AND model=?7
+            AND provider=?8 AND gear=?9 AND shield=?10 AND effort=?11 AND expires>?12 AND run_id IS NULL AND visible=1
+            AND EXISTS(SELECT 1 FROM threads WHERE id=?4 AND project_id=?3 AND archived=0 AND model=?7 AND provider=?8 AND mode=?9 AND shield_mode=?10 AND effort=?11 AND COALESCE(NULLIF(worktree_path,''),'main')=?5)
+            RETURNING hours,proof",params![run_id,goal_id,p.project_id,p.thread_id,p.worktree,p.prompt,p.model,p.provider,p.gear,p.shield_mode,p.effort,started_ms],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?;
+            let Some((hours,proof))=grant else{return Ok(Err(OrchError::Conflict("This goal expired, was already submitted or changed. Check this chat and try again.".into())))};
+            if !proof.is_empty() && (p.routing.is_some() || require_plan_approval || frames.is_some() || p.handoff.is_some()){
+                return Ok(Err(OrchError::Conflict("A verified goal uses the selected model. Review this task separately.".into())))
+            }
+            if let Some(m)=p.user_message.as_mut(){
+                m.metadata["hours"]=json!(hours);
+                m.metadata["deadline"]=json!(if hours>0 { started_ms+hours*3600000 } else { i64::MAX });
+                m.metadata["checkProof"]=json!(proof);
+            }
+            if proof.is_empty() {
+                p.prompt=format!("Work toward this goal now. Plan the steps, carry out permitted changes, check edge cases and review the result. Report evidence for each criterion and anything blocked or unverified.\n{}",p.prompt);
+            }
+        }
         tx.execute(
             "INSERT INTO runs (id, project_id, thread_id, gear, provider, model, status, started_at, handoff_source_id, handoff_request_id, worktree_label, execution_owner, request_message_id, checkout_key, base_commit, resumed_from, routing_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
@@ -1484,7 +1526,7 @@ fn build_orchestrator_plan(
             .join(", ")
     };
     let capability_brief = format!(
-        "Workspace files ({}): {file_preview}\nBuilt-in Chromium browser allowlist: {}\nComputer Use: subject to {} Shield\nVault logins stored: {vault_logins}\nUse only tools supplied to this call. Report any unavailable connection before relying on its result.\nGit/GitHub repo detected: {}\nRAM heavy-build concurrency cap: {ram_cap}\nSpecialist routes: {}",
+        "Workspace files ({}): {file_preview}\nBuilt-in Chromium browser allowlist: {}\nComputer Use: subject to {} Shield\nVault logins stored: {vault_logins}\nUse only tools supplied to this call. Report any unavailable connection before relying on its result.\nGit/GitHub repo detected: {}\nRAM heavy-build concurrency cap: {ram_cap}\nRelevant tools: {}",
         sample_files.len(),
         allowlist.join(", "),
         p.shield_mode,
@@ -1615,7 +1657,7 @@ async fn execute_thread_run_bg(
             && !crate::adapters::is_test_adapter_mode()
         {
             format!(
-                "VectoCode display hint: When useful, link known destinations with Markdown, e.g. [Review](vectocode://review), [Screenshot](vectocode://review/ID), [Weekly template](vectocode://template/weekly). Review targets use an exact ID or URL-encoded unique title in this chat. Templates: morning, health, weekly, hourly. Other destinations: files, changes, context, work, fleet, browser, code-review, security, settings/voice, message/ID. When asked to bring back a file or deliver a build, return a direct Markdown link to the verified project-relative file, e.g. [Open report](assets/report.md). Encode spaces as %20. Include the folder when names collide. Never invent files or IDs. Respect the requested output format.\n\n{prompt}"
+                "VectoCode display hint: When useful, link known destinations with Markdown, e.g. [Review](vectocode://review), [Screenshot](vectocode://review/ID), [Weekly template](vectocode://template/weekly). Review targets use an exact ID or URL-encoded unique title in this chat. Templates: morning, health, weekly, hourly. Other destinations: files, changes, context, work, fleet, browser, code-review, security, settings/voice, message/ID. When asked to bring back a file or deliver a build, return a direct Markdown link to the verified project-relative file, e.g. [Open report](assets/report.md). Encode spaces as %20. Include the folder when names collide. Never invent files or IDs. Only when asked to draft or fill a VectoFleet team goal, reply with [Team goal](vectocode://fleet) alone on the first line, a blank line, then the proposed goal as plain text in the user’s language. Include the requested outcome and how to check it. This fills an editable draft. It does not start a team. Respect the requested output format.\n\n{prompt}"
             )
         } else {
             prompt
@@ -1654,12 +1696,38 @@ async fn execute_thread_run_bg(
     let mut planner_summary = String::new();
     let mut sent_updates = Vec::new();
 
-    if p.gear == "Orchestrator" {
+    if let Some(goal) = p.user_message.as_ref().filter(|m| {
+        m.metadata["checkProof"]
+            .as_str()
+            .is_some_and(|proof| !proof.is_empty())
+    }) {
+        let result = director::run_goal(
+            &p,
+            &run_id,
+            &cwd,
+            cancel_rx.clone(),
+            &goal.metadata,
+            (&mut worker_events, &tool_events, &mut total_tokens),
+        )
+        .await;
+        match result {
+            Ok((outcome, detail)) => {
+                let _ = p.db.with(|c| {
+                    Ok(c.execute(
+                        "UPDATE work_goals SET outcome=?1 WHERE run_id=?2",
+                        params![outcome, run_id],
+                    )?)
+                });
+                final_text = format!("{outcome}\n\n{detail}");
+            }
+            Err(e) => run_err = Some(e),
+        }
+    } else if p.gear == "Orchestrator" {
         let ram = detect_system_ram();
         let ram_cap = resolved.effective["ramHeavyBuildCap"]
             .as_u64()
             .unwrap_or(ram.recommended_heavy_build_cap as u64)
-            .clamp(1, 16) as usize;
+            .clamp(1, u64::from(crate::settings::MAX_HEAVY_TASKS)) as usize;
 
         let push_tool = |events: &mut Vec<ToolTraceEvent>,
                          tx: &broadcast::Sender<Value>,
@@ -1716,14 +1784,14 @@ async fn execute_thread_run_bg(
             "orchestrator.plan",
             "local-plan",
             "running",
-            "Planning goal across workspace files, browser, Computer Use, Vault, Connectors, and Git".into(),
+            "Checking the working copy and available tools.".into(),
         );
         save_run_checkpoint(&p.db, &run_id, "planning", &tool_events, &worker_events);
         push_tool(
             &mut tool_events,
             &p.events_tx,
             "orchestrator.plan",
-            "Analyzing workspace files, browser, Computer Use, Vault logins, Connectors, and Git/GitHub".into(),
+            "Checking project files and permissions.".into(),
             "running",
         );
 
@@ -1767,8 +1835,27 @@ async fn execute_thread_run_bg(
             ),
         );
 
-        // Stage 2: orchestrator.execute
-        if !*cancel_rx.borrow() {
+        // Optional lead-directed sessions are separate from the local tool inventory.
+        let mut reports = String::new();
+        if let Some(approval) = &p.director
+            && !*cancel_rx.borrow()
+        {
+            match director::direct(
+                &p,
+                &run_id,
+                &cwd,
+                cancel_rx.clone(),
+                approval,
+                (&mut worker_events, &tool_events, &mut total_tokens),
+            )
+            .await
+            {
+                Ok(context) => reports = context,
+                Err(reason) => run_err = Some(reason),
+            }
+        }
+        // Only the original model gets the original session and edit permissions.
+        if !*cancel_rx.borrow() && run_err.is_none() {
             sent_updates = pending_steers(&p.db, &run_id).unwrap_or_default();
             push_worker(
                 &mut worker_events,
@@ -1795,7 +1882,7 @@ async fn execute_thread_run_bg(
 
             let exec_prompt = with_steering(
                 format!(
-                    "Autonomous Orchestrator execution.\nPlan checklist:\n- {}\n\nAvailable capabilities:\n{capability_brief}\n\nGoal:\n{}",
+                    "{reports}Autonomous Orchestrator execution.\nPlan checklist:\n- {}\n\nAvailable capabilities:\n{capability_brief}\n\nGoal:\n{}",
                     plan_checklist.join("\n- "),
                     p.prompt
                 ),
@@ -1889,7 +1976,7 @@ async fn execute_thread_run_bg(
                 }
             }
             let stream_exited = handle.await.is_ok();
-            total_tokens = usage.finish();
+            total_tokens = total_tokens.saturating_add(usage.finish());
 
             if !*cancel_rx.borrow() {
                 if run_err.is_none() && (!stream_exited || !finished) {
@@ -2684,13 +2771,15 @@ pub(crate) fn start_team(
                     .into(),
             ));
         }
-        for b in &p.workers[i + 1..] {
+        for (j, b) in p.workers.iter().enumerate().skip(i + 1) {
             if a.name.trim().eq_ignore_ascii_case(b.name.trim()) {
                 return Err(OrchError::Conflict(
                     "Each worker needs a distinct name.".into(),
                 ));
             }
-            if paths_overlap(&a.folder, &b.folder) {
+            if paths_overlap(&a.folder, &b.folder)
+                && !fleet.as_ref().is_some_and(|f| f.reader(i) || f.reader(j))
+            {
                 return Err(OrchError::Conflict(format!(
                     "Worker '{}' folder '{}' overlaps worker '{}' folder '{}'.",
                     a.name, a.folder, b.name, b.folder
@@ -2760,7 +2849,7 @@ pub(crate) fn start_team(
     let ram_cap = resolved.effective["ramHeavyBuildCap"]
         .as_u64()
         .unwrap_or(ram.recommended_heavy_build_cap as u64)
-        .clamp(1, 16) as usize;
+        .clamp(1, u64::from(crate::settings::MAX_HEAVY_TASKS)) as usize;
     let masker = p.vault.masker();
     let includes: Vec<String> = resolved.effective["worktreeInclude"]
         .as_array()
@@ -2829,7 +2918,10 @@ pub(crate) fn start_team(
             return Ok(Err(OrchError::Conflict("This conversation already has work running.".into())));
         }
         if let Some(f)=&fleet && let Err(reason)=f.reserve(&tx){return Ok(Err(OrchError::Conflict(reason)));}
-        for (worker, label, _, lease) in &prepared {
+        for (index,(worker, label, _, lease)) in prepared.iter().enumerate() {
+            // Read-only assignments have no write ownership. Their individual
+            // checkouts are still checked for changes before integration.
+            if fleet.as_ref().is_some_and(|f|f.reader(index)){continue;}
             let prefix = worker.folder.trim();
             if let Some(message) = lease_conflict(&tx, &p.project_id, prefix)? {
                 return Ok(Err(OrchError::Conflict(message)));
@@ -3021,12 +3113,17 @@ async fn execute_hive_run_bg(
         }
         let plan = Arc::downgrade(f);
         let mut global = cancel_rx.clone();
-        let remaining = (f.deadline() - now_ms()).max(0) as u64;
+        let timed = f.deadline() != i64::MAX;
+        let remaining = if timed {
+            (f.deadline() - now_ms()).max(0) as u64
+        } else {
+            0
+        };
         tokio::spawn(async move {
             if !*global.borrow() {
                 tokio::select! {
                     _=global.changed()=>{},
-                    _=tokio::time::sleep(std::time::Duration::from_millis(remaining))=>{}
+                    _=tokio::time::sleep(std::time::Duration::from_millis(remaining)), if timed =>{}
                 }
             }
             if let Some(f) = plan.upgrade() {
@@ -3064,7 +3161,7 @@ async fn execute_hive_run_bg(
 
     let worker_count = prepared.len();
     let mut join_set = JoinSet::new();
-    let mut triage_ids: Vec<String> = Vec::new();
+    let mut triage_ids: Vec<(String, usize)> = Vec::new();
     let mut lease_ids: Vec<String> = Vec::new();
     let mut workers: Vec<_> = prepared
         .iter()
@@ -3088,7 +3185,12 @@ async fn execute_hive_run_bg(
             &w.provider,
             &wt_label,
             &format!("{} ({})", w.name, w.folder),
-            &masker.mask(&p.goal),
+            &masker.mask(
+                &fleet
+                    .as_ref()
+                    .map(|f| format!("Queued · {}", f.brief(index)))
+                    .unwrap_or_else(|| p.goal.clone()),
+            ),
             "Active",
         );
         let tri_id = tri.ok().map(|t| t.id).unwrap_or_default();
@@ -3100,7 +3202,7 @@ async fn execute_hive_run_bg(
                 )?;
                 Ok(())
             });
-            triage_ids.push(tri_id);
+            triage_ids.push((tri_id, index));
         }
 
         let sem_c = sem.clone();
@@ -3175,7 +3277,7 @@ async fn execute_hive_run_bg(
                 );
             }
             let launch = if let Some(f) = &fleet_c {
-                match f.prepare(index, &wt_dir).await {
+                match f.prepare(index, &wt_dir, &masker_c).await {
                     Ok(launch) => Some(launch),
                     Err(reason) => return blocked(reason),
                 }
@@ -3276,6 +3378,7 @@ async fn execute_hive_run_bg(
             let mut out_text = String::new();
             let mut provider_error = None;
             let mut finished = false;
+            let mut logged_tools = 0;
             while let Some(ev) = ev_rx.recv().await {
                 usage.observe(&ev);
                 if *cancel_c.borrow() {
@@ -3283,6 +3386,12 @@ async fn execute_hive_run_bg(
                 }
                 match ev {
                     StreamEvent::Delta(d) => out_text.push_str(&d),
+                    StreamEvent::Tool { name, .. } if logged_tools < 16 => {
+                        if let Some(f) = &fleet_c {
+                            f.tool_update(index, &masker_c.mask(&name));
+                        }
+                        logged_tools += 1;
+                    }
                     StreamEvent::Done { final_text, .. } => {
                         finished = true;
                         if out_text.is_empty() {
@@ -3352,7 +3461,11 @@ async fn execute_hive_run_bg(
                 };
                 (status, observation.summary.clone(), Some(observation))
             };
-            let summary: String = masker_c.mask(&out_text).chars().take(180).collect();
+            let summary: String = masker_c
+                .mask(&out_text)
+                .chars()
+                .take(if fleet_c.is_some() { 1300 } else { 180 })
+                .collect();
             let summary = if summary.is_empty() {
                 evidence
             } else {
@@ -3463,6 +3576,80 @@ async fn execute_hive_run_bg(
                     .into(),
             )
         };
+        // Only after the approved workers have produced a valid combined
+        // candidate may the selected chat model continue in that isolated copy.
+        let result = match (result, f.goal_followup()) {
+            (Ok(base), Some((target, grant, copy))) => {
+                let mut trace = workers.clone();
+                let outcome = async {
+                    let cwd = crate::git::resolve_worktree_path(
+                        p.project_root.as_ref().ok_or("Missing goal project.")?,
+                        Some(&copy),
+                    )
+                    .map_err(|_| "Missing combined copy.")?;
+                    let lead = ThreadRunParams {
+                        director: None,
+                        db: p.db.clone(),
+                        settings: p.settings.clone(),
+                        vault: p.vault.clone(),
+                        registry: p.registry.clone(),
+                        events_tx: p.events_tx.clone(),
+                        project_id: p.project_id.clone(),
+                        project_root: p.project_root.clone(),
+                        thread_id: p.thread_id.clone(),
+                        worktree: f.goal_worktree().into(),
+                        gear: "VectoHive".into(),
+                        provider: target.provider,
+                        model: target.model,
+                        effort: f.effort().into(),
+                        shield_mode: f.goal_shield().into(),
+                        prompt: format!(
+                            "{}\nWork only on the combined copy within these approved paths: {}.",
+                            p.goal, grant["scopes"]
+                        ),
+                        token_budget: 0,
+                        simulate_tokens: 0,
+                        user_message: None,
+                        handoff: None,
+                        routing: None,
+                    };
+                    let review = director::run_goal(
+                        &lead,
+                        &run_id,
+                        &cwd,
+                        cancel_rx.clone(),
+                        &grant,
+                        (&mut trace, &[], &mut tokens_est),
+                    )
+                    .await;
+                    crate::verification::evaluate(
+                        &p.db,
+                        &run_id,
+                        None,
+                        &copy,
+                        &cwd,
+                        Some(f.source().1),
+                        &masker,
+                    )
+                    .await;
+                    let (outcome, detail) = review?;
+                    let _ = p.db.with(|c| {
+                        Ok(c.execute(
+                            "UPDATE work_goals SET outcome=?1 WHERE run_id=?2",
+                            params![outcome, run_id],
+                        )?)
+                    });
+                    if !outcome.starts_with("Project checks passed.") || f.stopped() {
+                        return Err(format!("{copy} · {outcome}\n{detail}"));
+                    }
+                    Ok::<String, String>(format!("{base}\n{outcome}\n{detail}"))
+                }
+                .await;
+                workers = trace;
+                outcome
+            }
+            (result, _) => result,
+        };
         team_blocked = result.is_err();
         let message = result.unwrap_or_else(|m| m);
         f.save_integration(!team_blocked, &message);
@@ -3518,8 +3705,12 @@ async fn execute_hive_run_bg(
             tx.execute("UPDATE threads SET tokens_used = tokens_used + ?1 WHERE id = ?2",
                 params![context::estimate(&summary_text), p.thread_id])?;
         }
-        for id in &triage_ids {
-            let (bucket, note) = if changed == 0 { ("Active", "Team run canceled.") }
+        for (id,index) in &triage_ids {
+            let row=&workers[*index];
+            let own=format!("{} · {}",row.status,row.summary);
+            let (bucket, note) = if fleet.is_some() {
+                (if row.status=="completed" {"Review"} else {"Needs OK"},own.as_str())
+            } else if changed == 0 { ("Active", "Team run canceled.") }
                 else { (review_bucket, summary_text.as_str()) };
             tx.execute(
                 "UPDATE triage_items SET status = ?1, summary = ?2, updated_at = ?3 WHERE id = ?4 AND decision = 'pending'",
@@ -3690,6 +3881,16 @@ mod tests {
             "running"
         );
 
+        // Emulate a child between fork and exec. This file handle is not a
+        // registry owner and must not delay recovery of the abandoned run.
+        #[cfg(unix)]
+        let _inherited_handle = previous
+            .executor
+            .as_ref()
+            .unwrap()
+            .file
+            .try_clone()
+            .unwrap();
         drop(previous);
         let recovered = RunRegistry::open(&another_process).unwrap();
         let runs = list_thread_runs(&db, "interrupted").unwrap();
@@ -3858,6 +4059,7 @@ mod tests {
         .unwrap();
 
         let request = ThreadRunParams {
+            director: None,
             db: db.clone(),
             settings,
             vault,

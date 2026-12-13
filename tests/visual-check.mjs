@@ -530,7 +530,7 @@ async function main() {
     })()`);
     await new Promise((r) => setTimeout(r, 200));
 
-    // Verify the three branded modes and the legacy Conduct routing aliases.
+    // Verify the three branded modes and the legacy Director routing aliases.
     const gearMenuAudit = await cdp.eval(`(() => {
       const btn = document.querySelector('#gear-btn');
       if (btn) btn.click();
@@ -548,7 +548,7 @@ async function main() {
     })()`);
     assert.ok(gearMenuAudit.foundBtn && gearMenuAudit.foundMenu, `Composer gear button/menu missing: ${JSON.stringify(gearMenuAudit)}`);
     assert.ok(
-      ["VectoSpark", "VectoConduct", "VectoFleet"].every(label => gearMenuAudit.text.includes(label)) && gearMenuAudit.items.includes("Orchestrator"),
+      ["VectoSpark", "VectoDirector", "VectoFleet"].every(label => gearMenuAudit.text.includes(label)) && gearMenuAudit.items.includes("Orchestrator"),
       `Composer gear picker (#menu-gear) missing working modes: ${JSON.stringify(gearMenuAudit)}`
     );
 
@@ -565,7 +565,7 @@ async function main() {
         }, 200);
       });
     })()`);
-    assert.ok(slashCount >= 35, `Expected >= 35 [data-command] entries in / menu, got ${slashCount}`);
+    assert.ok(slashCount === 15, `Expected 15 [data-command] entries in / menu, got ${slashCount}`);
     const slashShot = await saveShot(cdp, outDir, "desktop-slash-menu.png");
 
     // Clear '/' and open Settings view

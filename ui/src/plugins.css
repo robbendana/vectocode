@@ -96,7 +96,7 @@
 #settings-layer .plugin-entry [data-act="plugin-use"] { display:inline-flex; margin-top:4px; justify-content:center; gap:7px; align-self:flex-end; }
 #settings-layer .plugin-editor > .hrow { padding:6px 0; gap:13px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
 #settings-layer .plugin-editor > .hrow > :is(p,b,.btn-row,.plugin-entry,.set-group-title,[role="alert"]),
-#settings-layer .plugin-editor label:has(textarea,select,#plugin-description) { grid-column:1 / -1; }
+#settings-layer .plugin-editor :is(.spoken-field,label:has(select,#plugin-description)) { grid-column:1 / -1; }
 #settings-layer .plugin-editor select { max-width:100%; }
 #settings-layer .plugin-editor :is(.s,.plugin-description) { color:var(--text-2); line-height:1.55; font-size:13px; margin:0; }
 #settings-layer .plugin-editor label { font-size:13px; font-weight:500; }

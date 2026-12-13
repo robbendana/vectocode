@@ -152,8 +152,8 @@ export function inlineBlock(kind: CommentKind, filePath: string, hunkId?: string
   const i = rv.inline;
   const open = i && i.kind === kind && i.filePath === filePath && i.hunkId === hunkId;
   return `${cs.map(commentCard).join("")}${open ? `<div class="icmt-compose" data-inline><div class="mono" style="font-size:10.5px;color:var(--text-3)">Comment on ${i!.lineStart ? `line ${i!.lineStart}${i!.lineEnd && i!.lineEnd !== i!.lineStart ? "-" + i!.lineEnd : ""} of ` : ""}${esc(filePath)}</div>
-    <textarea class="field" rows="2" id="inline-text" placeholder="What should change here?" aria-label="Comment">${esc(i?.body ?? "")}</textarea>
-    <div class="btn-row"><button class="btn-sec btn-sm mic-btn" data-mic data-act="inline-mic" aria-label="Dictate" aria-pressed="false">${icon("mic", 13)}</button><button class="btn-cta btn-sm" data-act="inline-save">Save draft</button><button class="btn-ghost btn-sm" data-act="inline-cancel">Cancel</button></div></div>` : ""}`;
+    <div class="spoken-editor"><textarea class="field" rows="2" id="inline-text" placeholder="What should change here?" aria-label="Comment">${esc(i?.body ?? "")}</textarea><button type="button" class="field-mic" data-mic data-act="inline-mic" aria-label="Dictate" aria-pressed="false">${icon("mic", 17)}</button></div>
+    <div class="btn-row"><button class="btn-cta btn-sm" data-act="inline-save">Save draft</button><button class="btn-ghost btn-sm" data-act="inline-cancel">Cancel</button></div></div>` : ""}`;
 }
 
 // ---------- highlight-to-reply ----------
@@ -198,8 +198,8 @@ function openPop(s: Snap): void {
   const el = document.createElement("div");
   el.className = "hl-pop"; el.id = "hl-pop"; el.setAttribute("data-testid", "highlight-popover"); el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Reply to selected text");
   el.innerHTML = `<div class="hl-quote">${esc(s.text.length > 180 ? s.text.slice(0, 180) + "..." : s.text)}</div>
-    <textarea class="field" id="hl-text" rows="2" placeholder="Add a note, or leave it empty" aria-label="Your note"></textarea>
-    <div class="hl-row"><button class="btn-sec btn-sm mic-btn" data-mic data-act="hl-mic" aria-label="Dictate a note" aria-pressed="false">${icon("mic", 13)}</button>
+    <div class="spoken-editor"><textarea class="field" id="hl-text" rows="2" placeholder="Add a note, or leave it empty" aria-label="Your note"></textarea><button type="button" class="field-mic" data-mic data-act="hl-mic" aria-label="Dictate a note" aria-pressed="false">${icon("mic", 17)}</button></div>
+    <div class="hl-row">
       <button class="btn-sec btn-sm" data-act="hl-quote">Quote in chat</button><button class="btn-sec btn-sm" data-act="hl-batch">Add to batch</button><button class="btn-cta btn-sm" data-act="hl-send">Send</button><button class="x-btn" data-act="hl-close" aria-label="Close">${icon("x", 12)}</button></div>`;
   document.getElementById("pop-host")!.appendChild(el);
   const w = Math.min(340, window.innerWidth - 16);
@@ -208,7 +208,7 @@ function openPop(s: Snap): void {
   if (!mobile) {
     el.style.width = w + "px";
     el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
-    const below = r.bottom + 10; const h = 168;
+    const below = r.bottom + 10; const h = el.offsetHeight;
     el.style.top = (below + h > window.innerHeight ? Math.max(8, r.top - h - 10) : below) + "px";
   }
 }

@@ -12,16 +12,17 @@ import { openShortcuts, openAddProject, askText, openPalette, confirmBox, openCo
 import { pickFiles } from "./native";
 import { openWorkItem, showPanel } from "./panels";
 import { openScheduleSection } from "./schedules-view";
-import { stopMic, toggleMic } from "./mic";
+import { dictationNotice, stopMic, toggleMic } from "./mic";
 import { acceptSpokenRequest, checkDictatedDraft, markDictatedDraft, spokenRequest, stopReading } from "./duet";
 import { renderDraftBar } from "./review";
 import { abandonVoiceStart, afterVoiceCommand, haltVoiceInput, voiceRequestEpoch } from "./voice";
 import { effectiveByKey, loadSettings } from "./settings-store";
 import { expandStatusLine } from "./settings-view";
 import { draftReload } from "./draft-reload";
-import { consumeOptions, modeFor, modeOptions, validGear } from "./modes";
+import { availableHelpers, consumeOptions, modeFor, modeOptions, validGear } from "./modes";
 import { previewFleet, showWorkingModes } from "./fleet";
-import { openRunPlan } from "./verification";
+import { checkCurrentProject } from "./project-checks";
+import { openRunPlan, openRunChecks } from "./verification";
 import { prepareMediaSend } from "./media-share";
 import { getLang, translated as tr } from "./i18n";
 
@@ -191,7 +192,6 @@ export function buildComposer(): HTMLElement {
     <div class="voice-dock" id="voice-dock" data-testid="voice-dock" hidden></div>
     <div class="draft-bar" id="draft-bar" role="status"></div>
     <div class="steer-banner" id="steer-banner" role="status"></div>
-    <div id="dictation-state" role="status"></div>
     <div class="composer-box">
       <div class="uploads"></div>
       <div class="env-tray" id="env-tray">
@@ -206,6 +206,7 @@ export function buildComposer(): HTMLElement {
         <div class="mode-pill" id="mode-pill" role="status">${icon("term", 15)}<strong>Terminal</strong><span></span></div>
         <label class="sr" for="prompt">Message</label>
         <textarea id="prompt" rows="1" autocomplete="off" spellcheck="true"></textarea>
+        <div id="dictation-state" role="status"></div>
         <div class="prompt-foot">
           <div class="pf-left">
             <span class="pf-menu-host"><button class="quiet-ctrl" data-act="menu" data-menu="attach" aria-haspopup="menu" aria-expanded="false" title="Attach files or insert actions" aria-label="Attach or insert">${icon("plus", 14)}</button><div class="menu pop-up" id="menu-attach" role="menu"></div></span>
@@ -255,11 +256,12 @@ export function buildComposer(): HTMLElement {
   new MutationObserver(()=>{
     const busy=mic.getAttribute("aria-busy")==="true";
     const live=mic.classList.contains("live");
-    const status=busy?"Transcribing…":live?"Listening · Click the microphone to finish":"";
-    el.querySelector("#dictation-state")!.textContent=tr(status);
+    const indicator = el.querySelector("#dictation-state")!;
+    if (!indicator.querySelector(".mic-strip")) indicator.textContent = busy ? tr("Transcribing…") : "";
     mic.title=tr(busy?"Transcribing…":live?"Finish dictation":"Dictate into message");
     mic.setAttribute("aria-label",mic.title);
-  }).observe(mic,{attributes:true,attributeFilter:["aria-busy","class"]});
+  updateCommandState();
+  }).observe(mic,{attributes:true,attributeFilter:["aria-busy","class","data-mic-starting"]});
   const box = $(".composer-box", el)!;
   box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("drag"); });
   box.addEventListener("dragleave", () => box.classList.remove("drag"));
@@ -417,6 +419,7 @@ function closeSuggest(): void {
   clearTimeout(mentionTimer);
   mentionRequest++;
   menuKind = "";
+  ta?.removeAttribute("aria-activedescendant");
   $("#slash-menu", el)!.classList.remove("open");
 }
 
@@ -437,16 +440,17 @@ function updateCommandState(): void {
   const note=label.querySelector("span")!;
   if(note.textContent!==hint) note.textContent=hint;
   const send=$<HTMLButtonElement>("#send-btn",el)!;
-  send.disabled=blocked;
-  send.title=blocked?hint:command?(es?"Enviar comando":"Submit command"):
-    tr(state.gear==="VectoHive"?"Review assignments":state.busy || activeThread()?.status==="running"?"Send as a follow-up note":"Send");
+  const pending = dictationNotice(el.querySelector<HTMLElement>("#dictate-btn")!);
+  send.disabled=blocked || !!pending;
+  send.title=pending || (blocked?hint:command?(es?"Enviar comando":"Submit command"):
+    tr(state.gear==="VectoHive"?"Review assignments":state.busy || activeThread()?.status==="running"?"Send as a follow-up note":"Send"));
   send.setAttribute("aria-label",send.title);
 }
 
 function updateMenus(): void {
   const v = ta.value;
   updateCommandState();
-  if (v.startsWith("/") && !/\s/.test(v.slice(0, ta.selectionStart))) { renderSlash(v.slice(1)); return; }
+  if (v.startsWith("/") && !/\s/.test(v.slice(0, ta.selectionStart))) { renderSlash(v.slice(1).split(/\s/)[0]); return; }
   const caret = ta.selectionStart;
   const m = /(^|\s)@([\w./:\\-]*)$/.exec(v.slice(0, caret));
   if (m) { renderMention(m[2]); return; }
@@ -454,9 +458,9 @@ function updateMenus(): void {
 }
 
 function slashMatches(qv: string): CommandItem[] {
-  const scored = state.commands.map((c) => {
+  const scored = state.commands.filter(c=>qv || c.source==="builtin").map((c) => {
     const names = [c.name, ...c.aliases];
-    const s = Math.max(...names.map((n) => fuzzy(qv, n.slice(1))), fuzzy(qv, c.description) * 0.3);
+    const s = names.includes("/"+qv.toLowerCase()) ? Infinity : Math.max(...names.map((n) => fuzzy(qv, n.slice(1))), fuzzy(qv, c.description) * 0.3);
     return { c, s };
   }).filter((x) => x.s >= 0);
   if (qv) scored.sort((a, b) => b.s - a.s);
@@ -466,15 +470,17 @@ function slashMatches(qv: string): CommandItem[] {
 function renderSlash(qv: string): void {
   const items = slashMatches(qv);
   const m = $("#slash-menu", el)!;
-  menuKind = "slash"; menuSel = Math.min(menuSel, Math.max(0, items.length - 1));
+  menuKind = "slash"; menuSel = 0;
   let last = "";
   m.innerHTML = items.map((c, i) => {
     const head = c.category !== last ? `<div class="mh">${esc(c.category)}</div>` : "";
     last = c.category;
-    return `${head}<button class="mi ${i === menuSel ? "sel" : ""}" role="option" data-act="pick-command" data-command="${esc(c.name)}" data-i="${i}"><span class="nm">${esc(c.name)}${c.args ? ` <span style="color:var(--text-3)">${esc(c.args)}</span>` : ""}</span><span class="ds">${esc(c.description)}${c.aliases.length ? ` · ${esc(c.aliases.join(" "))}` : ""}</span></button>`;
+    return `${head}<button class="mi ${i===menuSel?"sel":""}" id="vc-command-${i}" role="option" aria-selected="${i===menuSel}" data-act="pick-command" data-command="${esc(c.name)}" data-i="${i}"><span class="nm">${esc(c.name)}</span><span class="ds">${esc(tr(c.description))}</span></button>`;
   }).join("") || '<div class="empty">No quick action matches that.</div>';
   m.classList.add("open");
-  m.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  if(items.length)ta.setAttribute("aria-activedescendant","vc-command-0");
+  else ta.removeAttribute("aria-activedescendant");
+  m.scrollTop=0;
 }
 
 const BUILTIN_HELPER_MENTIONS = [
@@ -511,8 +517,11 @@ function renderMention(qv: string): void {
   paint();
 }
 
-function pickCommand(c: CommandItem): void {
-  ta.value = c.name + " "; autosize(); closeSuggest(); ta.focus();
+function pickCommand(c: CommandItem, insertOnly=false): void {
+  const tail=ta.value.replace(/^\/\S*/, "");
+  ta.value=c.name+(tail||" ");
+  autosize(); closeSuggest(); updateCommandState(); ta.focus();
+  if(!insertOnly && c.source==="builtin" && !c.args && !tail.trim()) void submit();
 }
 function pickMention(i: number): void {
   const m = mentionItems[i]; if (!m) return;
@@ -530,16 +539,24 @@ function onKey(e: KeyboardEvent): void {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       menuSel = (menuSel + (e.key === "ArrowDown" ? 1 : -1) + items.length) % Math.max(1, items.length);
-      items.forEach((n, i) => n.classList.toggle("sel", i === menuSel));
+      items.forEach((n,i)=>{
+        n.classList.toggle("sel",i===menuSel);
+        if(menuKind==="slash")n.setAttribute("aria-selected",String(i===menuSel));
+      });
+      if(menuKind==="slash"&&items.length) ta.setAttribute("aria-activedescendant",items[menuSel].id);
       items[menuSel]?.scrollIntoView({ block: "nearest" });
       return;
     }
     if (e.key === "Escape") { closeSuggest(); e.preventDefault(); return; }
     if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && items.length) {
       if (menuKind === "slash") {
-        const c = slashMatches(ta.value.slice(1).trim())[menuSel];
-        const exact = c && (ta.value.trim() === c.name || c.aliases.includes(ta.value.trim()));
-        if (c && !(e.key === "Enter" && exact)) { e.preventDefault(); pickCommand(c); return; }
+        const token=ta.value.split(/\s/)[0].toLowerCase();
+        const c=state.commands.find(item=>item.name===items[menuSel]?.dataset.command);
+        // Enter on a fully typed name is authoritative. A fuzzy suggestion
+        // must never dispatch a different action for an old or unknown name.
+        if(c && (e.key==="Tab" || menuSel>0 || token==="/" || c.name!==token && c.name.startsWith(token))){
+          e.preventDefault();pickCommand(c,e.key==="Tab"||token==="/");return;
+        }
         closeSuggest();
       } else { e.preventDefault(); pickMention(menuSel); return; }
     }
@@ -631,6 +648,8 @@ export function clearStartedGoal(goal: string) {
 
 export async function submit(): Promise<void> {
   if (submitting) return;
+  const pending = dictationNotice();
+  if (pending) { toast(pending); return; }
   if (state.projectId && !activeProject()) {
     toast("Project unavailable. Reload the project list or choose a different folder.", true);
     return;
@@ -671,6 +690,16 @@ export async function submit(): Promise<void> {
       if (state.chips.length) toast("Fleet accepts a text goal. Keep these attachments for a separate message.", true);
       else await previewFleet(text, true);
       return;
+    }
+    if(command && /^\/(?:goal|director|spark|path|fleet)\s+\S/i.test(text) && !state.threadId){
+      const request=text.replace(/^\/\S+\s+/,"");
+      if(/^\/goal\s+(?:resume|pause|edit|clear|status)$/i.test(text)){toast("Open the chat with your goal first.",true);return;}
+      const options=modeOptions();
+      if(!await ensureTaskThread(request)||ta.value!==raw)return;
+      sent.route=displayedDraft;
+      if(options.lead===state.model && options.shield===state.shield){
+        Object.assign(modeOptions(),{helpers:options.helpers,independentReview:options.independentReview,hold:options.hold});
+      }
     }
     if (command) ok = await runInput(text);
     else ok = await sendChat(text, sent);
@@ -721,8 +750,8 @@ export async function sendReply(reply: ReplyTarget, note: string): Promise<boole
       !["assistant","user"].includes(source.role) || !note.trim() || !reply.selection.trim() || displayedDraft !== draftRoute()) {
     toast("The message or chat changed. Select the passage again.", true); return false;
   }
-  if (state.gear === "VectoHive" || modeOptions().independentReview) {
-    toast("Use Quote in chat to include this passage in a Fleet goal or independent review.", true); return false;
+  if (state.gear === "VectoHive" || modeOptions().independentReview || modeOptions().helpers.length) {
+    toast("Use Quote in chat to include this passage in a team task or review.", true); return false;
   }
   const content = "> " + reply.selection.split("\n").join("\n> ") + "\n\n" + note.trim();
   submitting = true;
@@ -730,10 +759,14 @@ export async function sendReply(reply: ReplyTarget, note: string): Promise<boole
   finally { submitting = false; }
 }
 
-async function sendChat(textIn: string, sent: { route: string; chips: typeof state.chips }, replyTo?: ReplyTarget): Promise<boolean> {
+async function sendChat(textIn: string, sent: { route: string; chips: typeof state.chips }, replyTo?: ReplyTarget, commandText=textIn, goalId?:string): Promise<boolean> {
   const { gear, model } = state;
-  if (!replyTo) stopMic(true);
+  const pending = !replyTo && dictationNotice();
+  if (pending) { toast(pending); return false; }
   const spokenTicket = replyTo ? undefined : spokenRequest(textIn);
+  if ((goalId||commandText!==textIn)&&(state.busy||activeThread()?.status==="running"||ta.value.trim()!==commandText)){
+    toast("Check the task and wait for this chat to be idle.",true);return false;
+  }
   const options = modeOptions();
   const independentReview = options.independentReview;
   const requirePlanApproval = gear === "VectoFlow" && options.hold;
@@ -741,6 +774,11 @@ async function sendChat(textIn: string, sent: { route: string; chips: typeof sta
   const docs=documentChips(prevChips), photos=pictures(prevChips);
   let text = textIn || (docs.length ? "Read the attached documents." : photos.length ? "Review the attached images." : "");
   let t = activeThread();
+  const helpers = options.helpers;
+  if (helpers.length && (state.busy || t?.status==="running" || prevChips.length || !!replyTo)) {
+    toast("Send a separate text request to the lead and helpers in an idle chat.",true);
+    return false;
+  }
   const mentions = prevChips.filter((c) => !["quote","media","document","picture"].includes(c.kind)).map((c) => c.value);
   const quotes = prevChips.filter((c) => c.kind === "quote").map((c) => "> " + (c.text ?? c.label).replace(/\n/g, "\n> "));
   if (quotes.length) text = quotes.join("\n\n") + (text ? "\n\n" + text : "");
@@ -786,6 +824,31 @@ async function sendChat(textIn: string, sent: { route: string; chips: typeof sta
     }
   }
   state.lastPrompt[t.id] = Date.now(); persist();
+  let director;
+  if (gear === "Orchestrator" && helpers.length) {
+    const expected=modeOptions();
+    const expectedHelpers=JSON.stringify(expected.helpers);
+    const catalog = availableHelpers();
+    const leads = catalog.filter(h=>h.model===model);
+    if (leads.length!==1 || !state.projectId || helpers.some(h=>!catalog.some(c=>c.provider===h.provider && c.model===h.model))) {
+      toast("The model list changed. Choose the lead and helpers again.",true);
+      return false;
+    }
+    const lead=leads[0];
+    const approval={lead,helpers,maxAssignments:expected.maxAssignments,projectId:state.projectId,threadId:t.id,worktree:state.worktree,shieldMode:state.shield,confirmed:true};
+    const detail = [activeProject()?.name, t.title, state.worktree, state.shield].join(" · ") + "\n" +
+      lead.model + " → " + helpers.map(h=>h.provider+" / "+h.model).join(", ") + "\n\n" +
+      tr("Helpers may read this request and project. Only the lead can edit. Each request uses the selected provider’s allowance.") +
+      (approval.maxAssignments?"\n"+tr("Assignment limit")+" · "+approval.maxAssignments:"") + "\n\n" + text;
+    if (!await confirmBox("Allow these helpers for this request?",detail,"Allow and send")) return false;
+    if (displayedDraft!==sent.route || ta.value.trim()!==commandText || state.chips.length || state.gear!==gear ||
+        state.threadId!==approval.threadId || state.projectId!==approval.projectId || state.shield!==approval.shieldMode ||
+        state.worktree!==approval.worktree || state.model!==model || state.busy || activeThread()?.status==="running" ||
+        modeOptions()!==expected || expected.maxAssignments!==approval.maxAssignments || JSON.stringify(expected.helpers)!==expectedHelpers) {
+      toast("The task changed. Review the helpers again.",true); return false;
+    }
+    director=approval;
+  }
   const tempId = "local-" + Date.now();
   if (state.threadId === t.id) {
     state.messages = [...state.messages, { id: tempId, role: "user", kind: "chat", content: text, createdAt: new Date().toISOString() }];
@@ -796,6 +859,8 @@ async function sendChat(textIn: string, sent: { route: string; chips: typeof sta
     let r: any;
     try {
       r = await post<any>(`/api/threads/${t.id}/runs`, { content: text, mentions, gear, model,
+        ...(goalId?{goalId}:{}),
+        ...(director ? {director,provider:director.lead.provider} : {}),
         ...(replyTo ? { replyTo } : {}),
         ...(docs.length ? { documents:docs } : {}),
         ...media?.payload,
@@ -804,7 +869,7 @@ async function sendChat(textIn: string, sent: { route: string; chips: typeof sta
         throw new Error("Delivery is unconfirmed. Check this chat before retrying.");
       }
     } catch (err) {
-      if (!docs.length && !replyTo && !includesMedia && !independentReview && !requirePlanApproval && err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+      if (!goalId && !director && !docs.length && !replyTo && !includesMedia && !independentReview && !requirePlanApproval && err instanceof ApiError && (err.status === 404 || err.status === 405)) {
         r = await post<any>(`/api/threads/${t.id}/messages`, { content: text, mentions });
       } else {
         throw err;
@@ -854,6 +919,12 @@ export async function runInput(input: string, shellConfirmed = false): Promise<b
   const name = input.split(/\s+/)[0];
   const args = input.slice(name.length).trim();
   const command = canon(name);
+  const modeAction=["/spark","/director","/path","/fleet"].includes(command);
+  const destination=()=>JSON.stringify([state.model,state.gear,state.shield,state.effort]);
+  const before=destination();
+  if(modeAction && (state.busy || t?.status==="running")){
+    toast("Let the current job finish before switching modes.",true);return false;
+  }
   const endingCall = command === "/voice" && /^(off|stop)$/i.test(args);
   if (endingCall) haltVoiceInput();
   const requestedCall = voiceRequestEpoch();
@@ -881,6 +952,43 @@ export async function runInput(input: string, shellConfirmed = false): Promise<b
       if (ok) void loadThreads();
       toast(ok ? "The command completed in the previous chat." : "The command failed in the previous chat.", !ok);
       return ok;
+    }
+    if(ok && result.kind==="start_local_check")return checkCurrentProject(result.data.kind);
+    if(ok && result.kind==="run_checks" && result.data?.id){
+      const id=result.data.id;
+      if(!state.runs.some(r=>r.id===id)) await refreshMessages();
+      if(!current()||!state.runs.some(r=>r.id===id&&r.threadId===threadId)){
+        toast("Refresh this chat to see its checks.",true);return false;
+      }
+      openRunChecks(id);return true;
+    }
+    if(ok && result.kind==="goal_ready"){
+      const g=result.data;
+      const ready=()=>current() && destination()===before && state.view==="chat" && !state.chips.length &&
+        !state.busy && activeThread()?.status!=="running" && g.gear===state.gear && g.model===state.model &&
+        g.shield===state.shield && ta.value.trim()===input && !!g.goalId && !!g.objective;
+      if(!ready()){toast("Check the chat, model and permissions before starting this goal.",true);return false;}
+      const fleet=state.gear==="VectoHive";
+      if(g.hours || g.checks?.length){
+        const scope=fleet?tr("Workers use separate copies. The lead can correct the combined copy within approved paths."):
+          tr("The model plans, edits, tests and reviews the result until the checks pass or it needs your help.");
+        const details=[activeProject()?.name,t?.title,worktree,g.model,g.shield].join(" · ")+"\n\n"+g.objective+"\n\n"+
+          scope+"\n\n"+tr("Allow repeated checks only in a trusted project. They run project code and may change files. Model usage counts against your plan.")+"\n"+g.checks.join("\n");
+        if(!await confirmBox(!g.hours?tr("Work until the checks pass?"):tr("Work for up to {hours} hours?").replace("{hours}",String(g.hours)),details,fleet?"Review team":"Start goal"))return false;
+        if(!ready()){toast("The goal or its destination changed. Review it again.",true);return false;}
+      }
+      if(fleet)return previewFleet(g.objective,false,undefined,{id:g.goalId,hours:g.hours});
+      return sendChat(g.objective,{route:displayedDraft,chips:[]},undefined,input,g.goalId);
+    }
+    if(ok && modeAction && args){
+      if(ta.value.trim()!==input || state.chips.length || destination()!==before || state.view!=="chat"){
+        if(threadId)await refreshThread(threadId);
+        toast("The mode was selected. Check the draft before sending.",true);return false;
+      }
+      await handleUiAction(result.uiAction,result.data);
+      if(!current())return false;
+      if(command==="/fleet")return previewFleet(args);
+      return sendChat(args,{route:displayedDraft,chips:[]},undefined,input);
     }
     if (ok && result.kind === "plugin_draft") {
       return insertPluginDraft(result.data?.draft, input);

@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { esc, icon, lsGet } from "./dom";
 import { state } from "./state";
 import type { Worktree } from "./types";
@@ -137,7 +138,7 @@ function setup(s:CheckState){
       <button type="button" class="ck-link" data-act="check-models">Find local models</button>
       <div id="ck-model" hidden>
        ${line("Reasoning",field("effort",option("low","Low")+option("medium","Medium","medium")+option("high","High")))}
-       <label>Anything to focus on?<textarea name="context" class="field" maxlength="1200" rows="2" placeholder="Optional"></textarea></label>
+       ${spokenField("Anything to focus on?", `<textarea id="check-context" name="context" class="field" maxlength="1200" rows="2" placeholder="Optional"></textarea>`, { id: "check-context" })}
        <p>${sec?"Only warning categories, counts and your note go to the model. No request if there are no warnings.":"Sends up to 12,000 characters of the masked change and your note. Check changes for private data first."} Provider usage may apply.</p>
       </div>
      </div>
@@ -164,7 +165,7 @@ function report(s:CheckState,r:Report){
     ${opinion?`<h3>Second opinion</h3><small>${esc(opinion.model)} · ${esc(opinion.provider)} · ${esc(opinion.effort)}${opinion.status==="simulated"?" · Simulated":""}</small>
     <p class="ck-prose">${esc(advice||(opinion.status==="unavailable"?"The selected model was unavailable. Your local results are saved.":opinion.status==="no-evidence"?"No eligible evidence to send. No model call made.":"Model feedback was shown for this run only."))}</p>`:""}
     ${r.id&&open.length?canFix?`<div class="ck-actions">${open.length>1&&s.finding<0?fix(-1):""}<small>${esc(target!.title)} · ${esc(target!.model)} · ${target?.status==="running"?"Busy":"Uses your plan"}</small></div>`:
-       empty(r.fixRequested?"Fix requested. Check the original chat and run this check again after edits.":"To request a fix, recheck from a matching Spark or Conduct chat with the revision open locally."):""}
+       empty(r.fixRequested?"Fix requested. Check the original chat and run this check again after edits.":"To request a fix, recheck from a matching Spark or Director chat with the revision open locally."):""}
     ${r.findings.map((f,i)=>{
       if(s.finding!==-1&&s.finding!==i)return "";
       const file=`${esc(f.path)} · line ${f.line}${f.staged?" · staged":""}`;

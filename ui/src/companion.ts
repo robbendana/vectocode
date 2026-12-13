@@ -112,8 +112,7 @@ function render(): void {
   if (!root.querySelector("#cmp-overview")) {
     root.innerHTML = `<div class="cmp-wrap"><div id="cmp-overview" style="display:contents"></div>
     <div class="cmp-steer" data-testid="companion-steer"><label class="sr" for="cmp-thread">Chat to steer</label><select class="field" id="cmp-thread" aria-label="Chat to steer"></select>
-      <div class="cmp-steer-row"><label class="sr" for="cmp-steer-text">Steering note</label><textarea class="field" id="cmp-steer-text" data-testid="companion-steer-text" rows="1" placeholder="Steer the coordinator"></textarea>
-        <button class="btn-sec mic-btn" data-mic data-act="cmp-mic" aria-label="Dictate a steering note" aria-pressed="false">${icon("mic", 15)}</button>
+      <div class="cmp-steer-row"><label class="sr" for="cmp-steer-text">Steering note</label><div class="spoken-editor"><textarea class="field" id="cmp-steer-text" data-testid="companion-steer-text" rows="1" placeholder="Steer the coordinator"></textarea><button type="button" class="field-mic" data-mic data-act="cmp-mic" aria-label="Dictate a steering note" aria-pressed="false">${icon("mic", 15)}</button></div>
         <button class="btn-cta" data-testid="companion-steer-send" data-act="cmp-steer">Send</button></div></div></div>`;
   }
   const target = $<HTMLSelectElement>("#cmp-thread")!;

@@ -134,9 +134,9 @@ function popHtml(a: Artifact): string {
   const ro = p.id ? rv.comments.find((c) => c.id === p.id)?.status !== "draft" : false;
   return `<div class="pin-pop" data-testid="pin-popover" style="left:clamp(0px, calc(${p.x}% - 122px), calc(100% - 244px));top:calc(${p.y}% + 18px)" role="dialog" aria-label="Pin ${p.number}">
     <div class="mono" style="font-size:10.5px;color:var(--text-3)">Pin ${p.number} · ${ox.mode}</div>
-    ${ro ? `<div class="icmt-b">${esc(p.body)}</div>` : `<textarea class="field" id="pin-text" rows="3" placeholder="What should change here?" aria-label="Pin note">${esc(p.body)}</textarea>`}
+    ${ro ? `<div class="icmt-b">${esc(p.body)}</div>` : `<div class="spoken-editor"><textarea class="field" id="pin-text" rows="3" placeholder="What should change here?" aria-label="Pin note">${esc(p.body)}</textarea><button type="button" class="field-mic" data-mic data-act="pin-mic" aria-label="Dictate" aria-pressed="false">${icon("mic", 17)}</button></div>`}
     ${p.version !== currentVersion(a) ? '<p role="alert">The preview changed. Copy your note and place a new pin.</p>' : ""}
-    <div class="btn-row">${ro ? "" : `<button class="btn-sec btn-sm mic-btn" data-mic data-act="pin-mic" aria-label="Dictate" aria-pressed="false">${icon("mic", 13)}</button><button class="btn-cta btn-sm" data-act="pin-save" ${p.saving || p.version !== currentVersion(a) ? "disabled" : ""}>Save draft</button><button class="btn-ghost btn-sm btn-danger" data-act="pin-remove">${p.id ? "Remove" : "Cancel"}</button>`}<button class="btn-ghost btn-sm" data-act="pin-close">Close</button></div></div>`;
+    <div class="btn-row">${ro ? "" : `<button class="btn-cta btn-sm" data-act="pin-save" ${p.saving || p.version !== currentVersion(a) ? "disabled" : ""}>Save draft</button><button class="btn-ghost btn-sm btn-danger" data-act="pin-remove">${p.id ? "Remove" : "Cancel"}</button>`}<button class="btn-ghost btn-sm" data-act="pin-close">Close</button></div></div>`;
 }
 
 function decideBar(a: Artifact): string {

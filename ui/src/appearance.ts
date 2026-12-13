@@ -57,11 +57,13 @@ function ratio(a: string, b: string): number {
 function ink(fill: string): string {
   return ratio("#FFFFFF", fill) > ratio("#000000", fill) ? "#FFFFFF" : "#000000";
 }
-function readable(start: string, surface: string, limit: number): string {
-  const target = ink(surface);
+function readable(start: string, surface: string, limit: number, target: string): string {
   for (let step = 0; step <= 40; step++) {
     const value = mix(start, target, step / 40);
-    if (ratio(value, surface) >= limit) return value;
+    // Keep ink on the same side of every surface, even at mid-grey
+    // where black and white can both pass on a single background.
+    if ((luminance(value) > luminance(surface)) === (target === "#FFFFFF") &&
+        ratio(value, surface) >= limit) return value;
   }
   return target;
 }
@@ -110,20 +112,27 @@ function paletteVars(value: Appearance, mode: Mode): Record<string,string> {
     return candidate;
   };
   const maxSurface = surface(.115);
-  const accentInk = readable(accent,maxSurface,4.5);
+  // Raw paint belongs on filled actions. Text, focus and selection marks
+  // have to survive even a white accent on Paper or black on Black.
+  const target = dark ? "#FFFFFF" : "#000000";
+  const accentInk = readable(accent,maxSurface,limit,target);
+  const control = readable(mix(bg,text,.46),maxSurface,3.1,target);
+  const highlight = readable(accent,maxSurface,3.1,target);
   const line = (factor: number) => mix(bg,text,factor + (strong ? .16 : 0));
   return {
     "--void":bg, "--canvas":bg, "--panel":surface(.035), "--right":surface(.028), "--tray":surface(.045),
     "--card":surface(.055), "--elevated":surface(.085), "--hover":maxSurface, "--composer":surface(.07),
     "--line":line(.12), "--line-2":line(.2), "--line-3":line(.32), "--text":text,
-    "--text-2":readable(mix(bg,text,strong ? .87 : .72),maxSurface,limit),
-    "--text-3":readable(mix(bg,text,strong ? .79 : .6),maxSurface,limit),
+    "--vc-control":control, "--vc-highlight":highlight, "--vc-highlight-text":ink(highlight),
+    "--rail-title":readable(mix(bg,text,.91),maxSurface,limit,target),
+    "--text-2":readable(mix(bg,text,strong ? .87 : dark ? .72 : .78),maxSurface,limit,target),
+    "--text-3":readable(mix(bg,text,strong ? .79 : dark ? .6 : .68),maxSurface,limit,target),
     "--vc-accent":accent, "--vc-on-accent":ink(accent), "--vc-accent-ink":accentInk,
-    "--vc-accent-edge":ratio(accent,maxSurface) >= 3 ? "transparent" : accentInk,
+    "--vc-accent-edge":Math.min(ratio(accent,maxSurface),ratio(accent,bg)) >= 3 ? "transparent" : accentInk,
     "--blue":accentInk, "--vecto":accentInk,
     "--vecto-line":mix(bg,accentInk,.34), "--vecto-wash":mix(bg,accentInk,.075),
-    "--green":readable(dark ? "#86CEA3" : "#16683F",maxSurface,4.5),
-    "--red":readable(dark ? "#EA978E" : "#A23033",maxSurface,4.5),
+    "--green":readable(dark ? "#86CEA3" : "#16683F",maxSurface,limit,target),
+    "--red":readable(dark ? "#EA978E" : "#A23033",maxSurface,limit,target),
     "--font":fonts[value.font], "--vc-size":value.size+"px",
     "--vc-reading-size":(value.readingSize ?? value.size+1)+"px",
   };

@@ -22,7 +22,7 @@ Open the HTML from a checkout in a local browser. Try **Draft three steps**, **C
 
 [Chat](app/conversation.png) · [Permissions](app/permissions.png) · [Changes](app/changes.png) · [Earlier mode layout](app/mode-layout.png) · [Voice picker](app/voice-picker.png)
 
-Use the spacing, hierarchy and icons from these views. Use VectoSpark, VectoConduct and VectoFleet in the current mode picker. Keep the four permissions independent.
+Use the spacing, hierarchy and icons from these views. Use VectoSpark, VectoDirector and VectoFleet in the current mode picker. Keep the four permissions independent.
 
 ## Reply and Review
 

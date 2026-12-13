@@ -1,7 +1,9 @@
+import { micOn, micOff, micLevel } from "./mic-feedback";
 // Web Audio API 16 kHz mono PCM16 mic capture & 24 kHz mono PCM16 speaker playback queue.
 // Falls back cleanly when microphone hardware or AudioContext is unavailable.
 
 export interface PcmCaptureOpts {
+  field?: HTMLElement;
   onFrame: (buf: ArrayBuffer) => void;
   onLevel: (level: number) => void;
   onCommit?: () => void;
@@ -15,6 +17,7 @@ let capSource: MediaStreamAudioSourceNode | null = null;
 let capNode: ScriptProcessorNode | null = null;
 let redirect: ((opts: PcmCaptureOpts) => void) | null = null;
 let micMuted = false;
+let inputField: HTMLElement | undefined;
 let agentMuted = false;
 let vadSpeaking = false;
 let vadLastActive = 0;
@@ -76,6 +79,7 @@ export async function startPcmCapture(opts: PcmCaptureOpts): Promise<boolean> {
         let sumSq = 0;
         for (let i = 0; i < chunk.length; i++) sumSq += chunk[i] * chunk[i];
         const rms = Math.sqrt(sumSq / Math.max(1, chunk.length));
+        micLevel("pcm", Math.min(1, rms * 6));
         opts.onLevel(Math.min(1, rms * 6));
         if (rms > 0.015) {
           if (!vadSpeaking) opts.onVoiceActivity?.();
@@ -93,6 +97,8 @@ export async function startPcmCapture(opts: PcmCaptureOpts): Promise<boolean> {
     capSource.connect(capNode);
     capNode.connect(muteGain);
     muteGain.connect(capCtx.destination);
+    inputField = opts.field;
+    if (!micMuted) micOn("pcm", inputField);
     return true;
   } catch {
     if (epoch === captureEpoch) stopPcmCapture();
@@ -109,12 +115,15 @@ export function stopPcmCapture(): void {
   try { capSource?.disconnect(); } catch { /* none */ }
   try { capStream?.getTracks().forEach((t) => t.stop()); } catch { /* none */ }
   try { void capCtx?.close(); } catch { /* none */ }
+  micOff("pcm");
+  inputField = undefined;
   capNode = null; capSource = null; capStream = null; capCtx = null;
 }
 
 export function setPcmMicMuted(muted: boolean): void {
   micMuted = muted;
-  if (muted) vadSpeaking = false;
+  if (muted) { vadSpeaking = false; micOff("pcm"); }
+  else if (isPcmCapturing()) micOn("pcm", inputField);
 }
 
 export function isPcmCapturing(): boolean {
@@ -126,6 +135,8 @@ export function isPcmCapturing(): boolean {
 export function redirectPcmCapture(next: PcmCaptureOpts): boolean {
   if (!isPcmCapturing() || !redirect) return false;
   redirect(next);
+  inputField = next.field;
+  if (!micMuted) micOn("pcm", inputField);
   return true;
 }
 

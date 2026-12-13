@@ -1,8 +1,10 @@
 # Slash commands for the coordinated workbench
 
-This audit maps all 36 built-in commands in the parity schema to the proposed task actions. The proposed mappings are design work. Existing command names and behavior remain the compatibility baseline until the replacement path is implemented and tested. [Settings and commands schema](PARITY-SCHEMA.json) · [Runtime dispatch](../crates/vectocode-core/src/commands.rs#L691) · [Harness design](HARNESS-DESIGN.md)
+The early counts below describe the previous command set. See [the current 15 commands and work modes](WORK-MODES.md#the-command-menu) for the desktop preview.
 
-## Implemented with the current composer
+This audit mapped the earlier 36 commands to proposed task actions. The [current schema](PARITY-SCHEMA.json) records the smaller menu and compatibility names.
+
+## Earlier composer behavior
 
 `/agents` now reports actual assignments. Its `auto`, `plan`, `resume`, and `evidence` subcommands use the [background coordination API](API-CONTRACT.md#background-coordination). The later table describes the broader design.
 

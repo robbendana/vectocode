@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { esc, icon } from "./dom";
 import { translated } from "./i18n";
 import { modeLabel, shieldLabel } from "./modes";
@@ -38,7 +39,7 @@ function stepHtml(step: WorkspaceVoiceStep, plan: WorkspaceVoicePlan, edit: Voic
     <div class="vplan-detail">${esc(labels[step.action] || step.action)}${step.worktree ? `<span>${icon("branch", 13)}${esc(step.worktree)}</span>` : ""}
       ${revised ? `<span class="vplan-change">${icon("wave", 13)}<span>Revised</span></span>` : ""}</div>
     ${revised ? `<del translate="no">${esc(step.previousPrompt)}</del>` : ""}
-    ${editing ? `<textarea id="voice-step-text" rows="3" class="field" aria-label="${esc(editLabel)}">${esc(edit.text)}</textarea>
+    ${editing ? `${spokenField(editLabel, `<textarea id="voice-step-text" rows="3" class="field" aria-label="${esc(editLabel)}">${esc(edit.text)}</textarea>`, { local: true })}
       <div class="vplan-controls">
         <button type="button" data-act="voice-plan-edit" ${attrs} data-mode="discard">Cancel</button>
         <button type="button" data-act="voice-plan-edit" ${attrs} data-mode="save">Update draft</button>

@@ -153,6 +153,11 @@ def team(f, owner):
     assert all(w["pinned"] for w in done["workers"])
     calls = f.calls("claude")[before:]
     assert len(calls) == 2
+    assert done["workers"][1]["received"]==["first"]
+    assert [e["status"] for e in done["board"] if e["status"]!="tool"]==["running","completed","running","completed"]
+    assert done["startedAtMs"]<=done["board"][0]["at"]<=done["board"][-1]["at"]<=done["observedAtMs"]
+    predecessor=json.loads(calls[1]["args"][-1].split("separately.\n")[-1])["predecessors"]
+    assert predecessor[0]["from"]=="first" and "stale label" in predecessor[0]["report"]
     assert [c["args"][c["args"].index("--model")+1] for c in calls] == ["fixture-b", "fixture-a"]
     combined = f.root / "data" / "worktrees" / owner["projectId"] / done["integrationWorktree"]
     for folder in ("src", "tests"):

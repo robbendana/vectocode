@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use sysinfo::System;
 use thiserror::Error;
 
+// Upper bound for explicitly configured concurrency. Defaults still follow RAM.
+pub const MAX_HEAVY_TASKS: u32 = 64;
+
 pub const PARITY_SCHEMA_RAW: &str = include_str!("../../../docs/PARITY-SCHEMA.json");
 
 #[derive(Debug, Error)]
@@ -66,10 +69,20 @@ pub struct SystemRamInfo {
 }
 
 pub fn detect_system_ram() -> SystemRamInfo {
-    let mut sys = System::new_all();
+    let mut sys = System::new();
     sys.refresh_memory();
-    let total_gb = sys.total_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
-    let avail_gb = sys.available_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
+    let mut total = sys.total_memory();
+    let mut available = sys.available_memory();
+    // A container can see more host memory than its workers may use.
+    if let Some(group) = sys.cgroup_limits()
+        && group.total_memory > 0
+        && group.total_memory < total
+    {
+        total = group.total_memory;
+        available = available.min(group.free_memory);
+    }
+    let total_gb = total as f64 / 1_073_741_824.0;
+    let avail_gb = available as f64 / 1_073_741_824.0;
     let cap = ram_gb_to_build_cap(total_gb);
     let cpus = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -79,6 +92,33 @@ pub fn detect_system_ram() -> SystemRamInfo {
         available_ram_gb: (avail_gb * 10.0).round() / 10.0,
         recommended_heavy_build_cap: cap,
         cpu_count: cpus,
+    }
+}
+
+impl SystemRamInfo {
+    /// Estimate *additional* parallel workers. This is advisory. A compiler,
+    /// a remote model client and a local model have different memory costs.
+    pub fn suggested_fleet_slots(&self, busy: u32) -> Option<u32> {
+        let total = self.total_ram_gb;
+        let available = self.available_ram_gb;
+        if !total.is_finite()
+            || total <= 0.
+            || !available.is_finite()
+            || available < 0.
+            || self.cpu_count == 0
+        {
+            return None;
+        }
+        // Leave one CPU thread for the UI where possible. Allow a worker per
+        // 6 GiB installed, with 2 GiB free per new worker after OS headroom.
+        let cpu = self
+            .cpu_count
+            .saturating_sub(1)
+            .clamp(1, MAX_HEAVY_TASKS as usize) as u32;
+        let installed = ((total / 6.).floor() as u32).max(1);
+        let reserve = (total / 4.).min(2.);
+        let memory = ((available.min(total) - reserve).max(0.) / 2.).floor() as u32;
+        Some(cpu.min(installed).saturating_sub(busy).min(memory))
     }
 }
 
@@ -626,12 +666,12 @@ pub fn validate_settings_patch(patch: &Value) -> SettingsResult<()> {
     {
         let Some(n) = cap.as_i64() else {
             return Err(SettingsError::Invalid(
-                "Heavy builds at once must be a number between 1 and 16.".into(),
+                "Heavy builds at once must be a number between 1 and 64.".into(),
             ));
         };
-        if !(1..=16).contains(&n) {
+        if !(1..=i64::from(MAX_HEAVY_TASKS)).contains(&n) {
             return Err(SettingsError::Invalid(
-                "Heavy builds at once must be between 1 and 16.".into(),
+                "Heavy builds at once must be between 1 and 64.".into(),
             ));
         }
     }
@@ -899,5 +939,31 @@ mod tests {
         assert_eq!(ram_gb_to_build_cap(128.0), 8);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod fleet_capacity_tests {
+    use super::*;
+
+    #[test]
+    fn worker_estimate_reserves_resources_and_never_invents_missing_capacity() {
+        let estimate = |cpu, total, available, busy| {
+            SystemRamInfo {
+                total_ram_gb: total,
+                available_ram_gb: available,
+                recommended_heavy_build_cap: 4,
+                cpu_count: cpu,
+            }
+            .suggested_fleet_slots(busy)
+        };
+        assert_eq!(estimate(8, 16., 11., 0), Some(2));
+        assert_eq!(estimate(8, 16., 11., 1), Some(1));
+        assert_eq!(estimate(8, 16., 11., 9), Some(0));
+        assert_eq!(estimate(2, 128., 50., 0), Some(1));
+        assert_eq!(estimate(16, 128., 6., 0), Some(2));
+        assert_eq!(estimate(16, 128., 1., 0), Some(0));
+        assert_eq!(estimate(80, 512., 230., 0), Some(64));
+        assert_eq!(estimate(80, 0., 0., 0), None);
     }
 }

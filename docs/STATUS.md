@@ -1,5 +1,7 @@
 # VectoCode Status Tracker
 
+The early counts below describe the previous command set. See [the current 15 commands and work modes](WORK-MODES.md#the-command-menu) for the desktop preview.
+
 ## Phase 1 — Core Workbench (Done)
 | Area | Owner | Status | Notes |
 | :--- | :--- | :--- | :--- |

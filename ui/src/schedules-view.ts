@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { esc, icon, $ } from "./dom";
 import { state, on, emit, toast, activeProject, inProject, missingWorktree } from "./state";
 import { get, post, patch, del, q, ApiError } from "./api";
@@ -313,7 +314,7 @@ export function renderSchedules(page: HTMLElement): void {
         <div class="sched-builder" data-testid="schedule-builder">
           <div class="form-grid">
             <div class="field-grp full"><label class="field-lbl" for="sch-name">Routine name</label><input class="field" id="sch-name" placeholder="Morning project briefing" aria-label="Schedule name" value="${esc(draft.name)}"></div>
-            <div class="field-grp full"><label class="field-lbl" for="sch-prompt">What should VectoCode do?</label><textarea class="field" id="sch-prompt" rows="3" placeholder="Describe the check or summary you want..." aria-label="Task" style="font-family:var(--font);font-size:13px">${esc(draft.prompt)}</textarea></div>
+            <div class="field-grp full">${spokenField("What should VectoCode do?", `<textarea class="field" id="sch-prompt" rows="3" placeholder="Describe the check or summary you want..." aria-label="Task" style="font-family:var(--font);font-size:13px">${esc(draft.prompt)}</textarea>`, { id: "sch-prompt" })}</div>
           </div>
 
           <div class="field-grp">

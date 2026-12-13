@@ -219,6 +219,8 @@ async fn run(
         state.clone(),
         thread_id.to_owned(),
         PostRunReq {
+            goal_id: None,
+            director: None,
             documents: vec![],
             reply_to: None,
             media_frames: None,

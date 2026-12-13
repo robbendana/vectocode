@@ -76,6 +76,24 @@ export function renderProjectChecks(kind:Kind){
   open(kind,pid,pid===state.projectId?state.worktree:"main");
 }
 
+export async function checkCurrentProject(kind:Kind):Promise<boolean>{
+  if(!state.projectId || state.demo || view?.busy){
+    toast("Choose an available project and let running checks finish first.",true);
+    return false;
+  }
+  const {projectId,worktree,threadId}=state;
+  state.view=kind;
+  document.body.classList.remove("m-sb","m-rp");
+  emit("outputs-exit-big","nav");
+  const target=view;
+  if(!target||!shown(target)||target.pid!==projectId||target.wt!==worktree||target.kind!==kind||threadId!==state.threadId){
+    toast("Check the selected project before starting.",true);
+    return false;
+  }
+  await run(target);
+  return target.pane==="report";
+}
+
 async function run(s:CheckState,form?:HTMLFormElement){
   if(!shown(s)||!current(s)||s.busy||state.demo)return;
   const data=form?new FormData(form):null;

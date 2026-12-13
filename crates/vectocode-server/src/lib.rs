@@ -772,6 +772,7 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
 
 async fn system_info_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     let ram = detect_system_ram();
+    let busy = state.limiter.active_count();
     let resolved = state.settings.resolve(None, None);
     let cap = resolved.effective["ramHeavyBuildCap"]
         .as_u64()
@@ -782,7 +783,8 @@ async fn system_info_handler(State(state): State<Arc<AppState>>) -> Json<Value> 
         "totalRamGb": ram.total_ram_gb,
         "availableRamGb": ram.available_ram_gb,
         "ramHeavyBuildCap": cap,
-        "activeHeavyBuilds": state.limiter.active_count(),
+        "activeHeavyBuilds": busy,
+        "recommendedFleetSlots": ram.suggested_fleet_slots(busy),
         "cpuCount": ram.cpu_count
     }))
 }
@@ -1812,6 +1814,7 @@ async fn post_thread_message(
         || req.media_frames.is_some()
         || req.media_approval.is_some()
         || req.reply_to.is_some()
+        || req.director.is_some()
         || req.independent_review
         || req.require_plan_approval
         || req.handoff.is_some()
@@ -1993,6 +1996,8 @@ async fn post_thread_message(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PostRunReq {
+    goal_id: Option<String>,
+    director: Option<vectocode_core::orchestrator::DirectorApproval>,
     #[serde(default)]
     documents: Vec<documents::Document>,
     reply_to: Option<reply::Source>,
@@ -2073,6 +2078,24 @@ async fn run_in_thread(
             "Send documents separately from images or a handoff.",
         ));
     }
+    if req.director.is_some()
+        && (req.gear.as_deref() != Some("Orchestrator")
+            || req.handoff.is_some()
+            || req.routing.is_some()
+            || req.require_plan_approval
+            || req.media_frames.is_some()
+            || req.media_approval.is_some()
+            || req.reply_to.is_some()
+            || !req.documents.is_empty()
+            || !req.mentions.is_empty()
+            || req.model.is_none()
+            || req.provider.is_none())
+    {
+        return Err(ApiError::bad_request(
+            "director_scope",
+            "Send the Director task separately, with the approved lead and no attachments.",
+        ));
+    }
     let frames = frame_input::prepare(&state, &thread, &mut req).await?;
     let content = req.content.trim();
     if content.is_empty() {
@@ -2098,7 +2121,7 @@ async fn run_in_thread(
         "VectoHive" => {
             return Err(ApiError::bad_request(
                 "team_approval_required",
-                "Review and approve the Fleet assignments before starting a team. For one model, choose Spark or Conduct.",
+                "Review and approve the Fleet assignments before starting a team. For one model, choose Spark.",
             ));
         }
         _ => {
@@ -2244,6 +2267,21 @@ async fn run_in_thread(
     let user_msg_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let now = now_ms();
     let mut user_meta = json!({ "mentions": req.mentions, "handoffSourceId": handoff.as_ref().map(|prior| &prior.source_id) });
+    if let Some(id) = req.goal_id {
+        if req.reply_to.is_some()
+            || frames.is_some()
+            || !req.documents.is_empty()
+            || handoff.is_some()
+            || routing.is_some()
+            || !req.mentions.is_empty()
+        {
+            return Err(ApiError::bad_request(
+                "goal_scope",
+                "Send a goal on its own.",
+            ));
+        }
+        user_meta["goalId"] = json!(id);
+    }
     if let Some(images) = &frames {
         user_meta["mediaFrames"] = images.metadata();
     }
@@ -2283,6 +2321,7 @@ async fn run_in_thread(
         spawn_thread_run
     };
     let params = ThreadRunParams {
+        director: req.director,
         db: state.db.clone(),
         settings: state.settings.clone(),
         vault: state.vault.clone(),
@@ -2798,6 +2837,7 @@ async fn get_commands(
     let mut cmds = list_commands(&state.db.data_dir, root.as_deref());
     plugins::append_commands(&state.db, &normalize_project_id(pid), &mut cmds)
         .map_err(plugin_error)?;
+    cmds.retain(|c| c.source != "compat");
     Ok(Json(json!({ "commands": cmds })))
 }
 
@@ -2848,6 +2888,17 @@ async fn post_execute_command(
     )
     .await
     .map_err(|e| ApiError::bad_request("command_error", e))?;
+    if result.kind == "pause_goal"
+        && let (Some(tid), Some(id)) = (req.thread_id.as_deref(), result.data["runId"].as_str())
+    {
+        vectocode_core::orchestrator::cancel_thread_run(
+            &state.db,
+            &state.run_registry,
+            &state.events_tx,
+            tid,
+            id,
+        )?;
+    }
     if result.kind == "schedule_paused"
         && let Some(id) = result.data["id"].as_str()
     {

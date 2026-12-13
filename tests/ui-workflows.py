@@ -303,7 +303,7 @@ class Workbench(unittest.TestCase):
         expect(p.locator("#sec-providers")).to_contain_text("Endpoint unavailable")
         self.action("sec-jump",'[data-sec="parity"]').click()
         expect(p.locator("#parity-box")).to_contain_text("50 of 50")
-        expect(p.locator("#parity-box")).to_contain_text("36 of 36")
+        expect(p.locator("#parity-box")).to_contain_text("15 of 15")
         self.action("sec-jump",'[data-sec="shield"]').click()
         expect(p.locator("#sec-shield")).to_contain_text("providers may ignore other rules")
         p.locator("#sec-shield .scope-fold summary").click()
@@ -1600,6 +1600,129 @@ class Workbench(unittest.TestCase):
         self.page.wait_for_function("trackStops === 1")
         self.assertFalse(self.voice_status["config"]["duplex"])
         self.assertEqual([1, 0, 0], self.page.evaluate("[voiceSocket.readyState, grants.length, recStarts]"))
+
+    def test_team_goal_mic_uses_local_audio_and_preserves_edits(self):
+        requests = []
+        p = self.page
+        self.simulated_audio()
+        self.command_fixture(requests, voice_config=dict(localWhisperReady=True, localVoiceSource="built_in"))
+        p.locator("#gear-btn").click()
+        self.action("pick-gear", '[data-id="VectoHive"]').click()
+        goal = p.locator("#fleet-goal")
+        mic = p.locator(".spoken-field:has(#fleet-goal) .field-mic")
+        expect(mic).to_have_accessible_name("Dictate · Team goal")
+
+        def record():
+            mic.click()
+            p.wait_for_function("grants.length===1")
+            p.evaluate("grants.shift()()")
+            expect(mic).to_have_accessible_name("Finish dictation")
+            p.evaluate("feedAudio(4800)")
+            with p.expect_request("**/voice/transcribe?engine=whisper") as request:
+                mic.click()
+            self.assertTrue(request.value.post_data_json["localOnly"])
+            expect(mic).to_have_attribute("aria-busy", "true")
+
+        goal.fill("Fix signup.")
+        record()
+        self.pending_audio.pop().fulfill(json={"text":"Test phones."})
+        expect(goal).to_have_value("Fix signup. Test phones.")
+        expect(mic).to_have_accessible_name("Dictate · Team goal")
+        record()
+        goal.fill("Only tablets.")
+        with p.expect_response("**/voice/transcribe?engine=whisper"):
+            self.pending_audio.pop().fulfill(json={"text":"Old transcript"})
+        expect(goal).to_have_value("Only tablets.")
+        expect(mic).to_have_accessible_name("Dictate · Team goal")
+        record()
+        self.choose("second")
+        with p.expect_response("**/voice/transcribe?engine=whisper"):
+            self.pending_audio.pop().fulfill(json={"text":"Never here"})
+        expect(self.prompt).to_have_value("")
+        self.assertFalse(any(path.endswith("/runs") or "/fleet/" in path for path,_ in requests))
+
+    def test_schedule_field_dictates_without_saving(self):
+        requests = []
+        p = self.page
+        self.command_fixture(requests,voice_config=dict(provider="openai_realtime", localOnlyDictation=False))
+        self.prompt.fill("/loop")
+        self.action("send").click()
+        expect(p.locator("#loop-int")).to_be_visible()
+        if not p.locator("#sch-prompt").is_visible():
+            self.action("sch-new").click()
+        field = p.locator("#sch-prompt")
+        mic = p.locator(".spoken-field:has(#sch-prompt) .field-mic")
+        field.fill("Review changes.")
+        mic.click()
+        p.wait_for_function("recStarts===1")
+        p.evaluate("lastRec.onresult({resultIndex:0, results:[Object.assign([{transcript:'Summarize failures.'}],{isFinal:true})]})")
+        expect(field).to_have_value("Review changes. Summarize failures.")
+        mic.click()
+        self.assertTrue(p.evaluate("lastRec.stopped"))
+        self.assertFalse(any(path.startswith("/api/schedules") for path,_ in requests))
+
+    def test_private_field_never_calls_online_recognition(self):
+        p = self.page
+        self.mute_devices()
+        self.simulated_audio()
+        pending=[]
+        posts=self.settings_fixture({
+            "/api/passwords/status":dict(unlocked=True,count=0),
+            "/api/passwords":dict(entries=[]),
+            "/api/voice/status":dict(config=dict(provider="openai_realtime",localOnlyDictation=False,
+                localVoiceSource="built_in",localWhisperReady=True),state=dict(active=False)),
+            "/api/voice/transcribe":lambda route: pending.append(route),
+        })
+        self.settings_open("vault")
+        self.action("vp-import-open").click()
+        mic=p.locator(".spoken-field:has(#vp-csv-text) .field-mic")
+        expect(mic).to_have_accessible_name("Dictate locally · CSV logins")
+        mic.click()
+        p.wait_for_function("grants.length===1")
+        p.evaluate("grants.shift()()")
+        expect(mic).to_have_attribute("aria-pressed","true")
+        p.evaluate("feedAudio(4800)")
+        with p.expect_request("**/voice/transcribe?engine=whisper") as request:
+            mic.click()
+        self.assertTrue(request.value.post_data_json["localOnly"])
+        self.assertEqual(p.evaluate("recStarts"),0)
+        self.action("vp-import-cancel").click()
+        with p.expect_response("**/voice/transcribe?engine=whisper"):
+            pending.pop().fulfill(json={"text":"A discarded note"})
+        self.action("vp-import-open").click()
+        expect(p.locator("#vp-csv-text")).to_have_value("")
+        self.assertFalse(any(path.startswith("/api/passwords") for path,_ in posts))
+
+    def test_team_goal_model_proposal_and_message_menu(self):
+        p = self.page
+        _, calls, posts, routes = self.fleet_fixture()
+        def answer(t, key, value):
+            return dict(id=key, threadId=t, role="assistant", kind="chat", content=value)
+        proposal="[Team goal](vectocode://fleet)\n\nFix signup on phones. Test keyboard access."
+        routes["/api/threads/a/messages"] = dict(messages=[answer("a","prior","Review the header."),answer("a","goal",proposal)])
+        routes["/api/threads/b/messages"] = dict(messages=[dict(id="user",threadId="b",role="user",kind="chat",content=proposal)])
+        self.choose("a")
+        goal = p.locator("#fleet-goal")
+        p.locator("#gear-btn").click()
+        self.action("pick-gear",'[data-id="VectoHive"]').click()
+        expect(goal).to_have_value("Fix signup on phones. Test keyboard access.")
+        goal.fill("Keep this goal.")
+        self.prompt.fill("Separate chat draft")
+        self.action("thread-navigate",'[data-target="fleet"]').click()
+        expect(p.locator(".overlay-bg")).to_contain_text("Replace the team goal?")
+        p.locator("[data-no]").click()
+        expect(goal).to_have_value("Keep this goal.")
+        p.locator('[data-message="prior"] [data-act="message-more"]').click()
+        self.action("message-goal").click()
+        p.locator("[data-yes]").click()
+        expect(goal).to_have_value("Review the header.")
+        expect(self.prompt).to_have_value("Separate chat draft")
+        self.choose("b")
+        p.locator("#gear-btn").click()
+        self.action("pick-gear",'[data-id="VectoHive"]').click()
+        expect(goal).to_have_value("")
+        self.assertFalse(calls)
+        self.assertFalse(any(path.endswith("/runs") or "/fleet/" in path for path,_ in posts))
 
     def test_dictation_pcm_checks_length_field_and_valid_result(self):
         requests = []
@@ -2936,7 +3059,7 @@ class Workbench(unittest.TestCase):
         p.locator("#voice-in").fill("Fleet with independent review, tell task Release verification to run the solver suite.")
         p.locator("#voice-in").press("Enter")
         panel=p.get_by_test_id("voice-plan")
-        for label in ("VectoSpark","VectoConduct","Follow my plan","Adapt as needed","VectoFleet",
+        for label in ("VectoSpark","VectoDirector","Follow my plan","Adapt as needed","VectoFleet",
                       "Independent review requested","Plan only","Careful","Full Auto","Balanced"):
             expect(panel).to_contain_text(label)
         self.assertFalse(any("/fleet" in path for path,_ in posts))
@@ -3245,6 +3368,8 @@ class Workbench(unittest.TestCase):
         expect(p.locator("#shield-btn")).to_have_attribute("data-shield", "Balanced")
         self.prompt.fill("Inspect recovery and retry")
         self.action("send").click()
+        expect(self.action("fleet-start")).to_be_enabled()
+        self.action("fleet-customize").click()
         expect(p.locator(".fleet-map .fleet-node")).to_have_count(2)
         expect(p.locator(".fleet-counter")).to_have_text("2")
         expect(p.locator(".fleet-map svg g")).to_have_count(1)
@@ -3252,7 +3377,7 @@ class Workbench(unittest.TestCase):
         expect(p.locator(".fleet-disclosure")).to_contain_text("Uncommitted edits")
         expect(self.prompt).to_have_value("Inspect recovery and retry")
         self.assertEqual(1, len(calls))
-        expect(self.action("fleet-start")).to_be_disabled()
+        expect(self.action("fleet-start")).to_be_enabled()
         self.action("fleet-member",'[data-id="two"]').click()
         self.action("fleet-member",'[data-id="three"]').click()
         expect(p.locator(".fleet-task")).to_contain_text("second interruption")
@@ -3296,11 +3421,13 @@ class Workbench(unittest.TestCase):
         self.action("pick-gear",'[data-id="VectoHive"]').click()
         self.prompt.fill("Inspect retry")
         self.action("send").click()
-        expect(self.action("fleet-recheck")).to_be_enabled()
+        expect(self.action("fleet-start")).to_be_enabled()
         self.assertEqual("created", calls[0]["threadId"])
         self.assertEqual(1, len([path for path,_ in posts if path=="/api/threads"]))
         engine["reviewVersion"] = "hidden-policy-change"
-        self.action("fleet-recheck").click()
+        self.action("fleet-start").click()
+        self.assertFalse(any(path.endswith("/start") for path,_ in posts))
+        self.action("fleet-customize").click()
         expect(p.locator(".vc-work-error")).to_contain_text("routing or checkout changed")
         expect(self.action("fleet-start")).to_be_disabled()
         self.action("fleet-recheck").click()
@@ -3339,10 +3466,12 @@ class Workbench(unittest.TestCase):
         p.locator("#gear-btn").click()
         self.action("pick-gear",'[data-id="VectoHive"]').click()
         p.locator("#fleet-goal").fill("Review the full plan")
+        p.locator("#fleet-setup summary").first.click()
         p.locator("#fleet-local").check()
         p.locator("#fleet-slots").fill("4")
         p.locator("#fleet-slots").press("Tab")
         self.action("fleet-preview").click()
+        self.action("fleet-customize").click()
         expect(p.locator(".fleet-node")).to_have_count(8)
         expect(p.locator(".fleet-counter")).to_have_count(7)
         expect(p.locator(".fleet-status")).to_contain_text("15 agents")
@@ -3363,7 +3492,7 @@ class Workbench(unittest.TestCase):
         self.assertTrue(p.locator(".vc-work-page").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
         self.assertFalse(any(path.endswith("/start") for path,_ in posts))
 
-    def test_conduct_approval_and_revision_checks(self):
+    def test_director_approval_and_revision_checks(self):
         import time
         p = self.page
         run = dict(id="path",threadId="a",gear="VectoFlow",status="running",workerEvents=[],toolEvents=[],outputText="")
@@ -3454,10 +3583,13 @@ class Workbench(unittest.TestCase):
         p.get_by_test_id("language-toggle").click()
         p.locator("#gear-btn").click()
         self.action("pick-gear",'[data-id="VectoHive"]').click()
+        p.locator("#fleet-setup summary").first.click()
         p.locator("#mode-review").check()
         p.locator("#fleet-goal").fill("Comprueba la recuperación")
-        expect(self.action("fleet-preview")).to_contain_text("Revisar tareas")
+        expect(self.action("fleet-preview")).to_contain_text("Revisar equipo")
         self.action("fleet-preview").click()
+        expect(p.locator(".fleet-brief")).to_contain_text("Los cambios sin confirmar")
+        self.action("fleet-customize").click()
         expect(self.action("fleet-recheck")).to_contain_text("Volver a comprobar")
         expect(p.locator(".fleet-disclosure")).to_contain_text("Los cambios sin confirmar")
         expect(p.locator(".fleet-status")).to_contain_text("3 agentes")

@@ -65,6 +65,12 @@ Changes uses only the selected checkout. Outputs and decisions follow the curren
 
 **Mini controller.** When navigating away, retain the live session and its original target. `#voice-bubble.on` or `#voice-dock.on.collapsed` occupies its own row, at most 430 wide, normally 60 high, above the composer or beside the open dialog. The smaller V, original chat name, elapsed time and control cluster must fit. Only deliberate dragging moves it into a floating position. Returning restores the original conversation.
 
+### Dictation feedback
+
+The approved [Team goal example](assets/readme/mic-listening.png) applies to chat, replies, feedback and long editable fields. Put one microphone inside the editor with space reserved for writing. Keep Start and Stop in the same place. Show listening only after capture starts. A visible stop control, elapsed time and one workspace signal identify the active field. Drive the waveform from audio or recognition events. Keep a steady indicator with reduced motion. During transcription show progress and preserve the draft. A late result belongs only to its original editor.
+
+The microphone stop sound is **off by default**. Respect the choice in Settings → Voice across reloads. Microphone feedback must remain understandable in silence, in both appearances and in the smallest tile. Keep live-call controls distinct from field dictation. See [the regression tests](../tests/mic-feedback.py).
+
 ## Interaction and regression checks
 
 - Use `icon()` and the shared stroke vocabulary in `dom.ts`. Typical glyph size is 16–18 in a 28–34 desktop target. Enlarge touch targets to about 44. Use a waveform for voice, a chart for provider usage and a speech bubble for comments. Bind an explicit accessible name and tooltip to an icon-only action. Keep text for consequential decisions such as approve, publish and discard.

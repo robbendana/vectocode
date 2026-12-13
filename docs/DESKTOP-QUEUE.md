@@ -1,6 +1,6 @@
 # Desktop continuity queue
 
-**Pre-100 desktop scope** — Include [D01–D30 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate. For D21–D24 see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery). D25 applies the [Platinum UI checks](PLATINUM-UI.md#component-review) before shipping any new control. D26 covers the [conversation timeline](THREAD-DISPLAY.md#conversation-timeline). The reopened work ends at D30.
+**Pre-100 desktop scope** — Include [D01–D36 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate. For D21–D24 see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery). D25 applies the [Platinum UI checks](PLATINUM-UI.md#component-review) before shipping any new control. D26 covers the [conversation timeline](THREAD-DISPLAY.md#conversation-timeline). The desktop pass ends at D36.
 
 ## Reopened desktop milestone
 
@@ -12,6 +12,9 @@ Use [the guide](DESKTOP-REVIEWS.md) and [dated results](DESKTOP-VERIFICATION.md)
 - **D28** VectoCheck. Keep the local verifier and optional built-in tool policy independent of model calls.
 - **D29** Flat selections throughout the workbench. Check both the selected element and its parent. Keep the smallest window usable. Numbered review pins retain a [dark surface and two-tone edge](DESKTOP-VERIFICATION.md#review-pins-and-high-density-displays--december-13-2026-utc) across accents.
 - **D30** Fix in chat from either workspace. Retain the draft. Reject stale, ambiguous, repeated and mismatched targets.
+- **D31–D33** [Three work modes, goals, commands and team capacity](WORK-MODES.md). Preserve approved helpers, separate copies and revision checks.
+- **D34–D35** Measure contrast and test active microphones in the full app. Keep speech drafts editable and the stop tone opt-in.
+- **D36** Keep [the product tour](../README.md), development installer and evidence aligned with the tested source.
 
 Defer additional visual themes and VectoSpec integration. Neither belongs to this milestone.
 
@@ -35,9 +38,9 @@ The [field guide](DESKTOP-FIELD-GUIDE.md) describes what is implemented. See [Li
 
 | ID | State | Requirement | Check before closing |
 | --- | --- | --- | --- |
-| M01 | Active | VectoSpark handles direct work. VectoConduct coordinates one goal. VectoFleet coordinates independent assignments. | Preserve saved routes and older sessions. Keep Careful, Balanced, Full Auto and Plan only separate. |
-| M02 | Active | Conductor can follow an approved plan or adapt within the agreed scope. Path means hold the plan before editing. | Test initial planning, explicit approval, plan changes and cancellation. Verify no edits before acceptance. |
-| M03 | Proposed | Choose a narrow read-only helper for one question. Ask before moving to separate writers. | A helper cannot silently launch a team or independently review its own advice. |
+| M01 | Active | VectoSpark handles direct work. VectoDirector coordinates one goal. VectoFleet coordinates independent assignments. | Preserve saved routes and older sessions. Keep Careful, Balanced, Full Auto and Plan only separate. |
+| M02 | Active | Director can follow an approved plan or adapt within the agreed scope. Path means hold the plan before editing. | Test initial planning, explicit approval, plan changes and cancellation. Verify no edits before acceptance. |
+| M03 | Active | Let the Director lead ask one or several approved helpers for evidence. The lead owns the edit. | Verify scope, model identity, duplicate questions, usage limits, rejection and single-writer behavior. |
 
 ## Verification
 

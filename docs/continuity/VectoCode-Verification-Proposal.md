@@ -2,7 +2,7 @@
 
 12 December 2026 · Isolated workbench, local fixtures
 
-**Use “Independent review” for the optional extra model call in VectoSpark, VectoConduct and VectoFleet.** Keep it off by default. Show “Ask for a second opinion” as the button and “Reviewed by [provider] · [model]” only after receiving a real answer. The check list stays visible in every mode.
+**Use “Independent review” for the optional extra model call in VectoSpark, VectoDirector and VectoFleet.** Keep it off by default. Show “Ask for a second opinion” as the button and “Reviewed by [provider] · [model]” only after receiving a real answer. The check list stays visible in every mode.
 
 ## What the labels mean
 

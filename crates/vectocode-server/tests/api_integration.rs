@@ -608,7 +608,7 @@ async fn full_api_contract_end_to_end() {
         .await
         .unwrap();
     assert_eq!(schema["settings"].as_array().unwrap().len(), 50);
-    assert_eq!(schema["slashCommands"].as_array().unwrap().len(), 36);
+    assert_eq!(schema["slashCommands"].as_array().unwrap().len(), 15);
 
     let bad_zero = client
         .put(format!("{base}/api/settings/global"))
@@ -842,7 +842,7 @@ async fn full_api_contract_end_to_end() {
         .json()
         .await
         .unwrap();
-    assert!(cmds["commands"].as_array().unwrap().len() >= 36);
+    assert!(cmds["commands"].as_array().unwrap().len() >= 15);
 
     let exec_custom: Value = client
         .post(format!("{base}/api/commands/execute"))

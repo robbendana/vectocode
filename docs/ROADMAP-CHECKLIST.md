@@ -38,6 +38,12 @@ Mapping every requirement from `private/START-HERE.md`, `private/vectocode-slash
 | D28 | [VectoCheck](DESKTOP-REVIEWS.md#vectocheck) for project rules, checks after edits and an opt-in built-in tool guard. | Confirm allow, ask and block offline. Do not weaken permissions or treat a rule proof as evidence of enforcement. |
 | D29 | [Flat selection cues](PLATINUM-UI.md#component-review) and subtle edge fades for scrolled text. | Use the chosen accent, one cue per selection and separate focus. Keep [image pins](PLATINUM-UI.md#approved-feedback-interactions) dark regardless of accent. Test dark, light, enlarged text, half and quarter windows, including the weekly period labels. |
 | D30 | [Fix in chat](DESKTOP-REVIEWS.md#first-run) from Code Review and Security. | Route open items to the exact original local chat. Reject busy, changed, repeated or unmatched requests. Verify the fix separately. |
+| D31 | [VectoSpark, VectoDirector and VectoFleet](WORK-MODES.md). | Direct work stays in one chat. A lead can consult approved read-only helpers and retain the edit. A team works on separate copies. Test changes to models, permissions and the destination before launch. |
+| D32 | [Fifteen commands](WORK-MODES.md#the-command-menu) and `/goal` in every mode. | Exercise actual outcomes in each mode, old aliases, pause, edit, resume, clear, successful checks, test failure, changed evidence and lack of progress. Require permission before running scripts. |
+| D33 | One goal and a short team review. Show real handoffs, progress, time and blockers. | Choose custom limits only when needed. Show available capacity and queued work. Inspect 20, 30, 40 and 64 assignments and run 40 local stand-ins concurrently. Check keyboard and reduced motion. |
+| D34 | Contrast and layout across saved colors, light, dark, narrow and enlarged views. | Check normal text and placeholders at 4.5 to 1 and meaningful graphics at 3 to 1. Check selected controls and parents. Combine source lint with rendered Impeccable and independent review. |
+| D35 | [Dictation across the workbench](DESKTOP-FIELD-GUIDE.md#dictation) with one consistent recording indicator. | Place the mic inside the editor. Show listening only after permission. Guard draft, destination and transcription. Verify mute, reduced motion, failed and late grants, and the optional stop tone. The approved default is silent. |
+| D36 | [GitHub product tour](../README.md), signup example, installer status and a reproducible handoff. | Check links, real app captures, diagrams, working example and packaged Linux assets. Compare installed UI and executables with the tested build. List remaining hardware and account checks. |
 
 **Stop point** — Leave phone work parked and stop before the 100-improvement pass. Keep proposed controls distinct from supported features. Every continuation should record tested scope, failures and remaining work in the verification record.
 
@@ -47,7 +53,7 @@ Mapping every requirement from `private/START-HERE.md`, `private/vectocode-slash
 - [x] 5-tab Right Inspector (`Work`, `Files`, `Changes`, `Context`, `Outputs`) + `30px` expandable bottom `Terminal` (`@xterm/xterm` -> ConPTY `portable-pty` WS)
 - [x] 5-tier layered Settings (`managed > cli > local > project > global > default`), 50/50 schema parity (`docs/PARITY-SCHEMA.json`), `.worktreeinclude`, shared cache junctions/copies, 10 lifecycle hooks + `disableAllHooks`
 - [x] OS Keychain Vault + isolated test encrypted fallback + dynamic `SecretMasker` scrubbing logs/diffs/terminal/streams
-- [x] All 36 slash commands + aliases + custom `.vectocode/commands/*.md` + `!cmd` + `@file` gitignore + `?` shortcuts + mid-run steering + real `/autocompact`
+- [x] 15 current slash commands + compatible older names + custom `.vectocode/commands/*.md` + `!cmd` + `@file` gitignore + `?` shortcuts + mid-run steering + real `/autocompact`
 - [x] Live 3-plan Quota Meter (`Claude`, `Antigravity`, `Codex`) + RAM-scaled `ramHeavyBuildCap` + local OpenAI-compat probe + SSRF guard
 - [x] Automated parity (`tests/parity-check.mjs`) + headless Edge CDP visual QA (`tests/visual-check.mjs`)
 

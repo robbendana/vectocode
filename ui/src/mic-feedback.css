@@ -1,0 +1,40 @@
+.mic-strip {
+  display:flex; gap:12px; align-items:center; min-width:0;
+  font:500 13px/1.4 var(--font); color:var(--text); pointer-events:none; user-select:none;
+}
+.mic-caption { display:inline-flex; gap:8px; align-items:center; flex:none; }
+.mic-caption i {
+  width:7px; height:7px; border-radius:50%; background:var(--red);
+  box-shadow:0 0 0 calc(5px * var(--signal,0)) color-mix(in srgb,var(--red) 18%, transparent);
+}
+.mic-strip > canvas { display:block; width:0; flex:1; min-width:0; height:30px; color:var(--vc-accent-ink); }
+.mic-strip time { font:500 12px/1.4 var(--mono); color:var(--text-2); font-variant-numeric:tabular-nums; }
+.mic-edge {
+  --strength:.45; position:fixed; z-index:2147483646; inset:0 0 auto; height:3px;
+  color:var(--vc-accent-ink); pointer-events:none; opacity:var(--strength);
+  background:linear-gradient(90deg,transparent,currentColor 34%,currentColor 66%,transparent);
+}
+.mic-strip.mic-floating {
+  position:fixed; z-index:2147483646; inset:auto auto 16px 50%; transform:translateX(-50%);
+  background:var(--elevated); width:min(340px,calc(100vw - 32px)); border-radius:12px;
+  border:1px solid var(--line-2); padding:6px 14px; box-shadow:0 4px 20px #0002;
+}
+@media (forced-colors:active) { .mic-caption i,.mic-edge { background:Highlight; } }
+#dictation-state:has(.mic-strip) { padding:0 2px; }
+#composer #dictate-btn.live {
+  display:grid; place-items:center; color:var(--red); background:transparent; border-color:transparent;
+}
+#composer #dictate-btn.live svg { display:none; }
+#composer #dictate-btn.live::before {
+  content:""; width:11px; height:11px; border-radius:3px; background:currentColor;
+  outline:1.5px solid currentColor; outline-offset:6px;
+}
+
+.voice-phase > .mic-strip { width:clamp(60px, 22%, 112px); }
+.voice-phase .mic-strip > canvas { height:20px; }
+.voice-phase .mic-strip :is(.mic-caption,time), .voice-mini > .mic-strip { display:none; }
+.voice-phase:has(.mic-strip) > i { background:var(--red); }
+.voice-mini:has(.mic-strip) [data-act="voice-mute-mic"] svg { color:var(--red); }
+.mic-slot:empty { display:none; }
+.mic-slot > .mic-strip { padding:0 5px; }
+#sv-devices > .mic-strip { max-width:460px; padding:6px 0; }

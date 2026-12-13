@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { esc, icon, $ } from "./dom";
 import { state, emit, on, toast } from "./state";
 import { get, post, put, del, q, tryGet, ApiError } from "./api";
@@ -305,7 +306,7 @@ function mcpHtml(): string {
       }).join("") : `<div class="s" style="padding:2px 0">${sc === "global" ? "No extra tools added yet. Click + Add on any popular tool above, or turn on built-in browser tools in Settings -> Connectors." : "No project-only tools added yet."}</div>`}</div>
       <details class="adv-fold" data-mcp-fold="${sc}" ${mcpFoldOpen[sc] ? "open" : ""}><summary>Advanced: edit raw config (JSON)</summary>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
-          <textarea class="field" rows="6" id="mcp-${sc}" aria-label="${sc} MCP servers" ${dis ? "disabled" : ""}>${esc(mcpDrafts[sc] ?? JSON.stringify(servers, null, 2))}</textarea>
+          ${spokenField(`${sc} MCP`, `<textarea class="field" rows="6" id="mcp-${sc}" aria-label="${sc} MCP servers" ${dis ? "disabled" : ""}>${esc(mcpDrafts[sc] ?? JSON.stringify(servers, null, 2))}</textarea>`, { local: true })}
           <div class="btn-row"><button class="btn-sec btn-sm" data-act="mcp-save" data-scope="${sc}" ${dis ? "disabled" : ""}>Save ${sc} JSON</button></div>
         </div>
       </details>
@@ -361,8 +362,7 @@ function skillsHtml(): string {
             <input class="field" id="skill-new-desc" placeholder="e.g. Draft a friendly weekly progress update in plain English" value="${esc(skillDraft.desc)}" style="width:100%">
           </div>
           <div class="full">
-            <label class="s" for="skill-new-body" style="display:block;margin-bottom:4px">Instructions</label>
-            <textarea class="field" id="skill-new-body" rows="5" placeholder="Describe the steps, tone, or checklist your AI helper should follow..." style="font-family:var(--font);font-size:13px">${esc(skillDraft.body)}</textarea>
+            ${spokenField("Instructions", `<textarea class="field" id="skill-new-body" rows="5" placeholder="Describe the steps, tone, or checklist your AI helper should follow..." style="font-family:var(--font);font-size:13px">${esc(skillDraft.body)}</textarea>`, { id: "skill-new-body" })}
           </div>
         </div>
         <div class="btn-row" style="justify-content:flex-end">
@@ -430,12 +430,12 @@ function rulesHtml(): string {
     </div>
   </div>`;
 
-  const ruleRows = rules.map((r, i) => `<div class="hrow stack"><div class="txt"><div class="t mono">${esc(r.source)} ${scopeTag(r.scope)}</div></div><textarea class="field" rows="6" id="rule-${i}" aria-label="${esc(r.source)}">${esc(r.content)}</textarea><div class="btn-row"><button class="btn-sec btn-sm" data-act="rule-save" data-i="${i}">Save ${esc(r.source)}</button></div></div>`).join("");
+  const ruleRows = rules.map((r, i) => `<div class="hrow stack"><div class="txt"><div class="t mono">${esc(r.source)} ${scopeTag(r.scope)}</div></div>${spokenField(r.source, `<textarea class="field" rows="6" id="rule-${i}" aria-label="${esc(r.source)}">${esc(r.content)}</textarea>`, { local: true })}<div class="btn-row"><button class="btn-sec btn-sm" data-act="rule-save" data-i="${i}">Save ${esc(r.source)}</button></div></div>`).join("");
   return `<p class="view-lead">Set project conventions and shared instructions for your assistants.</p>
     ${starterChips}
     <div><div class="set-group-title">Rule files</div><div class="hline-card">${ruleRows || '<div class="hrow"><div class="txt"><div class="s">No rule files yet. Click any starter rule above to create one automatically.</div></div></div>'}</div></div>
     <div><div class="set-group-title">Shared project memory</div>
-    <div class="hline-card"><div class="hrow stack"><div class="txt"><div class="s">${state.projectId ? memoryReady ? "Notes saved for this project." : "Could not load project memory. Reopen Extensions to retry." : "Open a project folder to save project-specific memory notes."}</div></div><textarea class="field" rows="5" id="mem" aria-label="Project memory" ${memoryReady ? "" : "disabled"}>${esc(memory)}</textarea><div class="btn-row"><button class="btn-sec btn-sm" data-act="mem-save" ${memoryReady ? "" : "disabled"}>Save memory</button></div></div></div></div>`;
+    <div class="hline-card"><div class="hrow stack"><div class="txt"><div class="s">${state.projectId ? memoryReady ? "Notes saved for this project." : "Could not load project memory. Reopen Extensions to retry." : "Open a project folder to save project-specific memory notes."}</div></div>${spokenField("Project memory", `<textarea class="field" rows="5" id="mem" aria-label="Project memory" ${memoryReady ? "" : "disabled"}>${esc(memory)}</textarea>`, { local: true })}<div class="btn-row"><button class="btn-sec btn-sm" data-act="mem-save" ${memoryReady ? "" : "disabled"}>Save memory</button></div></div></div></div>`;
 }
 
 function syncExtDraftsFromDom(page: HTMLElement): void {

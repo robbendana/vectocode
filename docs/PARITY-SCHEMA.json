@@ -530,293 +530,158 @@
   ],
   "slashCommands": [
     {
-      "name": "/quick",
-      "aliases": ["/spark", "/vectospark"],
-      "category": "Execution Modes & Strategy",
-      "args": "",
-      "description": "Choose VectoSpark for a direct answer or edit",
-      "expectedBehavior": "Selects Spark and leaves the task as an unsent draft."
-    },
-    {
-      "name": "/flow",
-      "aliases": ["/path", "/vectoflow"],
-      "category": "Execution Modes & Strategy",
-      "args": "",
-      "description": "Choose VectoConduct to follow a plan",
-      "expectedBehavior": "Selects Follow my plan. The /path alias also requests a pause before execution in the composer."
-    },
-    {
-      "name": "/orchestrator",
-      "aliases": ["/orch", "/conduct", "/conductor", "/vectoconduct"],
-      "category": "Execution Modes & Strategy",
-      "args": "",
-      "description": "Choose VectoConduct to plan, build and adapt",
-      "expectedBehavior": "Selects Conduct for this chat. Sending a prompt starts the run."
-    },
-    {
-      "name": "/hive",
-      "aliases": ["/swarm", "/fleet", "/vectofleet"],
-      "category": "Execution Modes & Strategy",
-      "args": "[brief]",
-      "description": "Prepare VectoFleet assignments for review",
-      "expectedBehavior": "Selects Fleet. The legacy /hive and /swarm aliases also post a supplied team brief. No workers start."
-    },
-    {
-      "name": "/plan",
-      "aliases": [],
-      "category": "Execution Modes & Strategy",
-      "args": "[task]",
-      "description": "Select Plan only permissions and prepare a checklist",
-      "expectedBehavior": "Selects Plan only for this chat and saves a checklist on an open thread."
-    },
-    {
       "name": "/goal",
       "aliases": [],
-      "category": "Execution Modes & Strategy",
-      "args": "<objective>",
-      "description": "Prepare a goal checklist in VectoConduct",
-      "expectedBehavior": "Saves a goal checklist in Follow my plan mode and leaves the objective as a draft."
+      "category": "Start work",
+      "args": "[10h] outcome",
+      "description": "Work toward an outcome. Add a time limit for repeated checks.",
+      "expectedBehavior": "Starts a goal in the current chat. Timed runs need explicit review. With no arguments, shows progress."
     },
     {
-      "name": "/boost",
+      "name": "/spark",
       "aliases": [],
-      "category": "Execution Modes & Strategy",
-      "args": "[task]",
-      "description": "Request maximum effort in this chat",
-      "expectedBehavior": "Sets effort to max here. Any task stays as an unsent draft."
+      "category": "Start work",
+      "args": "task",
+      "description": "Send a task to one model.",
+      "expectedBehavior": "Selects Spark. The composer immediately submits a supplied task."
     },
     {
-      "name": "/grill",
-      "aliases": ["/grill-me"],
-      "category": "Execution Modes & Strategy",
-      "args": "[idea]",
-      "description": "Get three questions to clarify an idea",
-      "expectedBehavior": "Shows suggested questions for the supplied topic."
-    },
-    {
-      "name": "/compact",
+      "name": "/director",
       "aliases": [],
-      "category": "Context, Memory & Auto-Compacting",
-      "args": "[focus]",
-      "description": "Save a context checkpoint and update estimated usage",
-      "expectedBehavior": "Records the plan, rule excerpts, changed filenames and pending approvals. Token counts are estimates."
+      "category": "Start work",
+      "args": "task",
+      "description": "Let one lead direct approved helpers.",
+      "expectedBehavior": "Selects Director. With a task, the composer sends it to the lead after any required helper approvals."
     },
     {
-      "name": "/autocompact",
+      "name": "/path",
       "aliases": [],
-      "category": "Context, Memory & Auto-Compacting",
-      "args": "[percent | tokens | on | off]",
-      "description": "Show or set the threshold for context checkpoints",
-      "expectedBehavior": "Writes project settings or global settings in general chat. Reports the effective limit."
+      "category": "Start work",
+      "args": "task",
+      "description": "Review a plan before the model makes edits.",
+      "expectedBehavior": "Selects the reviewed plan path. A supplied task starts planning."
     },
     {
-      "name": "/context",
+      "name": "/fleet",
       "aliases": [],
-      "category": "Context, Memory & Auto-Compacting",
+      "category": "Start work",
+      "args": "task",
+      "description": "Divide work across a team. Review assignments before launch.",
+      "expectedBehavior": "Builds a team preview from a supplied task. No workers launch until the preview is approved."
+    },
+    {
+      "name": "/pulse",
+      "aliases": [],
+      "category": "Follow work",
       "args": "",
-      "description": "Inspect estimated context use for this chat",
-      "expectedBehavior": "Opens Context and shows estimates if a conversation is selected."
-    },
-    {
-      "name": "/clear",
-      "aliases": ["/new"],
-      "category": "Context, Memory & Auto-Compacting",
-      "args": "",
-      "description": "Start a fresh conversation in this project",
-      "expectedBehavior": "Creates and selects one new conversation in the current project and worktree."
+      "description": "See active work and pending decisions across projects.",
+      "expectedBehavior": "Reads the live project and run records locally."
     },
     {
       "name": "/resume",
-      "aliases": ["/switch", "/conversation"],
-      "category": "Context, Memory & Auto-Compacting",
-      "args": "[id or title]",
-      "description": "Find a saved conversation in this project",
+      "aliases": [],
+      "category": "Follow work",
+      "args": "[chat]",
+      "description": "Return to a saved chat in this project.",
       "expectedBehavior": "Opens a matching chat or a picker for multiple matches. Does not restart a task."
     },
     {
-      "name": "/rename",
+      "name": "/checks",
       "aliases": [],
-      "category": "Context, Memory & Auto-Compacting",
-      "args": "<title>",
-      "description": "Rename the current conversation",
-      "expectedBehavior": "Updates the selected conversation title."
-    },
-    {
-      "name": "/memory",
-      "aliases": [],
-      "category": "Context, Memory & Auto-Compacting",
-      "args": "[note]",
-      "description": "Read project memory or append a note",
-      "expectedBehavior": "Shows the existing notes or saves an explicitly supplied note."
-    },
-    {
-      "name": "/learn",
-      "aliases": [],
-      "category": "Context, Memory & Auto-Compacting",
-      "args": "<note>",
-      "description": "Save a correction to project memory",
-      "expectedBehavior": "Saves the supplied text as a learned note."
-    },
-    {
-      "name": "/init",
-      "aliases": [],
-      "category": "Context, Memory & Auto-Compacting",
+      "category": "Check work",
       "args": "",
-      "description": "Suggest starter rules for this project",
-      "expectedBehavior": "Scans the selected worktree and shows starter guidance without editing files."
+      "description": "Inspect the latest run in this chat and working copy.",
+      "expectedBehavior": "Opens the check report for the last run, or explains why it is unavailable."
+    },
+    {
+      "name": "/code-review",
+      "aliases": [],
+      "category": "Check work",
+      "args": "",
+      "description": "Check this project’s changes for mistakes.",
+      "expectedBehavior": "Runs local checks on the current changes and opens the report."
+    },
+    {
+      "name": "/security",
+      "aliases": [],
+      "category": "Check work",
+      "args": "",
+      "description": "Run a local security scan on this project.",
+      "expectedBehavior": "Runs local checks on the selected working copy and opens the report."
     },
     {
       "name": "/diff",
       "aliases": [],
-      "category": "Review, Permissions & Git Checkpoints",
+      "category": "Check work",
       "args": "",
-      "description": "Open Changes for this worktree",
+      "description": "See which files changed and what changed in them.",
       "expectedBehavior": "Reads staged and unstaged changes and opens Changes."
     },
     {
-      "name": "/review",
+      "name": "/context",
       "aliases": [],
-      "category": "Review, Permissions & Git Checkpoints",
+      "category": "Manage capacity",
       "args": "",
-      "description": "Ask for a human review in Needs attention",
-      "expectedBehavior": "Adds a review request for the current worktree and opens Work."
+      "description": "See what is taking up space in this chat.",
+      "expectedBehavior": "Opens Context and shows estimates if a conversation is selected."
     },
     {
-      "name": "/rewind",
+      "name": "/compact",
       "aliases": [],
-      "category": "Review, Permissions & Git Checkpoints",
-      "args": "[checkpoint_id] [--confirm]",
-      "description": "List checkpoints or review a file restore",
-      "expectedBehavior": "Lists checkpoints and requires confirmation before restoring files."
-    },
-    {
-      "name": "/shield",
-      "aliases": ["/permissions"],
-      "category": "Review, Permissions & Git Checkpoints",
-      "args": "[Careful|Balanced|Full Auto|Plan only]",
-      "description": "View permissions or change them for this chat",
-      "expectedBehavior": "Shows the current preset or changes it for the selected chat."
-    },
-    {
-      "name": "/model",
-      "aliases": [],
-      "category": "Models, Live Subscription Quota & Diagnostics",
-      "args": "[provider:name]",
-      "description": "View or change the model for this chat",
-      "expectedBehavior": "Opens the model picker or changes the model for this chat."
-    },
-    {
-      "name": "/effort",
-      "aliases": [],
-      "category": "Models, Live Subscription Quota & Diagnostics",
-      "args": "[low|medium|high|max]",
-      "description": "View or change the effort requested for this chat",
-      "expectedBehavior": "Opens the effort picker or changes effort for this chat."
+      "category": "Manage capacity",
+      "args": "[keep]",
+      "description": "Save a checkpoint and make room in this chat.",
+      "expectedBehavior": "Records the plan, rule excerpts, changed filenames and pending approvals. Token counts are estimates."
     },
     {
       "name": "/usage",
-      "aliases": ["/cost"],
-      "category": "Models, Live Subscription Quota & Diagnostics",
-      "args": "",
-      "description": "Show usage reported by your providers",
-      "expectedBehavior": "Opens provider settings and returns available quota readings."
-    },
-    {
-      "name": "/status",
       "aliases": [],
-      "category": "Models, Live Subscription Quota & Diagnostics",
+      "category": "Manage capacity",
       "args": "",
-      "description": "Show current permissions, worktree and capacity",
-      "expectedBehavior": "Returns the selected worktree, permission preset, active builds and folder leases."
+      "description": "See how much model usage you have left.",
+      "expectedBehavior": "Opens provider settings and returns available quota readings."
     },
     {
       "name": "/doctor",
       "aliases": [],
-      "category": "Models, Live Subscription Quota & Diagnostics",
+      "category": "Manage capacity",
       "args": "",
-      "description": "Check your local tools, project setup and vault",
+      "description": "Check provider connections and setup.",
       "expectedBehavior": "Runs local diagnostics and reports each result."
-    },
-    {
-      "name": "/changelog",
-      "aliases": [],
-      "category": "Models, Live Subscription Quota & Diagnostics",
-      "args": "",
-      "description": "Read the release notes for VectoCode",
-      "expectedBehavior": "Shows the installed version and bundled release notes."
-    },
-    {
-      "name": "/voice",
-      "aliases": [],
-      "category": "Voice Coordinator, Browser & Automations",
-      "args": "[status|on|off|speaker|speed|duplex]",
-      "description": "Open Live Voice settings or control a session",
-      "expectedBehavior": "Only on or start begins a session. Status reads the existing state."
-    },
-    {
-      "name": "/browser",
-      "aliases": [],
-      "category": "Voice Coordinator, Browser & Automations",
-      "args": "[address]",
-      "description": "Open Browser with an optional address to review",
-      "expectedBehavior": "Validates an optional preview address and leaves navigation to the user."
-    },
-    {
-      "name": "/schedule",
-      "aliases": [],
-      "category": "Voice Coordinator, Browser & Automations",
-      "args": "[list|create|pause ID|resume ID]",
-      "description": "Open Schedules or manage a scheduled task",
-      "expectedBehavior": "Lists schedules, opens the creation form, pauses a timer or asks to confirm a local timer."
-    },
-    {
-      "name": "/loop",
-      "aliases": [],
-      "category": "Voice Coordinator, Browser & Automations",
-      "args": "[interval task]",
-      "description": "Open Schedules or save a paused recurring task",
-      "expectedBehavior": "Requires both an interval and task to create a paused schedule."
-    },
-    {
-      "name": "/settings",
-      "aliases": [],
-      "category": "Extensibility & Settings",
-      "args": "[section]",
-      "description": "Open a section of Settings",
-      "expectedBehavior": "Opens a known settings section."
-    },
-    {
-      "name": "/mcp",
-      "aliases": [],
-      "category": "Extensibility & Settings",
-      "args": "",
-      "description": "Open MCP tools in Extensions",
-      "expectedBehavior": "Shows registered MCP tools and inheritance settings."
-    },
-    {
-      "name": "/hooks",
-      "aliases": [],
-      "category": "Extensibility & Settings",
-      "args": "",
-      "description": "Open lifecycle automations in Settings",
-      "expectedBehavior": "Opens Automations and returns current hook settings."
-    },
-    {
-      "name": "/plugins",
-      "aliases": [],
-      "category": "Extensibility & Settings",
-      "args": "",
-      "description": "Open Plugins in Extensions",
-      "expectedBehavior": "Opens Plugins and returns discovered skills and rules."
-    },
-    {
-      "name": "/agents",
-      "aliases": [],
-      "category": "Extensibility & Settings",
-      "args": "[auto|plan|resume|evidence]",
-      "description": "Inspect assignments or direct a team run",
-      "expectedBehavior": "Shows assignments. Explicit subcommands route work, resume a run or inspect evidence."
     }
+  ],
+  "compatibilityActions": [
+    {"name": "/quick", "aliases": ["/spark", "/vectospark"]},
+    {"name": "/flow", "aliases": ["/path", "/vectoflow"]},
+    {"name": "/orchestrator", "aliases": ["/director", "/vectodirector", "/orch", "/conduct", "/conductor", "/vectoconduct"]},
+    {"name": "/hive", "aliases": ["/swarm", "/fleet", "/vectofleet"]},
+    {"name": "/plan", "aliases": []},
+    {"name": "/boost", "aliases": []},
+    {"name": "/grill", "aliases": ["/grill-me"]},
+    {"name": "/autocompact", "aliases": []},
+    {"name": "/clear", "aliases": ["/new"]},
+    {"name": "/rename", "aliases": []},
+    {"name": "/memory", "aliases": []},
+    {"name": "/learn", "aliases": []},
+    {"name": "/init", "aliases": []},
+    {"name": "/review", "aliases": []},
+    {"name": "/rewind", "aliases": []},
+    {"name": "/shield", "aliases": ["/permissions"]},
+    {"name": "/model", "aliases": []},
+    {"name": "/effort", "aliases": []},
+    {"name": "/status", "aliases": []},
+    {"name": "/changelog", "aliases": []},
+    {"name": "/voice", "aliases": []},
+    {"name": "/browser", "aliases": []},
+    {"name": "/schedule", "aliases": []},
+    {"name": "/loop", "aliases": []},
+    {"name": "/settings", "aliases": []},
+    {"name": "/mcp", "aliases": []},
+    {"name": "/hooks", "aliases": []},
+    {"name": "/plugins", "aliases": []},
+    {"name": "/agents", "aliases": []},
+    {"name": "/resume", "aliases": ["/switch", "/conversation"]},
+    {"name": "/usage", "aliases": ["/cost"]}
   ],
   "promptInputFeatures": {
     "prefixes": [

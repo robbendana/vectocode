@@ -88,23 +88,24 @@
   #center #composer :is(.env-item, .quiet-ctrl, #ctx-ring):hover,
   #center #composer [aria-expanded=true]:is(.env-item, .quiet-ctrl, #ctx-ring) { background: var(--hover); color: var(--text); }
   #center #composer :is(.env-item, .quiet-ctrl, #ctx-ring, .circle-send) > svg { width: 17px !important; height: 17px !important; }
+  #center #composer #dictation-state { grid-area: 5 / 1 / 6 / -1; min-width:0; padding-inline:6px; margin-bottom:5px; }
   #center #composer #prompt { grid-area: 3 / 1 / 4 / -1; margin: 2px 0 10px; padding-inline: 6px; min-width: 0; }
   #center #composer #env-chips { grid-area: 1 / 1 / 2 / -1; display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
   #center #composer #env-chips:not(:empty) { padding: 0 4px 8px; }
   #center #composer #env-chips .chip { min-width: 0; max-width: min(100%,260px); }
   #center #composer #mode-pill { grid-area: 2 / 1 / 3 / -2; justify-self: start; margin: 0 6px 3px; }
   #center #composer #duet-stop { grid-area: 2 / -2 / 3 / -1; }
-  #center #composer .pf-left > .pf-menu-host:first-child { grid-area: 5 / 1; }
-  #center #composer .pf-left > :has(> #gear-btn) { grid-area: 5 / 2; }
-  #center #composer .env-local { grid-area: 5 / 3; }
-  #center #composer .env-tray > :has(> #project-btn) { grid-area: 5 / 4; }
-  #center #composer .env-tray > :has(> #worktree-btn) { grid-area: 5 / 5; }
-  #center #composer .pf-left > :has(> #model-btn) { grid-area: 5 / -7; }
-  #center #composer .pf-right > :has(> #shield-btn) { grid-area: 5 / -6; }
-  #center #composer #ctx-ring { grid-area: 5 / -5; }
-  #center #composer #dictate-btn { grid-area: 5 / -4; }
-  #center #composer #mic-btn { grid-area: 5 / -3; }
-  #center #composer #send-btn { grid-area: 5 / -2; }
+  #center #composer .pf-left > .pf-menu-host:first-child { grid-area: 6 / 1; }
+  #center #composer .pf-left > :has(> #gear-btn) { grid-area: 6 / 2; }
+  #center #composer .env-local { grid-area: 6 / 3; }
+  #center #composer .env-tray > :has(> #project-btn) { grid-area: 6 / 4; }
+  #center #composer .env-tray > :has(> #worktree-btn) { grid-area: 6 / 5; }
+  #center #composer .pf-left > :has(> #model-btn) { grid-area: 6 / -7; }
+  #center #composer .pf-right > :has(> #shield-btn) { grid-area: 6 / -6; }
+  #center #composer #ctx-ring { grid-area: 6 / -5; }
+  #center #composer #dictate-btn { grid-area: 6 / -4; }
+  #center #composer #mic-btn { grid-area: 6 / -3; }
+  #center #composer #send-btn { grid-area: 6 / -2; }
   #center #composer .menu.pop-up {
     bottom: calc(var(--slot) + 14px) !important; left: 6px; right: auto; width: max-content;
     min-width: min(238px,100% - 12px) !important; max-width: calc(100% - 12px);
@@ -145,6 +146,6 @@
 }
 
 /* A snapped desktop has no usable reading lane behind the tools drawer. */
-@media (min-width:480px) and (max-width:860px) {
+@media (max-width:860px) {
   body.m-rp #center[inert] { visibility:hidden }
 }

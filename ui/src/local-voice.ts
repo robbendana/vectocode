@@ -1,3 +1,4 @@
+import { micSoundEnabled, toggleMicSound } from "./mic-feedback";
 import { acts } from "./actions";
 import { ApiError, get, post } from "./api";
 import { esc } from "./dom";
@@ -87,6 +88,8 @@ export function localVoiceHtml(c: VoiceConfig, active: boolean): string {
       <button type="button" class="switch" role="switch" aria-label="Read replies aloud after dictation" aria-describedby="sv-duet-note"
         aria-checked="${!!c.readRepliesAfterDictation}" data-act="voice-read-dictation" ${state.demo ? "disabled" : ""}></button>
     </div>
+    <div class="sv-duplex"><strong>${getLang() === "es" ? "Sonido al apagar el micrófono" : "Microphone off sound"}</strong>
+          <button type="button" class="switch" role="switch" data-act="mic-off-sound" aria-checked="${micSoundEnabled()}" aria-label="${getLang() === "es" ? "Sonido al apagar el micrófono" : "Microphone off sound"}"></button></div>
     <details class="adv-fold sv-local" data-for-voice="${c.provider}" ${local || unavailable && c.readRepliesAfterDictation ? "open" : ""}>
       <summary>Local speech · ${unavailable ? "Set up " + unavailable : "No API key needed"}</summary>
       <div class="sv-check">
@@ -123,6 +126,10 @@ export function localVoiceHtml(c: VoiceConfig, active: boolean): string {
 
 export function initLocalVoice(config: () => VoiceConfig | null, save: (patch: Record<string,unknown>) => Promise<boolean>,
   refresh: () => Promise<void>, active: () => boolean): void {
+  acts["mic-off-sound"] = button => {
+    toggleMicSound();
+    button.setAttribute("aria-checked", String(micSoundEnabled()));
+  };
   acts["voice-read-dictation"] = async () => {
     if (!state.demo) await save({ readRepliesAfterDictation: !config()?.readRepliesAfterDictation });
   };

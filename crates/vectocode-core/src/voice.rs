@@ -2126,8 +2126,8 @@ impl VoiceEngine {
                 spoken_response: match gear {
                     "Quick" => "Switched to VectoSpark.",
                     "VectoHive" => "Switched to VectoFleet. Review assignments before starting.",
-                    "VectoFlow" => "Switched to VectoConduct, Follow my plan.",
-                    _ => "Switched to VectoConduct, Adapt as needed.",
+                    "VectoFlow" => "Switched to VectoDirector, Follow my plan.",
+                    _ => "Switched to VectoDirector, Adapt as needed.",
                 }
                 .into(),
                 thread_id: req.thread_id.clone(),
@@ -2275,7 +2275,7 @@ impl VoiceEngine {
                 let label = match gear {
                     "Quick" => "VectoSpark",
                     "VectoHive" => "VectoFleet",
-                    _ => "VectoConduct",
+                    _ => "VectoDirector",
                 };
                 let spoken = masker.mask(&format!("Prepared a {label} request for this chat."));
                 VoiceDispatchResponse {
@@ -2627,7 +2627,9 @@ fn detect_gear_switch(norm: &str) -> Option<&'static str> {
     let requested = requested.strip_prefix("vecto").unwrap_or(requested).trim();
     match requested {
         "quick" | "spark" | "rapido" => Some("Quick"),
-        "conduct" | "conductor" | "orchestrator" | "orquestador" => Some("Orchestrator"),
+        "director" | "conduct" | "conductor" | "orchestrator" | "orquestador" => {
+            Some("Orchestrator")
+        }
         "flow" | "path" | "flujo" => Some("VectoFlow"),
         "hive" | "fleet" | "swarm" | "colmena" => Some("VectoHive"),
         _ => None,

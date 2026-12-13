@@ -12,6 +12,7 @@ Any coding agent can follow this file as Markdown. Start at the repository root.
 - [Design decisions, UX regressions and test map](references/decisions.md)
 - [Product behavior, implementation paths and workflow checks](references/workflows.md)
 - [Dedicated reviews, Live Voice actions and VectoCheck](../../../docs/DESKTOP-REVIEWS.md)
+- [Work modes, goals, team capacity and commands](../../../docs/WORK-MODES.md)
 - [Change history, rationale and exact diffs](references/history.md)
 
 ## Establish the checkpoint

@@ -2,12 +2,12 @@
 html[data-vc-appearance="dark"],.vap-sample[data-vc-appearance="dark"]{color-scheme:dark}
 html[data-vc-appearance="light"],.vap-sample[data-vc-appearance="light"]{color-scheme:light}
 html[data-vc-appearance] body{font-family:var(--font);font-size:var(--vc-size)}
-html[data-vc-appearance] ::selection{background:var(--vc-accent);color:var(--vc-on-accent)}
+html[data-vc-appearance] ::selection{background:var(--vc-highlight);color:var(--vc-highlight-text)}
 html[data-vc-appearance] :focus-visible{outline:2px solid var(--vc-accent-ink);outline-offset:2px}
 html[data-vc-appearance] :is(.circle-send:not(.stop),.btn-cta:not(.btn-danger)){
   color:var(--vc-on-accent);background:var(--vc-accent);box-shadow:0 0 0 1px var(--vc-accent-edge) inset
 }
-html[data-vc-appearance] :is(.btn-cta,.circle-send):hover:not(:disabled){filter:brightness(1.08)}
+html[data-vc-appearance] :is(.btn-cta,.circle-send):hover:not(:disabled){filter:none;outline:1px solid var(--vc-accent-ink);outline-offset:1px}
 html[data-vc-appearance] .prompt-box textarea{font-size:calc(var(--vc-size) + 1px);color:var(--text)}
 /* Scale the reading surface independently of the controls around it. */
 html[data-vc-appearance] #thread-col :is(.lead-text,.user-bubble,.live-run-delta){font-size:var(--vc-reading-size);color:var(--text)}
@@ -20,7 +20,7 @@ html[data-vc-appearance] :is(.sb-row.active,.proj-child.active,.sr-btn.on,.sb-li
 html[data-vc-appearance] :is(.rp-tab.on,.snav button.on){border-bottom-color:var(--vc-accent-ink);color:var(--text)}
 html[data-vc-appearance] :is(.lead-text a,.md a,.md-link,.badge.blue,.wb-btn.on){color:var(--vc-accent-ink)}
 html[data-vc-appearance] :is(.composer-box:focus-within,.composer-box.drag){border-color:var(--vc-accent-ink);box-shadow:none}
-html[data-vc-appearance] :is(input,textarea){caret-color:var(--vc-accent-ink);accent-color:var(--vc-accent)}
+html[data-vc-appearance] :is(input,textarea){caret-color:var(--vc-accent-ink);accent-color:var(--vc-accent-ink)}
 html[data-vc-appearance] .wb-mark::after,.vap-sample .vap-head b::after{content:var(--vc-season,none);margin-inline-start:6px;color:var(--vc-accent-ink)}
 html[data-vc-motion="reduced"] *,html[data-vc-motion="reduced"] *::before,html[data-vc-motion="reduced"] *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 html[data-vc-appearance="light"] :is(.user-bubble,.hrow,.live-run-card,.pop,.menu,.viewer-h,.th-title,.run-cancel,.review-box,.rp-tab,.quiet-ctrl,.field,.field option,.menu-item,.pop-item,.tab-btn){color:var(--text);border-color:var(--line-2)}
@@ -111,3 +111,13 @@ html[data-vc-appearance="light"] :is(.sb-row,.proj-child,.sb-link,.sr-btn):hover
   .vap-footer span{order:4;flex-basis:100%;margin:0}
   .vap-footer button:first-child{margin-right:auto}
 }
+
+/* Give small controls a real stroke independent of the artwork’s viewBox. */
+:is(.ck-line,.ck-guard,.sb-utilities,.sb-checks,.sidebar,.vc-fleet-tabs) svg.i path {
+  vector-effect:non-scaling-stroke; stroke-width:1.4px;
+}
+html[data-vc-appearance=light] svg.i path { vector-effect:non-scaling-stroke; stroke-width:1.45px }
+html[data-vc-appearance] :is(input,textarea)::placeholder { color:var(--text-3); opacity:1 }
+html[data-vc-appearance] :is(.field,.vap-field,.vap-row select) { border-color:var(--vc-control) }
+html[data-vc-appearance] .field:focus { border-color:var(--vc-accent-ink) }
+html[data-vc-appearance] .vap-row button[aria-checked=true]::before { background:var(--vc-on-accent) }

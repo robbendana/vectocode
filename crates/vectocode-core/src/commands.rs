@@ -1,5 +1,6 @@
 pub mod context;
 mod shell;
+mod workbench;
 
 /// Verification approvals never override Plan mode or a user's deny list.
 pub(crate) fn verification_blocked(command: &str, shield: &str, rules: &serde_json::Value) -> bool {
@@ -114,6 +115,9 @@ fn builtin_commands() -> &'static [CommandInfo] {
 
 pub fn list_commands(data_dir: &Path, project_root: Option<&Path>) -> Vec<CommandInfo> {
     let mut commands = builtin_commands().to_vec();
+    // Keep retired spellings reserved for old workflows. The menu and API
+    // publish only active names. Extensions cannot hijack a saved action.
+    commands.extend(compatibility_actions().iter().cloned());
     if let Some(root) = project_root {
         discover_custom_commands(
             &root.join(".vectocode").join("commands"),
@@ -196,10 +200,31 @@ fn discover_custom_commands(
     }
 }
 
+fn compatibility_actions() -> &'static [CommandInfo] {
+    static ACTIONS: std::sync::LazyLock<Vec<CommandInfo>> = std::sync::LazyLock::new(|| {
+        parity_schema_json()["compatibilityActions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| CommandInfo {
+                name: item["name"].as_str().unwrap().to_owned(),
+                aliases: serde_json::from_value(item["aliases"].clone()).unwrap(),
+                category: String::new(),
+                args: String::new(),
+                description: String::new(),
+                source: "compat".into(),
+                file_path: None,
+            })
+            .collect()
+    });
+    &ACTIONS
+}
+
 pub fn canonical_command_name(raw_cmd: &str) -> String {
     let lower = raw_cmd.trim().to_ascii_lowercase();
-    builtin_commands()
+    compatibility_actions()
         .iter()
+        .chain(builtin_commands())
         .find(|item| item.aliases.contains(&lower))
         .map(|item| item.name.clone())
         .unwrap_or(lower)
@@ -849,8 +874,8 @@ pub async fn execute_command_with_shell_consent(
             };
             let label = match gear {
                 "Quick" => "VectoSpark",
-                "VectoFlow" => "VectoConduct · Follow my plan",
-                _ => "VectoConduct · Adapt as needed",
+                "VectoFlow" => "VectoDirector · Follow my plan",
+                _ => "VectoDirector · Adapt as needed",
             };
             update_thread("mode", gear, None)?;
             let mut action = json!({ "type": "set_gear", "gear": gear });
@@ -923,31 +948,8 @@ pub async fn execute_command_with_shell_consent(
                 data: json!({ "shieldMode": "Plan", "planChecklist": steps, "draft": arg_str }),
             })
         }
-        "/goal" => {
-            if arg_str.is_empty() {
-                return Err("Describe the outcome with /goal <objective>.".into());
-            }
-            let steps = vec![
-                format!("Define completion criteria for {arg_str}"),
-                "Implement the agreed steps".into(),
-                "Run the required checks and report any failures".into(),
-            ];
-            update_thread("mode", "VectoFlow", Some(&steps))?;
-            let action = if thread.is_some() {
-                "Saved"
-            } else {
-                "Prepared"
-            };
-            Ok(CommandExecutionResult {
-                ok: true,
-                command: "/goal".into(),
-                kind: "goal_prepared".into(),
-                message: format!(
-                    "{action} a VectoConduct checklist for {arg_str}. No work or checks have started."
-                ),
-                ui_action: Some(json!({ "type": "set_gear", "gear": "VectoFlow" })),
-                data: json!({ "objective": arg_str, "checklist": steps, "draft": arg_str }),
-            })
+        "/goal" | "/checks" | "/pulse" | "/security" | "/code-review" => {
+            workbench::execute(ctx, &cmd, arg_str, &norm_pid, clean_tid, clean_wt)
         }
         "/boost" => {
             check_setting("effort", "max")?;
@@ -1683,7 +1685,7 @@ pub async fn execute_command_with_shell_consent(
                 "date": "2026-12-10",
                 "highlights": [
                     "Local-first Rust core with SQLite WAL and zero Docker required",
-                    "VectoSpark, VectoConduct with optional plan approval, and VectoFleet with reviewed assignments",
+                    "VectoSpark, VectoDirector with optional plan approval, and VectoFleet with reviewed assignments",
                     "5-tier layered settings engine, OS Keychain vault, and dynamic SecretMasker",
                     "Built-in slash commands, context checkpoints and provider usage reports"
                 ]
@@ -2275,7 +2277,7 @@ mod tests {
         let cmds = list_commands(&data_dir, Some(&repo_dir));
         assert!(!cmds.iter().any(|command| command.name == "/orch"));
         let builtin_count = cmds.iter().filter(|c| c.source == "builtin").count();
-        assert_eq!(builtin_count, 36, "expected all 36 built-in commands");
+        assert_eq!(builtin_count, 15, "expected 15 focused built-in commands");
         assert!(cmds.iter().any(|c| c.name == "/hello-team"));
 
         let ctx = CommandContext {
@@ -2499,7 +2501,12 @@ mod tests {
         );
         assert_eq!(load_command_thread(&db, "one", "a").unwrap().effort, "max");
 
-        for input in ["/loop 5m", "/loop nonsense check", "/learn", "/goal"] {
+        for input in [
+            "/loop 5m",
+            "/loop nonsense check",
+            "/learn",
+            "/goal 99h Out of range",
+        ] {
             assert!(execute_command(&ctx, input).await.is_err(), "{input}");
         }
         let form = execute_command(&ctx, "/loop").await.unwrap();
@@ -2654,6 +2661,9 @@ mod tests {
         assert!(orch.aliases.iter().any(|a| a == "/orch"));
         for (alias, canonical) in [
             ("/spark", "/quick"),
+            ("/director", "/orchestrator"),
+            ("/vectodirector", "/orchestrator"),
+            ("/vectoconduct", "/orchestrator"),
             ("/conduct", "/orchestrator"),
             ("/conductor", "/orchestrator"),
             ("/path", "/flow"),
@@ -2662,8 +2672,8 @@ mod tests {
         ] {
             assert_eq!(canonical_command_name(alias), canonical);
         }
-        assert_eq!(orch.category, "Execution Modes & Strategy");
-        assert_eq!(cmds.iter().filter(|c| c.source == "builtin").count(), 36);
+        assert_eq!(orch.source, "compat");
+        assert_eq!(cmds.iter().filter(|c| c.source == "builtin").count(), 15);
 
         let ctx = CommandContext {
             db: &db,

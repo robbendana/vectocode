@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { esc, icon, $ } from "./dom";
 import { state, emit, on, toast, activeProject } from "./state";
 import { post, q, tryGet, ApiError } from "./api";
@@ -386,7 +387,7 @@ function openCreatePrModal(pid: string, ov: ProjectGhOverview): void {
       <label class="sr" for="gh-pr-title">Title for your changes</label>
       <input class="field" id="gh-pr-title" placeholder="Short title for your changes" style="height:34px">
       <label class="sr" for="gh-pr-body">Description</label>
-      <textarea class="field" id="gh-pr-body" rows="5" placeholder="Briefly describe what changed and why..." style="font-family:var(--font);font-size:13px"></textarea>
+      ${spokenField("Description", `<textarea class="field" id="gh-pr-body" rows="5" placeholder="Briefly describe what changed and why..." style="font-family:var(--font);font-size:13px"></textarea>`)}
       <details class="adv-fold">
         <summary>Advanced: target branch</summary>
         <div style="margin-top:8px">

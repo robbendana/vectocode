@@ -13,6 +13,7 @@ interface Target {
   replace?: boolean;
   onStatus?: (message: string) => void;
   onEnd?: () => void;
+  onListening?: (listening: boolean) => void;
 }
 interface Runtime {
   active: () => boolean;
@@ -115,6 +116,7 @@ export async function reviewVoiceReady(session: string, id: string): Promise<voi
   item.expires = Date.now() + 20000;
   item.target.onStatus?.("Waiting for microphone access. Your note stays on this computer.");
   const input: PcmCaptureOpts = {
+    field: item.target.field,
     onFrame: buf => {
       if (item !== capture || item.phase !== "listening") return;
       if (!valid(item)) { close(item, "Target changed. Draft unchanged."); return; }
@@ -130,6 +132,7 @@ export async function reviewVoiceReady(session: string, id: string): Promise<voi
   item.phase = "listening";
   item.expires = Date.now() + 30000;
   setPcmMicMuted(false);
+  item.target.onListening?.(true);
   item.target.onStatus?.("Listening locally for “" + item.target.label + "”. Pause to finish. No message will be sent.");
 }
 
@@ -141,6 +144,7 @@ export async function finishVoiceNote(): Promise<void> {
     close(item, "No clear note captured. Your draft was kept. Live microphone muted."); return;
   }
   item.phase = "transcribing";
+  item.target.onListening?.(false);
   item.expires = Date.now() + 65000;
   stopPcmCapture();
   item.target.onStatus?.("Transcribing locally. Live microphone muted.");

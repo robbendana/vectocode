@@ -1,4 +1,5 @@
 """Desktop bridge fixture. Exercise the production build, never the system clipboard or a real shell."""
+import json
 import os
 from pathlib import Path
 import runpy
@@ -42,6 +43,11 @@ class Menu(Summary):
         if folder := os.getenv("VECTOCODE_MENU_SHOTS"):
             self.page.mouse.move(1, 1)
             self.page.screenshot(path=Path(folder) / (name + ".png"), animations="disabled")
+            if os.getenv("VECTOCODE_CONTRAST"):
+                result = self.page.evaluate(Path(__file__).with_name("render-contrast.js").read_text())
+                (Path(folder) / (name + ".contrast.json")).write_text(json.dumps(result, indent=2))
+                if result["failures"]:
+                    self.errors.append(f"{name} contrast: {result['failures'][:3]}")
             if self.lint_port:
                 tool = Path(__file__).resolve().parents[1] / "ui/node_modules/impeccable/cli/bin/cli.js"
                 with (Path(folder) / (name + ".json")).open("w") as report:
@@ -49,6 +55,12 @@ class Menu(Summary):
                                             "--target", self.url], stdout=report, timeout=60)
                 if check.returncode:
                     self.errors.append(f"{name} failed Impeccable ({check.returncode}). See {name}.json")
+                else:
+                    # Impeccable exits successfully for visual advisories such as
+                    # long lines. Require an empty report for each captured state.
+                    findings = json.loads((Path(folder) / (name + ".json")).read_text())
+                    if findings != []:
+                        self.errors.append(f"{name} has Impeccable findings. See {name}.json")
 
     def test_keyboard_geometry_and_focus(self):
         self.desktop(1490,920)

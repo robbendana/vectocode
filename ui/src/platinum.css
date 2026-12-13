@@ -143,7 +143,7 @@ html:not([data-vc-appearance]) {
 .thread-head .chat-history svg.i { stroke-width: 2; }
 .th-title { gap: 12px; font-size: var(--workspace-size); font-weight: 560; }
 .th-sub { color: var(--text-3); font-size: inherit; max-width: min(18vw, 210px); }
-.th-slash { color: var(--text-3); opacity: .65; font: 400 13px var(--font); }
+.th-slash { color: var(--text-3); font: 400 13px var(--font); }
 .thread-branch { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 32%; color: var(--text-2); font-size: calc(var(--workspace-size) - 1px); }
 .chat-options { position: relative; }
 .chat-options summary { list-style: none; cursor: pointer; }

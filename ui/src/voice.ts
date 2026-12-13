@@ -1,3 +1,5 @@
+import { micOn, micOff, micLevel } from "./mic-feedback";
+import { initFieldMics } from "./field-mic";
 import { esc, icon, $ } from "./dom";
 import { getLang } from "./i18n";
 import { state, emit, persist, on, toast, activeThread, type RpTab } from "./state";
@@ -9,7 +11,7 @@ import { notifyBrowserResize } from "./browser-pane";
 import { openWorkItem, showPanel } from "./panels";
 import { openReviewWorkspace } from "./outputs";
 import { openExternalUrl } from "./native";
-import { initDictation, micSupported, stopMic } from "./mic";
+import { dictationNotice, initDictation, micSupported, stopMic } from "./mic";
 import { initDuet, stopReading } from "./duet";
 import { initReviewVoice, audioReviewActive, stopVoiceReview, cancelVoiceNote, reviewVoiceReady, syncVoiceReview } from "./review-voice";
 import { createVoiceReview } from "./review-board";
@@ -705,8 +707,11 @@ function startRec(): void {
   stopRec();
   rec = new Ctor(); rec.lang = getLang() === "es" ? "es-ES" : "en-US"; rec.continuous = !voice.hold; rec.interimResults = true;
   const session = rec;
+  rec.onstart = () => { if (rec === session && mayCapture()) micOn("recognition"); };
   rec.onresult = (e: any) => {
     if (!mayCapture() || rec !== session) return;
+    micOn("recognition");
+    micLevel("recognition", .65);
     let interim = ""; let fin = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i];
@@ -740,6 +745,7 @@ function startRec(): void {
   };
   rec.onend = () => {
     if (rec !== session) return;
+    micOff("recognition");
     if (voice.hold) { finishManualTurn(); return; }
     if (voice.recOn && mayCapture()) { try { rec.start(); } catch { /* already running */ } }
     else { voice.recOn = false; paintState(); }
@@ -752,7 +758,8 @@ function stopRec(): void {
   const current = rec;
   rec = null; voice.recOn = false;
   if (!current) return;
-  current.onresult = current.onerror = current.onend = null;
+  micOff("recognition");
+  current.onstart = current.onresult = current.onerror = current.onend = null;
   try { if (current.abort) current.abort(); else current.stop(); } catch { /* already stopped */ }
 }
 
@@ -864,7 +871,7 @@ function normalizeGear(raw: unknown): Gear | null {
   const k = String(raw ?? "").trim().toLowerCase().replace(/[\s_-]+/g, "");
   if (["quick","vectospark","spark"].includes(k)) return "Quick";
   if (["vectoflow","flow","path","followmyplan"].includes(k)) return "VectoFlow";
-  if (["orchestrator","orch","vectoconduct","conductor","conduct","adaptasneeded"].includes(k)) return "Orchestrator";
+  if (["orchestrator","orch","director","vectodirector","vectoconduct","conductor","conduct","adaptasneeded"].includes(k)) return "Orchestrator";
   if (["vectohive","hive","vectofleet","fleet"].includes(k)) return "VectoHive";
   return null;
 }
@@ -1273,6 +1280,8 @@ export async function abandonVoiceStart(status?: VoiceStatus): Promise<void> {
 
 async function startSession(): Promise<void> {
   if (starting || stopping || active()) return;
+  const notice = dictationNotice();
+  if (notice) { toast(notice); return; }
   stopReading();
   stopMic(true);
   const epoch = ++callEpoch;
@@ -1636,7 +1645,7 @@ export function voiceDockHtml(): string {
     ${!state.demo && !visibleVoicePlan() ? `<details class="voice-examples"><summary>Talk across projects</summary>
       <p translate="no">“Tell task Checkout in project Store to check retries, and tell task Docs to verify links.”</p>
       <p translate="no">“Fleet with independent review, tell task Checkout to check retries.”</p>
-      <p>Start with Spark, Path to follow your plan, or Conductor to adapt. Fleet opens team review before work starts.</p>
+      <p>Say Spark for one model or Director for a lead model. Say Fleet to review team assignments.</p>
       <p translate="no">“Change step two to check only the setup guide.”</p></details>` : ""}
   </section>`;
 }
@@ -2196,6 +2205,7 @@ export function initVoice(): void {
   initLocalVoice(cfg, saveVoiceConfig, refreshVoice, active);
   on("nav", () => { if (state.view === "settings") void refreshLocalPacks(); });
   initDuet(cfg, () => active() || starting || stopping);
+  initFieldMics();
   initDictation(cfg, () => active() || starting || stopping || checkingVoiceDevice());
   initVoiceReadiness(() => !!(active() || starting || stopping || voice.recOn || voice.pcmOn));
   on("nav", syncVoiceReadiness);

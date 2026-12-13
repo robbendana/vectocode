@@ -305,7 +305,7 @@ fn risky(prompt: &str) -> bool {
 fn mode_request(text: &str) -> Option<(&'static str, bool, &str)> {
     static MODE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-      r"(?is)^(?:(use|run)\s+)?(?:vecto[ -]?)?(spark|quick|conduct(?:or)?|orchestrator|fleet|hive|flow|path)(\s+with\s+independent\s+review)?([,:.]?\s+)(?:to\s+)?(.+)$"
+      r"(?is)^(?:(use|run)\s+)?(?:vecto[ -]?)?(spark|quick|director|conduct(?:or)?|orchestrator|fleet|hive|flow|path)(\s+with\s+independent\s+review)?([,:.]?\s+)(?:to\s+)?(.+)$"
     ).unwrap()
     });
     let m = MODE.captures(text)?;
@@ -318,7 +318,7 @@ fn mode_request(text: &str) -> Option<(&'static str, bool, &str)> {
     }
     let gear = match m[2].to_ascii_lowercase().as_str() {
         "spark" | "quick" => "Quick",
-        "conduct" | "conductor" | "orchestrator" => "Orchestrator",
+        "director" | "conduct" | "conductor" | "orchestrator" => "Orchestrator",
         "path" | "flow" => "VectoFlow",
         "fleet" | "hive" => "VectoHive",
         _ => return None,
@@ -929,6 +929,7 @@ fn apply_step(
         let budget = crate::adapters::model_budget_for(&task.provider, &task.model).tokens;
         let run = spawn_voice_run(
             ThreadRunParams {
+                director: None,
                 db: db.clone(),
                 settings: settings.clone(),
                 vault: vault.clone(),
@@ -1070,7 +1071,7 @@ impl VoiceEngine {
                 .map(|r| (&r.model, &r.provider))
                 .unwrap_or((&t.model, &t.provider));
             entries.push(json!({"projectId":t.project_id,"project":label(&t.project),"threadId":t.id,"thread":label(&t.title),
-              "mode":match t.gear.as_str(){"VectoHive"=>"VectoFleet","Quick"=>"VectoSpark",_=>"VectoConduct"},"status":label(&status),"approvals":t.decisions,"model":label(model),"provider":label(provider)}));
+              "mode":match t.gear.as_str(){"VectoHive"=>"VectoFleet","Quick"=>"VectoSpark",_=>"VectoDirector"},"status":label(&status),"approvals":t.decisions,"model":label(model),"provider":label(provider)}));
         }
         let desk = self.workspace.lock().unwrap_or_else(|e| e.into_inner());
         let pending = desk.current.as_ref().is_some_and(|p| p.valid(sid).is_ok());
@@ -1137,7 +1138,7 @@ impl VoiceEngine {
             let requested_gear = match a.mode.as_deref() {
                 Some("VectoFleet") => Some("VectoHive".into()),
                 Some("VectoSpark") => Some("Quick".into()),
-                Some("VectoConduct") => Some("Orchestrator".into()),
+                Some("VectoDirector" | "VectoConduct") => Some("Orchestrator".into()),
                 None if action == "direct"
                     && target.runs.is_empty()
                     && target.gear == "VectoHive" =>
@@ -1638,7 +1639,8 @@ mod tests {
         for (request, gear) in [
             ("Use VectoSpark to explain the build", "Quick"),
             ("Use Quick to review the build", "Quick"),
-            ("VectoConduct, review the app", "Orchestrator"),
+            ("VectoDirector, review the app", "Orchestrator"),
+            ("Use Vecto Director to review the layout", "Orchestrator"),
             ("Use Orchestrator to inspect the app", "Orchestrator"),
             ("Use Flow to plan the change", "VectoFlow"),
             ("Use Fleet to divide the work", "VectoHive"),
@@ -1648,13 +1650,22 @@ mod tests {
         }
         assert_eq!(detect_gear_switch("switch to vectospark"), Some("Quick"));
         assert_eq!(
-            detect_gear_switch("use conductor mode"),
+            detect_gear_switch("use director mode"),
             Some("Orchestrator")
         );
         assert_eq!(
             detect_gear_switch("switch to vectofleet"),
             Some("VectoHive")
         );
+        assert_eq!(
+            detect_gear_switch("cambiar a vecto director"),
+            Some("Orchestrator")
+        );
+        assert_eq!(
+            detect_gear_switch("use conductor mode"),
+            Some("Orchestrator")
+        );
+        assert_eq!(detect_gear_switch("do not switch to director"), None);
         assert_eq!(detect_gear_switch("do not switch to hive"), None);
         f.db.with(|c| {
             c.execute("UPDATE threads SET title='a' WHERE id='d'", [])?;
@@ -1678,12 +1689,12 @@ mod tests {
         let open = f.apply(&revised);
         assert_eq!(open["steps"][0]["status"], "Review team assignments");
         assert_eq!(f.count("runs"), 0);
-        let conduct = f
-            .plan("Conductor with independent review, tell task Checkout to check retries")
+        let director = f
+            .plan("Director with independent review, tell task Checkout to check retries")
             .await;
-        assert_eq!(conduct["steps"][0]["gear"], "Orchestrator");
-        assert!(f.control(&conduct, "apply").is_err());
-        let receipt = f.apply(&conduct);
+        assert_eq!(director["steps"][0]["gear"], "Orchestrator");
+        assert!(f.control(&director, "apply").is_err());
+        let receipt = f.apply(&director);
         let id = receipt["steps"][0]["runId"].as_str().unwrap();
         let (gear,saved)=f.db.with(|c|Ok(c.query_row("SELECT r.gear,t.mode FROM runs r JOIN threads t ON t.id=r.thread_id WHERE r.id=?1 AND t.id='b'",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?)).unwrap();
         assert_eq!(gear, "Orchestrator");

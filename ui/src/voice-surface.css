@@ -54,7 +54,7 @@
 .vsp-speaker input[type=radio] { position:absolute; inset:0; width:100%; height:100%; cursor:pointer; margin:0; opacity:0; }
 .vsp-speaker:has(input:checked) { background:color-mix(in srgb,var(--vc-accent,var(--vecto)) 10%,transparent); }
 .vsp-speaker:hover { background:var(--hover); }
-.vsp-speaker:has(input:focus-visible) { outline:2px solid var(--vc-accent); outline-offset:-2px; }
+.vsp-speaker:has(input:focus-visible) { outline:2px solid var(--vc-accent-ink); outline-offset:-2px; }
 .vsp-speaker:has(input:disabled) { opacity:.65; cursor:default; }
 .vsp-name,.vsp-tone { display:block; overflow-wrap:anywhere; line-height:1.35; }
 .vsp-name { font-size:13.5px; font-weight:530; }
@@ -65,7 +65,7 @@
 .vsp-speed,.vsp-scale { display:flex; justify-content:space-between; align-items:center; }
 .vsp-speed { padding-top:13px; margin-top:10px; border-top:1px solid var(--line-2); }
 .vsp-range { position:relative; margin-top:5px; height:28px; }
-.vsp-range::before { content:""; position:absolute; inset-inline:7px; top:calc(50% - 2px); height:4px; border-radius:4px; background:linear-gradient(to right,var(--vc-accent) var(--pct),var(--line-3,var(--line-2)) var(--pct)); }
+.vsp-range::before { content:""; position:absolute; inset-inline:7px; top:calc(50% - 2px); height:4px; border-radius:4px; background:linear-gradient(to right,var(--vc-accent-ink) var(--pct),var(--line-3,var(--line-2)) var(--pct)); }
 .vsp-range input[type=range] { position:relative; height:100%; width:100%; margin:0; vertical-align:top; appearance:none; background:transparent; cursor:pointer; }
 .vsp-range input::-webkit-slider-thumb { appearance:none; width:14px; height:14px; background:var(--text); border:1px solid var(--text); border-radius:50%; box-shadow:0 1px 4px #0004; }
 .vsp-range input::-moz-range-thumb { width:14px; height:14px; background:var(--text); border:1px solid var(--text); border-radius:50%; }
@@ -191,7 +191,7 @@
 .voice-plan :is(h2,p,ol) { margin:0; }
 .voice-plan button { display:inline-flex; gap:6px; align-items:center; min-height:30px; padding:2px 5px; border-radius:8px; background:none; border:0; color:var(--text-2); font:inherit; font-size:13px; text-align:left; }
 .voice-plan button:not(:disabled):hover { background:var(--hover); color:var(--text); }
-.voice-plan button:focus-visible { outline:2px solid var(--vc-accent); outline-offset:2px; }
+.voice-plan button:focus-visible { outline:2px solid var(--vc-accent-ink); outline-offset:2px; }
 .voice-plan button:disabled { opacity:.55; }
 .voice-plan svg { flex:none; }
 .voice-plan h2 { font-size:19px; line-height:1.3; letter-spacing:-.035em; font-weight:590; }

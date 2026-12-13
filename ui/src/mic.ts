@@ -1,3 +1,5 @@
+import { getLang } from "./i18n";
+import { micOn, micOff, micLevel } from "./mic-feedback";
 import { state, toast } from "./state";
 import { post } from "./api";
 import { setPcmMicMuted, startPcmCapture, stopPcmCapture } from "./audio-pcm";
@@ -11,6 +13,7 @@ type Rec = {
   lang: string;
   interimResults: boolean;
   continuous: boolean;
+  onstart: (() => void) | null;
   onresult: ((e: any) => void) | null;
   onend: (() => void) | null;
   onerror: ((e: any) => void) | null;
@@ -32,6 +35,15 @@ export function isDictating(button?: HTMLElement): boolean { return !!active && 
 let transcribing: { btn: HTMLElement } | undefined;
 export function isTranscribing(button?: HTMLElement): boolean {
   return !!transcribing && (!button || transcribing.btn === button);
+}
+
+// A second action must not throw away a pending permission request, the
+// current recording, or text still on its way back from the local reader.
+export function dictationNotice(button?: HTMLElement): string {
+  const es = getLang() === "es";
+  if (isTranscribing(button)) return es ? "Espera a que termine la transcripción." : "Wait for transcription to finish.";
+  if (isDictating(button)) return es ? "Termina el dictado primero." : "Finish dictation first.";
+  return "";
 }
 
 function clearTranscription(): void {
@@ -83,7 +95,7 @@ async function finishPcmDictation(cur: NonNullable<typeof active>): Promise<void
     toast("Recording was too short. Speak after clicking the mic, then click again to stop.", true);
     return;
   }
-  toast("Transcribing your speech...");
+  if (cur.field.id !== "prompt" && !cur.field.closest(".spoken-editor")) toast("Transcribing your speech...");
   transcribing = cur;
   cur.btn.setAttribute("aria-busy", "true");
   const token = generation;
@@ -96,6 +108,10 @@ async function finishPcmDictation(cur: NonNullable<typeof active>): Promise<void
       return;
     }
     const base = cur.field.value ? cur.field.value.replace(/\s*$/, " ") : "";
+    if (cur.field.maxLength >= 0 && (base + txt).length > cur.field.maxLength) {
+      toast("The recording is too long for this field. Your draft was kept.", true);
+      return;
+    }
     cur.field.value = base + txt;
     cur.field.dispatchEvent(new Event("input", { bubbles: true }));
     cur.onTranscript?.(txt);
@@ -115,6 +131,7 @@ export function stopMic(discard = false): void {
   if (!active) return;
   const cur = active;
   active = null;
+  delete cur.btn.dataset.micStarting;
   if ((discard || cur.waiting) && cur.mode === "pcm") {
     stopPcmCapture();
     cur.btn.classList.remove("live");
@@ -122,6 +139,7 @@ export function stopMic(discard = false): void {
     return;
   }
   if (cur.mode === "speech") {
+    micOff("recognition");
     if (discard && cur.rec) { cur.rec.onresult = null; cur.rec.onerror = null; }
     try { cur.rec?.stop(); } catch { /* already stopped */ }
     cur.btn.classList.remove("live");
@@ -141,12 +159,15 @@ async function startPcmDictation(btn: HTMLElement, field: HTMLTextAreaElement | 
   const chunks: Int16Array[] = [];
   const recState: NonNullable<typeof active> = { rec: null, mode: "pcm", btn, field, onTranscript, isCurrent, chunks, source, waiting: true };
   active = recState;
+  btn.dataset.micStarting = "true";
   setPcmMicMuted(false);
   const ok = await startPcmCapture({
+    field,
     onFrame: (buf) => { chunks.push(new Int16Array(buf.slice(0))); },
     onLevel: () => {},
   });
   if (active !== recState) return;
+  delete btn.dataset.micStarting;
   if (isCurrent?.() === false || !btn.isConnected || busy()) { stopMic(true); return; }
   if (!ok) {
     active = null;
@@ -157,11 +178,12 @@ async function startPcmDictation(btn: HTMLElement, field: HTMLTextAreaElement | 
   btn.classList.add("live");
   btn.setAttribute("aria-pressed", "true");
   field.focus();
-  toast("Listening — speak now, then click the mic button again to convert to text.");
 }
 
 export function toggleMic(btn: HTMLElement, field: HTMLTextAreaElement | HTMLInputElement, onTranscript?: (t: string) => void, isCurrent?: () => boolean, forceLocal = false): void {
   if (active && active.btn === btn) { stopMic(); return; }
+  const notice = dictationNotice();
+  if (notice) { toast(notice); return; }
   stopMic(true);
   if (state.demo || !state.live) { toast("Dictation needs the local engine. The microphone stayed off."); return; }
   if (busy()) { toast("Finish voice or the device test before dictating."); return; }
@@ -181,8 +203,11 @@ export function toggleMic(btn: HTMLElement, field: HTMLTextAreaElement | HTMLInp
   let lastWritten = field.value;
   let finalText = "";
   let gotResult = false;
+  rec.onstart = () => { if (active?.rec === rec && isCurrent?.() !== false) micOn("recognition", field); };
   rec.onresult = (e: any) => {
     if (active?.rec !== rec || isCurrent?.() === false) return;
+    micOn("recognition", field);
+    micLevel("recognition", .65);
     if (field.value !== lastWritten) {
       stopMic(true);
       toast("Dictation stopped to keep your edit.");
@@ -194,7 +219,13 @@ export function toggleMic(btn: HTMLElement, field: HTMLTextAreaElement | HTMLInp
       const r = e.results[i];
       if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
     }
-    field.value = lastWritten = base + finalText + interim;
+    const next = base + finalText + interim;
+    if (field.maxLength >= 0 && next.length > field.maxLength) {
+      stopMic(true);
+      toast("Dictation stopped at the length limit. Check your draft.", true);
+      return;
+    }
+    field.value = lastWritten = next;
     field.dispatchEvent(new Event("input", { bubbles: true }));
     if (finalText && !interim) onTranscript?.(finalText.trim());
   };
@@ -204,6 +235,7 @@ export function toggleMic(btn: HTMLElement, field: HTMLTextAreaElement | HTMLInp
     if (!gotResult && (code === "network" || code === "service-not-allowed" || code === "language-not-supported")) {
       speechApiUnavailable = true;
       if (active?.rec === rec) {
+        micOff("recognition");
         active = null;
         btn.classList.remove("live");
         btn.setAttribute("aria-pressed", "false");
@@ -220,6 +252,7 @@ export function toggleMic(btn: HTMLElement, field: HTMLTextAreaElement | HTMLInp
   };
   rec.onend = () => {
     if (active?.rec === rec) {
+      micOff("recognition");
       active = null;
       btn.classList.remove("live");
       btn.setAttribute("aria-pressed", "false");

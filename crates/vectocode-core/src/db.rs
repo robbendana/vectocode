@@ -653,7 +653,15 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
     )?;
     ensure_column(c, "voice_sessions", "thread_id", "TEXT NOT NULL DEFAULT ''")?;
     c.execute_batch(
-        "CREATE TABLE IF NOT EXISTS runs (
+        "CREATE TABLE IF NOT EXISTS work_goals (
+            id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, wt TEXT NOT NULL,
+            objective TEXT NOT NULL, hours INTEGER NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL,
+            gear TEXT NOT NULL, shield TEXT NOT NULL, effort TEXT NOT NULL, proof TEXT NOT NULL, expires INTEGER NOT NULL,
+            run_id TEXT UNIQUE, visible INTEGER NOT NULL DEFAULT 1,
+            progress TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS work_goals_chat ON work_goals(thread_id,visible);
+        CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY,
             project_id TEXT NOT NULL DEFAULT '',
             thread_id TEXT NOT NULL,

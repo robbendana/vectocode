@@ -38,6 +38,13 @@ Kokoro is the default recommendation. Keep Kitten and Piper available and Whispe
 
 For [Live Voice](../../../../docs/DESKTOP-REVIEWS.md#one-live-conversation) separate conversational intent, the engine’s observed facts and each destination model’s own work. Ask for current status without pausing a job. Keep quick replies direct. Avoid canned acknowledgments. Distinguish questions, corrections and side conversations. Require consent before sharing workspace details. Test duplicate titles, missing destinations, stale plans, voice interruptions, ended calls and idle-only mode changes. Never report an unconfirmed tool request as completed.
 
+## Keep one owner and one visible state
+
+- Give VectoSpark direct work. In VectoDirector the lead chooses when to consult approved helpers, reads their answers and owns the change. In VectoFleet, show assignments, their dependencies and which reports arrived. Helpers and assignments are different responsibilities.
+- Keep the fifteen commands tied to actions. `/goal` adds completion criteria to any mode. Default time and call limits stay empty. Treat provider limits, permission and available slots separately. Let failed tests take precedence over optimistic model output.
+- Use an inset microphone for long editable fields. See the [approved feedback](../../../../docs/PLATINUM-UI.md#dictation-feedback). Preserve a silent default and a single input owner. Test keyboard use, the narrowest tile and a quiet input.
+- Keep [the signup example](../../../../docs/examples/signup.html) usable. Show a builder what changes on a narrow phone, how to check the result and how to get the app.
+
 ## Choose the test
 
 Run from the repository root against a matching production build in an isolated profile. See [verification](../../../../docs/DESKTOP-VERIFICATION.md#reproduction) for dependencies and setup.
@@ -50,6 +57,8 @@ Run from the repository root against a matching production build in an isolated 
 | Selection, Week and 5h, Settings, Vault, narrow findings | desktop-additions.py with selection-lint.js, desktop-menu.py, thread-links.py, rendered Impeccable |
 | Live coordinator, model assignment and folder creation | voice-coordinator.py, ui-workflows.py, Rust voice_coordinator and voice::workspace tests |
 | Review history, fixing, VectoCheck | desktop-continuity.py, desktop-additions.py, Rust vectocheck tests, engine-recovery.py |
+| Director, goals, commands and teams | director-engine.py, workbench-commands.py, fleet-engine.py, fleet-scale.py, fleet-overview.py, fleet-activity.py |
+| Field dictation, contrast and signup | mic-feedback.py, theme-contrast.py, signup-example.py |
 | Speech | narration.mjs, voice-interruptions.mjs, phase3-voice-check.mjs |
 | Review, Fleet, recovery and tools | review-board.py, phase2-review-check.mjs, ui-workflows.py, browser-tabs.py, desktop-continuity.py, engine-recovery.py |
 | Desktop integration | workflow-coverage.mjs, parity-check.mjs, visual-check.mjs, platinum-references.py, phase4-e2e-check.mjs, Rust workspace tests |

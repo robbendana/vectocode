@@ -30,13 +30,16 @@
   --vc-on-accent: #111317;
   --vc-accent-ink: #d4e0ed;
   --vc-accent-edge: transparent;
+  --vc-highlight: var(--vc-accent);
+  --vc-highlight-text: var(--vc-on-accent);
+  --vc-control: #7c848e;
   --vecto: var(--vc-accent-ink);
   --vecto-line: color-mix(in srgb, var(--vc-accent-ink) 34%, transparent);
   --vecto-wash: color-mix(in srgb, var(--vc-accent-ink) 8%, transparent);
   --blue: var(--vc-accent-ink);
   --green: #79c99c;
   --red: #ed918c;
-  accent-color: var(--vc-accent);
+  accent-color: var(--vc-accent-ink);
   --font: "Inter Variable", Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: "Geist Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -152,12 +155,12 @@ svg.i {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--vc-control);
   border-radius: 99px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--text-2);
 }
 
 ::-webkit-scrollbar-track {
@@ -1058,7 +1061,7 @@ button.quota-row:hover {
 .pop {
   position: fixed;
   z-index: 70;
-  background: #141519;
+  background: var(--card);
   border: 1px solid var(--line-2);
   border-radius: 10px;
   padding: 12px;
@@ -1152,7 +1155,7 @@ button.quota-row:hover {
 
 .ctx-mi.danger:hover {
   background: rgba(224, 93, 85, 0.12);
-  color: #f3857e;
+  color: var(--red);
 }
 
 /* ---------- Switches, Inputs, Buttons & Badges ---------- */
@@ -1190,7 +1193,7 @@ button.quota-row:hover {
 
 .switch[aria-checked="true"]::after {
   transform: translateX(14px);
-  background: #ffffff;
+  background: var(--vc-on-accent);
 }
 
 .field {
@@ -1215,7 +1218,7 @@ button.quota-row:hover {
 
 .field:focus {
   border-color: var(--line-3);
-  background: #1e2026;
+  background: var(--elevated);
 }
 
 textarea.field {
@@ -1241,7 +1244,7 @@ select.field {
 
 select.field option,
 select.field optgroup {
-  background: #16171b;
+  background: var(--card);
   color: var(--text);
 }
 
@@ -1334,7 +1337,7 @@ select.field optgroup {
 .btn-sec.on {
   background: var(--hover);
   border-color: var(--line-3);
-  color: #ffffff;
+  color: var(--text);
 }
 
 .btn-ghost {
@@ -1372,7 +1375,7 @@ select.field optgroup {
 
 .btn-danger:hover:not(:disabled) {
   background: rgba(224, 93, 85, 0.12);
-  color: #f3857e;
+  color: var(--red);
 }
 
 .btn-sm {
@@ -1460,7 +1463,7 @@ select.field optgroup {
 .hero-glyph {
   width: 36px;
   height: 36px;
-  color: #464a56;
+  color: var(--text-3);
   margin-bottom: 16px;
 }
 
@@ -1845,7 +1848,7 @@ select.field optgroup {
 .menu {
   position: absolute;
   z-index: 40;
-  background: #141519;
+  background: var(--card);
   border: 1px solid var(--line-2);
   border-radius: 10px;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72);
@@ -1864,6 +1867,32 @@ select.field optgroup {
   bottom: calc(100% + 6px);
   left: 0;
   right: 0;
+}
+
+#slash-menu {
+  max-height: min(45vh, 400px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#slash-menu [data-command] {
+  display: grid;
+  grid-template-columns: minmax(8.5em, 30%) 1fr;
+  gap: 8px;
+  min-height: 36px;
+  text-align: left;
+}
+#slash-menu [data-command] :is(.ds,.nm) {
+  color: var(--text-2);
+  font-size: clamp(12px, var(--workspace-size), 16px);
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#slash-menu [data-command] .nm { color: var(--text); }
+#slash-menu [aria-selected=true] .nm { font-weight: 600; }
+@media (max-width: 540px) {
+  #slash-menu [data-command] { grid-template-columns: 1fr; gap: 2px; }
 }
 
 .menu.pop-up {
@@ -2036,7 +2065,7 @@ select.field optgroup {
 
 .user-bubble {
   max-width: 82%;
-  background: #1b1d22;
+  background: var(--elevated);
   border: 1px solid rgba(255, 255, 255, 0.055);
   border-radius: 14px;
   padding: 10px 15px;
@@ -2050,7 +2079,7 @@ select.field optgroup {
 .lead-text {
   font-size: 14px;
   line-height: 1.68;
-  color: #e8e9ed;
+  color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2323,7 +2352,7 @@ select.field optgroup {
 
 .run-cancel {
   border-color: rgba(224, 93, 85, 0.35);
-  color: #f2c7c4;
+  color: var(--red);
 }
 
 .run-cancel:hover:not(:disabled) {
@@ -2466,7 +2495,7 @@ select.field optgroup {
 .modal {
   width: 540px;
   max-width: calc(100vw - 24px);
-  background: #131418;
+  background: var(--tray);
   border: 1px solid var(--line-2);
   border-radius: 12px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
@@ -2607,7 +2636,7 @@ kbd {
 }
 
 .toast {
-  background: #191b20;
+  background: var(--elevated);
   border: 1px solid var(--line-2);
   border-radius: 9px;
   padding: 8px 14px;
@@ -2725,7 +2754,7 @@ input.rp-launch-search:hover {
 
 input.rp-launch-search:focus {
   border-color: var(--line-3);
-  background: #1e2026;
+  background: var(--elevated);
 }
 
 .rp-launch-search:not(input) {
@@ -2744,7 +2773,7 @@ input.rp-launch-search:focus {
 
 .rp-launch-search:not(input):focus-within {
   border-color: var(--line-3);
-  background: #1e2026;
+  background: var(--elevated);
 }
 
 .rp-launch-search:not(input) input {
@@ -3248,7 +3277,7 @@ pre.code {
 .md-prose {
   font-size: 13.5px;
   line-height: 1.72;
-  color: #d4d7de;
+  color: var(--text);
   padding: 4px 2px;
   overflow-wrap: anywhere;
 }
@@ -3295,7 +3324,7 @@ pre.code {
 .md-reader p,
 .md-prose .md-p {
   margin: 0 0 11px;
-  color: #cfd2da;
+  color: var(--text);
 }
 
 .md-reader strong,
@@ -3310,7 +3339,7 @@ pre.code {
 .md-prose ol {
   margin: 0 0 12px;
   padding-left: 20px;
-  color: #cfd2da;
+  color: var(--text);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -3334,7 +3363,7 @@ pre.code {
 
 /* Single-border code block (zero double-border on pre inside wrap) */
 .md-code-wrap {
-  background: #0e0f12;
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 8px;
   margin: 10px 0 14px;
@@ -3358,7 +3387,7 @@ pre.code {
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.6;
-  color: #dcdfe6;
+  color: var(--text);
   overflow-x: auto;
   margin: 0;
   max-height: none;
@@ -3368,8 +3397,8 @@ pre.code {
 .md-inline-code {
   font-family: var(--mono);
   font-size: 0.88em;
-  color: #e4e6ec;
-  background: rgba(255, 255, 255, 0.065);
+  color: var(--text);
+  background: var(--elevated);
   padding: 1.5px 5px;
   border-radius: 4px;
 }
@@ -3445,7 +3474,7 @@ pre.code {
   min-height: 400px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #141519;
+  background: var(--card);
   display: block;
 }
 
@@ -3555,8 +3584,8 @@ pre.code {
 }
 
 .dl.ctx { color: var(--text-3); }
-.dl.add { background: rgba(70, 184, 121, 0.085); border-left-color: var(--green); color: #cdebd8; }
-.dl.del { background: rgba(224, 93, 85, 0.085); border-left-color: var(--red); color: #f2c7c4; }
+.dl.add { background: rgba(70, 184, 121, 0.085); border-left-color: var(--green); color: var(--green); }
+.dl.del { background: rgba(224, 93, 85, 0.085); border-left-color: var(--red); color: var(--red); }
 
 /* ---------- Outputs, Previews & Review Pins ---------- */
 .art-grid {
@@ -3589,7 +3618,7 @@ pre.code {
 .art-preview {
   height: 62px;
   padding: 9px 10px;
-  background: #14161b;
+  background: var(--card);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -3606,7 +3635,7 @@ pre.code {
 .art-preview .bar {
   height: 4px;
   border-radius: 2px;
-  background: #282b33;
+  background: var(--hover);
 }
 
 .art-preview .bar.g {
@@ -3876,7 +3905,7 @@ pre.code {
   z-index: 8;
   width: 248px;
   max-width: calc(100% - 12px);
-  background: #141519;
+  background: var(--card);
   border: 1px solid var(--line-2);
   border-radius: 10px;
   padding: 10px;
@@ -3905,7 +3934,7 @@ pre.code {
   position: fixed;
   z-index: 85;
   width: 340px;
-  background: #141519;
+  background: var(--card);
   border: 1px solid var(--line-2);
   border-radius: 12px;
   padding: 11px;
@@ -4398,7 +4427,7 @@ body.rp-expanded .doc-pdf-frame {
 
 .inline-err {
   font-size: 12.5px;
-  color: #f2c7c4;
+  color: var(--red);
   background: rgba(224, 93, 85, 0.08);
   border: 1px solid rgba(224, 93, 85, 0.32);
   border-radius: 8px;
@@ -5247,7 +5276,7 @@ body.rp-expanded .doc-pdf-frame {
   max-width: calc(100% - 96px);
   margin: 0 auto;
   padding: 0;
-  background: #141519;
+  background: var(--card);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-bottom: 0;
   border-radius: 12px 12px 0 0;
@@ -5312,7 +5341,7 @@ body.rp-expanded .doc-pdf-frame {
   max-width: calc(100vw - 24px);
   padding: 12px 14px;
   border-radius: 12px;
-  background: #1a1b20;
+  background: var(--elevated);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
   display: flex;
@@ -5426,7 +5455,7 @@ body.rp-expanded .doc-pdf-frame {
 
 /* ---------- Voice Transcript Card & Right-Panel Drawer ---------- */
 .vt-card {
-  background: #141519;
+  background: var(--card);
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 12px;
   padding: 14px 16px;
@@ -5563,8 +5592,8 @@ body.rp-expanded .doc-pdf-frame {
 
 .vt-turn.user .vt-msg {
   max-width: 82%;
-  background: #23252c;
-  color: #f2f3f5;
+  background: var(--elevated);
+  color: var(--text);
   padding: 9px 14px;
   border-radius: 16px;
   font-size: 13.5px;
@@ -5576,7 +5605,7 @@ body.rp-expanded .doc-pdf-frame {
 .vt-turn.assistant .vt-msg {
   font-size: 13.5px;
   line-height: 1.58;
-  color: #e4e7ee;
+  color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -5677,7 +5706,7 @@ body.companion {
   background: rgba(224, 93, 85, 0.07);
   border-radius: 10px;
   font-size: 12.5px;
-  color: #f2c7c4;
+  color: var(--red);
 }
 
 .cmp .field,
@@ -5924,7 +5953,7 @@ body.companion {
 
 .preset-card.on .preset-t,
 .preset-card[aria-pressed="true"] .preset-t {
-  color: #ffffff;
+  color: var(--text);
 }
 
 .preset-s {
@@ -5986,7 +6015,7 @@ body.companion {
 .chip-toggle[aria-pressed="true"] {
   background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.26);
-  color: #ffffff;
+  color: var(--text);
   font-weight: 500;
 }
 

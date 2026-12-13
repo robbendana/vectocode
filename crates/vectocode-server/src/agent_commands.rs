@@ -95,6 +95,8 @@ pub(super) async fn execute(
         return Err(usage());
     }
     let mut request = PostRunReq {
+        goal_id: None,
+        director: None,
         documents: vec![],
         reply_to: None,
         media_frames: None,

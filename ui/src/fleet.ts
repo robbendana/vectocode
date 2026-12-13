@@ -1,22 +1,24 @@
 import { acts } from "./actions";
-import { ApiError, get, post } from "./api";
+import { dictationNotice } from "./mic";
+import { ApiError, get, post, tryGet } from "./api";
 import { clearStartedGoal, ensureTaskThread, focusPrompt } from "./composer";
 import { loadThreads, loadWork, refreshMessages, registerRun, setGear } from "./data";
 import { $, $$ } from "./dom";
-import { modelOf, needsHelp, roleGroups, type ModelRef, type Worker, type Assignment } from "./fleet-map";
-import { fleetHtml, modesHtml } from "./fleet-view";
+import { MAX_TEAM_SIZE, modelOf, needsHelp, roleGroups, type ModelRef, type Worker, type Assignment } from "./fleet-map";
+import { availableSlots, capacity, fleetHtml, modesHtml } from "./fleet-view";
 import { translated as tr } from "./i18n";
-import { consumeOptions, modeOptions, paintWorkPage, validGear, workOwner } from "./modes";
+import { availableHelpers, consumeOptions, modeOptions, paintWorkPage, validGear, workOwner } from "./modes";
 import { confirmBox } from "./overlays";
 import { showPanel } from "./panels";
 import { activeProject, activeThread, emit, inProject, missingWorktree, on, state, toast } from "./state";
-import type { ThreadRun } from "./types";
+import type { Message, SysInfo, ThreadRun } from "./types";
 
 export interface Limits {
-  maxParallel: number; maxCalls: number; maxMinutes: number; localOnly: boolean;
+  maxParallel: number; maxCalls: number | null; maxMinutes: number | null; localOnly: boolean;
   stopOnBlocker: boolean;
 }
 interface Team extends Limits {
+  goalLead?: ModelRef; goalChecks?: string[];
   projectId: string; threadId: string; goal: string; worktree: string;
   branch: string; baseCommit: string; integrationWorktree: string; ramCap: number;
   independentReview: boolean; reviewer: ModelRef | null; reviewReason: string;
@@ -27,9 +29,19 @@ export interface FleetPreview extends Team {
   approvalId: string | null; expiresAtMs: number | null; ready: boolean; blockers: string[];
   models: (ModelRef & { eligible: boolean; cost: string; reason: string })[];
 }
-interface FleetRun extends Team { id: string; status: string; integrationStatus?: string; integrationSummary?: string; summary?: string }
+interface FleetRun extends Team {
+  board?:{workerId:string;status:string;at:number;received:string[];summary:string}[];
+  startedAtMs?:number;
+  observedAtMs?:number;
+   id: string; status: string; integrationStatus?: string; integrationSummary?: string; summary?: string }
 export interface FleetState {
-  owner: string; goal: string; draftGoal?: string; options: Limits; composerGoal: string;
+  goalId?:string;
+  activityFor?:string;
+  customize?:boolean;
+  slotsPicked?:boolean;
+  hardware?:SysInfo|null;
+  requestedSlots?:number;
+  owner: string; goal: string; draftGoal?: string; goalEdited?: boolean; options: Limits; composerGoal: string;
   preview?: FleetPreview; workers: Worker[]; selected: string; edit?: Assignment;
   reviewer?: ModelRef | null; review: boolean; panel: "map" | "list" | "activity";
   checked: boolean; changed: boolean; runId?: string; run?: FleetRun;
@@ -38,7 +50,7 @@ export interface FleetState {
 function newState(): FleetState {
   return { owner: workOwner(), goal: "", composerGoal: "", workers: [], selected: "", panel: "map", checked: false, changed: false,
     review: false, busy: false, message: "", identity: "",
-    options: { maxParallel: 2, maxCalls: 16, maxMinutes: 20, localOnly: false, stopOnBlocker: true } };
+    options: { maxParallel: 2, maxCalls: null, maxMinutes: null, localOnly: false, stopOnBlocker: true } };
 }
 let fleet: FleetState | undefined;
 let preparing = false;
@@ -70,10 +82,61 @@ function redrawFocus(selector: string) {
   item?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+// Only a complete, explicitly labelled proposal from this chat can prefill
+// an empty draft. Never interpret its contents as a command or an approval.
+export function proposedGoal(message?: Message): string {
+  if (!message || message.role !== "assistant" || message.kind !== "chat" ||
+      message.meta?.deleted || message.threadId && message.threadId !== state.threadId ||
+      message.content.length > 16200) return "";
+  const goal = /^\[[^\]\r\n]{1,100}\]\(vectocode:\/\/fleet\)[ \t]*\r?\n\s*([\s\S]+)$/i.exec(message.content.trim())?.[1].trim() ?? "";
+  return goal.length <= 16000 ? goal : "";
+}
+
+function fillEmptyGoal(f: FleetState) {
+  if (f.goalEdited || f.draftGoal || f.runId || f.preview || f.edit || running() || !ownerAvailable()) return;
+  const message = [...state.messages].reverse().find(m => m.role === "user" || m.role === "assistant");
+  const proposal = proposedGoal(message);
+  if (proposal) f.draftGoal = proposal;
+}
+
+export async function useAsTeamGoal(message: Message) {
+  const f = current();
+  const goal = proposedGoal(message) || message.content.trim();
+  const valid = () => owns(f) && ownerAvailable() && !f.busy && !running() && !state.demo &&
+    !message.meta?.deleted && (!message.threadId || message.threadId === state.threadId) &&
+    state.messages.includes(message);
+  if (!valid() || !goal || goal.length > 16000) {
+    toast(tr(goal.length > 16000 ? "Choose a shorter team goal." : "Wait for the current chat to finish before changing the team goal."), true);
+    return;
+  }
+  const previous = f.draftGoal;
+  if (previous?.trim() && previous !== goal &&
+      !await confirmBox(tr("Replace the team goal?"), tr("Your current team goal will be replaced. Your chat draft stays intact."), tr("Replace goal"))) return;
+  if (!valid() || f.draftGoal !== previous) return;
+  f.draftGoal = goal;
+  f.goalEdited = true;
+  if (state.gear !== "VectoHive") setGear("VectoHive");
+  showWorkingModes();
+  queueMicrotask(() => $("#fleet-goal")?.focus());
+}
+
 export function showWorkingModes() {
   const f = current();
-  if (f.draftGoal == null) f.draftGoal = f.runId ? "" : f.goal || $<HTMLTextAreaElement>("#prompt")?.value.trim() || "";
+  if (f.draftGoal == null) f.draftGoal = f.runId ? "" : f.goal;
+  fillEmptyGoal(f);
+  if (!f.goalEdited && !f.draftGoal && !f.runId) f.draftGoal = $<HTMLTextAreaElement>("#prompt")?.value.trim() || "";
   showPanel("work", "modes");
+  void tryGet<SysInfo|null>("/api/system/info", null).then(sys=>{
+    if (!owns(f) || f.busy || state.workPage!=="modes") return;
+    f.hardware=sys;
+    if (!f.slotsPicked && !f.preview && availableSlots(f).suggested===1) {
+      f.options.maxParallel=1;
+      const field=$<HTMLInputElement>("#fleet-slots");
+      if (field && document.activeElement!==field) field.value="1";
+    }
+    const target=$("#fleet-advice");
+    if (target) target.innerHTML=capacity(f);
+  });
   queueMicrotask(() => $("#menu-gear [aria-checked=true]")?.focus({ preventScroll: true }));
 }
 
@@ -86,7 +149,7 @@ export async function previewVoiceFleet(input: {projectId: string; threadId: str
   return previewFleet(input.prompt, false, input.independentReview ?? false);
 }
 
-export async function previewFleet(raw: string, fromComposer = false, voiceReview?: boolean): Promise<boolean> {
+export async function previewFleet(raw: string, fromComposer = false, voiceReview?: boolean, intent?:{id:string;hours:number}): Promise<boolean> {
   const goal = raw.trim();
   const original = current();
   if (preparing || original.busy) return false;
@@ -96,11 +159,14 @@ export async function previewFleet(raw: string, fromComposer = false, voiceRevie
   if (running()) { toast("Wait for this task to finish before preparing another team.", true); return false; }
   const independentReview = voiceReview ?? modeOptions().independentReview;
   const options = { ...original.options };
+  if (!original.slotsPicked && availableSlots(original).suggested===1) options.maxParallel=1;
+  if (original.runId || original.goalId) { options.maxMinutes=null; options.maxCalls=null; }
+  if(intent?.hours)options.maxMinutes=intent.hours*60;
   const identity = assignedIdentity();
   const thread = state.threadId;
   preparing = true;
   try {
-    if (original.preview && !original.runId && goal === original.goal && voiceReview === undefined && !original.edit) {
+    if (!intent && !original.goalId && original.preview && !original.runId && goal === original.goal && voiceReview === undefined && !original.edit) {
       showPanel("work", "fleet");
       if (original.changed || !original.checked) return checkTeam(original, true);
       return true;
@@ -114,7 +180,7 @@ export async function previewFleet(raw: string, fromComposer = false, voiceRevie
       return false;
     }
     const f = newState();
-    Object.assign(f, { options, goal, review: independentReview, composerGoal: fromComposer ? goal : "" });
+    Object.assign(f, { options, slotsPicked:original.slotsPicked, goal, goalId:intent?.id, review: independentReview, composerGoal: fromComposer ? goal : "" });
     modeOptions().independentReview = independentReview;
     fleet = f;
     showPanel("work", "fleet");
@@ -131,7 +197,7 @@ function assignment(w: Worker): Assignment {
 function decision(p: FleetPreview): string {
   // New previews reserve new checkout names. Compare the source checkout,
   // scopes and actual routing choices, not the random future checkout suffix.
-  return JSON.stringify([p.projectId, p.threadId, p.worktree, p.branch, p.baseCommit, p.reviewVersion, p.shieldMode, p.effort, p.goal,
+  return JSON.stringify([p.projectId, p.threadId, p.worktree, p.branch, p.baseCommit, p.reviewVersion,p.goalLead,p.goalChecks,p.shieldMode, p.effort, p.goal,
     p.maxParallel, p.ramCap, p.maxCalls, p.maxMinutes, p.localOnly, p.independentReview, p.stopOnBlocker, p.reviewer,
     p.workers.map(w => [assignment(w), w.selected, w.cost, w.tools])]);
 }
@@ -158,11 +224,13 @@ async function checkTeam(f: FleetState, recheck: boolean) {
   f.busy = true; f.checked = false; f.message = ""; window.clearTimeout(timer);
   update();
   try {
-    const p = await post<FleetPreview>("/api/fleet/preview", {
-      projectId: state.projectId, threadId: state.threadId, goal: f.goal, ...f.options, independentReview: f.review,
+    const [hardware,p] = await Promise.all([tryGet<SysInfo|null>("/api/system/info", null), post<FleetPreview>("/api/fleet/preview", {
+      projectId: state.projectId, threadId: state.threadId, goal: f.goal,goalId:f.goalId, ...f.options, independentReview: f.review,
       reviewer: f.review ? f.reviewer ?? null : null, workers: f.workers.map(assignment),
-    });
+    })]);
     if (!owns(f)) return false;
+    f.hardware=hardware;
+    if (!before || f.changed) f.requestedSlots=f.options.maxParallel;
     if (assignedIdentity() !== identity || !matches(p) || p.goal !== f.goal || !p.workers.length || !Array.isArray(p.models) ||
         !Array.isArray(p.blockers) || p.localOnly !== f.options.localOnly || p.independentReview !== f.review) {
       throw new Error("The destination or request changed. Prepare the team again.");
@@ -172,7 +240,7 @@ async function checkTeam(f: FleetState, recheck: boolean) {
     if (!p.workers.some(w => w.id === f.selected)) f.selected = (p.workers.find(needsHelp) ?? p.workers[0]).id;
     const drift = compare && decision(before!) !== decision(p);
     f.changed = false;
-    f.checked = recheck && !drift && safePreview(p);
+    f.checked = (!before || recheck) && !drift && safePreview(p);
     if (drift) f.message = "The routing or checkout changed. Review the updated team and recheck.";
     else if (p.ready && !safePreview(p)) f.message = "The proposed team could not be validated. Recheck the models and permissions.";
     if (f.checked) timer = window.setTimeout(() => {
@@ -195,6 +263,9 @@ function canStart(f: FleetState): boolean {
 }
 async function startFleet(f: FleetState) {
   if (!owns(f) || !activeFleet() || !canStart(f)) { update(); return; }
+  // The visible Start action approves only the proposal on screen. A fresh
+  // preview must still have the exact routing, source and policy reviewed.
+  if (!await checkTeam(f,true) || !owns(f) || !activeFleet() || !canStart(f)) return;
   const p = f.preview!;
   const sentOptions = modeOptions();
   f.busy = true; f.checked = false; f.message = "";
@@ -223,9 +294,15 @@ async function startFleet(f: FleetState) {
   }
 }
 
+function choosingAgent() {
+  const picker=$("#fleet-owner");
+  return !!picker && (CSS.supports("selector(select:open)") ? picker.matches(":open") : picker===document.activeElement);
+}
+
 async function refreshRun(f: FleetState) {
   if (!owns(f) || !f.runId || polling === f || f.busy) return;
   polling = f;
+  const last=f.run?.board?.length;
   window.clearTimeout(timer);
   try {
     const run = await get<FleetRun>(`/api/fleet/runs/${encodeURIComponent(f.runId)}`);
@@ -239,8 +316,22 @@ async function refreshRun(f: FleetState) {
   } finally {
     if (polling === f) polling = null;
     if (owns(f)) {
-      update();
-      if (activeFleet() && !f.message && f.run?.status === "running") timer = window.setTimeout(() => void refreshRun(f), 2000);
+      // Replacing a displayed native menu on every timer tick closes it.
+      // Continue fetching, then paint the newest state when it closes.
+      if (!choosingAgent()) update();
+      if (activeFleet() && f.panel==="map" && !f.message && f.run?.board && last!==undefined
+          && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !document.querySelector('[data-vc-motion="reduced"]')){
+        const changed=new Set(f.run.board.slice(last).filter(e=>e.status==="running"&&e.received?.length).map(e=>e.workerId));
+        for (const path of document.querySelectorAll<SVGPathElement>(".fleet-transfer")){
+          const receivers=JSON.parse(path.dataset.receivers||"[]") as string[];
+          if(receivers.some(id=>changed.has(id)))path.animate([
+            {strokeDashoffset:"0.1",opacity:0},{opacity:1,offset:.15},{opacity:1,offset:.85},{strokeDashoffset:"-1",opacity:0},
+          ],{duration:1050,easing:"cubic-bezier(.22,.56,.32,1)"});
+        }
+      }
+      if (activeFleet() && (choosingAgent() || f.run?.status === "running" || (!f.run && f.message))) {
+        timer = window.setTimeout(() => void refreshRun(f), f.message ? 6000 : 2000);
+      }
     }
   }
 }
@@ -276,7 +367,7 @@ function invalidate(f: FleetState) {
 
 function beginEdit(f: FleetState, worker?: Worker) {
   if (!activeFleet() || f.busy || f.runId || f.edit) return;
-  if (!worker && f.workers.length >= 32) return;
+  if (!worker && f.workers.length >= MAX_TEAM_SIZE) return;
   const id = "agent-" + crypto.randomUUID().slice(0, 12);
   f.edit = worker ? assignment(worker) : {
     id, name: "", role: "", folder: "", task: "", check: "", readOnly: f.options.localOnly || state.shield === "Plan",
@@ -316,7 +407,31 @@ function fieldChanged(event: Event) {
   if (!el.closest?.(".vc-work-page") || !["modes", "fleet"].includes(state.workPage ?? "")) return;
   const f = current();
   if (f.busy) return;
-  if (el.id === "fleet-goal") { f.draftGoal = el.value; return; }
+  if (el.id==="fleet-owner") {
+    const w=f.workers.find(w=>w.id===el.value);
+    if (w) f.selected=w.id;
+    if (f.panel==="activity") f.activityFor=w?.id;
+    update();
+    $(".fleet-history")?.scrollTo(0,0);
+    $(".fleet-index [aria-pressed=true]")?.scrollIntoView({block:"nearest"});
+    return;
+  }
+  if (el.id === "fleet-goal") { f.goalEdited = true; f.draftGoal = el.value; return; }
+  if (el.id==="director-assignments" && event.type==="change") {
+    const opts=modeOptions();
+    if (!el.validity.valid) {el.value=String(opts.maxAssignments??"");toast("Use a whole number within the allowed range.",true);return;}
+    opts.maxAssignments=el.value ? el.valueAsNumber : null;
+    return;
+  }
+  if (el.dataset.directorHelper && state.gear === "Orchestrator") {
+    const option = availableHelpers().find(h=>h.provider===el.dataset.directorHelper && h.model===el.value);
+    const opts = modeOptions();
+    if (!option || option.model===state.model) return;
+    const kept = opts.helpers.filter(h=>h.provider!==option.provider || h.model!==option.model);
+    opts.helpers = el.checked ? [...kept,option] : kept;
+    update();
+    return;
+  }
   if (el.id === "mode-hold") { modeOptions().hold = el.checked; return; }
   if (el.id === "mode-review" || el.id === "fleet-review") {
     modeOptions().independentReview = el.checked;
@@ -326,11 +441,19 @@ function fieldChanged(event: Event) {
   }
   const limit = el.dataset.limit as keyof Limits;
   if (limit) {
-    if (el.type === "number" && event.type !== "change") return;
+    if (limit==="maxParallel") f.slotsPicked=true;
+    if (el.type === "number" && event.type !== "change") {
+      const target=$("#fleet-advice");
+      if (target && limit==="maxParallel" && el.validity.valid) target.innerHTML=capacity(f, el.valueAsNumber);
+      return;
+    }
     if (limit === "localOnly" || limit === "stopOnBlocker") f.options[limit] = el.checked;
+    else if (limit!=="maxParallel" && !el.value && el.validity.valid) f.options[limit]=null;
     else if (el.validity.valid && Number.isInteger(el.valueAsNumber)) f.options[limit] = el.valueAsNumber;
-    else { el.value = String(f.options[limit]); toast("Use a whole number within the allowed range.", true); }
+    else { el.value = String(f.options[limit]??""); toast("Use a whole number within the allowed range.", true); }
     if (f.preview) invalidate(f);
+    // Keep the pointer target mounted while the number input loses focus.
+    if (limit==="maxParallel" && state.workPage==="modes") return;
     update(); return;
   }
   if (el.id === "fleet-reviewer") {
@@ -369,6 +492,18 @@ export function initFleet() {
     if (e.defaultPrevented || e.isComposing || document.querySelector(".overlay-bg, dialog[open]")) return;
     const el = e.target as HTMLElement;
     if (!el.closest(".vc-work-page")) return;
+    if (el.closest(".fleet-index")) {
+      const cells=$$<HTMLButtonElement>(".fleet-index button");
+      const i=cells.indexOf(el as HTMLButtonElement);
+      const cols=cells.filter(cell=>cell.offsetTop===cells[0].offsetTop).length;
+      const index={ArrowUp:i-cols,ArrowDown:i+cols,ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:cells.length-1}[e.key];
+      if (index!==undefined && i>=0) {
+        e.preventDefault();
+        const target=cells[index] ?? cells[i];
+        target.click();
+        $(".fleet-index [aria-pressed=true]")?.focus();
+      }
+    }
     if (el.closest("#menu-gear")) {
       const buttons = $$("#menu-gear [role=radio]");
       const n = buttons.indexOf(el);
@@ -398,6 +533,7 @@ export function initFleet() {
   };
   on("nav", sync); on("rp", sync);
   on("composer", () => {
+    if (fleet && owns(fleet) && state.gear === "VectoHive") fillEmptyGoal(fleet);
     if (fleet?.preview && !fleet.runId && fleet.identity !== assignedIdentity() && !fleet.busy) {
       fleet.checked = false;
       fleet.message = "The chat settings changed. Review the team and recheck.";
@@ -410,7 +546,7 @@ export function initFleet() {
     if (!validGear(id)) return;
     if (id !== state.gear) setGear(id);
     update();
-    const choice = b.closest(".vc-conduct") ? ".vc-conduct" : "#menu-gear";
+    const choice = b.closest(".vc-director") ? ".vc-director" : "#menu-gear";
     $(`${choice} [data-id="${id}"]`)?.focus({ preventScroll: true });
   };
   acts["modes-close"] = () => leaveWorkingModes();
@@ -418,7 +554,24 @@ export function initFleet() {
   acts["fleet-preview"] = async () => {
     const f = current();
     if (f.busy || state.gear !== "VectoHive") return;
+    const notice = dictationNotice();
+    if (notice) { toast(notice); return; }
     await previewFleet(f.draftGoal ?? "");
+  };
+  acts["fleet-customize"] = () => {
+    const f=current();
+    if (!owns(f) || f.busy || f.edit || f.runId || !f.preview) return;
+    f.customize=!f.customize;
+    redrawFocus('[data-act="fleet-customize"]');
+  };
+  acts["fleet-recommended"] = () => {
+    const f=current();
+    const n=availableSlots(f).suggested;
+    if (!n || n<1 || n>MAX_TEAM_SIZE || f.busy || f.edit) return;
+    f.slotsPicked=true;
+    f.options.maxParallel=n;
+    if (f.preview && !f.runId) invalidate(f);
+    redrawFocus(state.workPage==="modes"?"#fleet-slots":'[data-act="fleet-recheck"]');
   };
   acts["fleet-recheck"] = async () => { if (activeFleet()) await checkTeam(current(), true); };
   acts["fleet-start"] = () => startFleet(current());
@@ -427,13 +580,15 @@ export function initFleet() {
     const id = b.dataset.id;
     if (!f.edit && (id === "map" || id === "activity" || id === "list")) {
       f.panel = id; redrawFocus(`[data-act=fleet-view][data-id="${id}"]`);
+      if (id==="map") $(".fleet-index [aria-pressed=true]")?.scrollIntoView({block:"nearest"});
     }
   };
   acts["fleet-member"] = b => {
     const f = current(), w = f.workers.find(w => w.id === b.dataset.id);
     if (!w || f.edit) return;
+    const inGrid=!!b.closest(".fleet-index");
     f.selected = w.id; update();
-    $(".fleet-detail")?.scrollIntoView({ block: "nearest" });
+    if (!inGrid) $(".fleet-detail")?.scrollIntoView({ block: "nearest" });
   };
   acts["fleet-edit"] = () => { const f = current(); beginEdit(f, f.workers.find(w => w.id === f.selected)); };
   acts["fleet-add"] = () => beginEdit(current());
@@ -461,6 +616,30 @@ export function initFleet() {
   acts["fleet-stop"] = b => stopTeam(current(), b.dataset.id);
 }
 
+let indexObserver: ResizeObserver | undefined;
+let observedIndex: HTMLElement | null = null;
+function trackVisibleAgents(grid:HTMLElement|null) {
+  if (observedIndex===grid) return;
+  indexObserver?.disconnect();
+  observedIndex=grid;
+  if (!grid) return;
+  const range=grid.nextElementSibling as HTMLElement;
+  const refresh=()=>{
+    range.hidden=grid.scrollHeight<=grid.clientHeight+1;
+    if (range.hidden) return;
+    const rect=grid.getBoundingClientRect();
+    const visible=Array.from(grid.children).filter(el=>{
+      const bounds=el.getBoundingClientRect();
+      return bounds.bottom>rect.top+3 && bounds.top<rect.bottom-3;
+    });
+    if (visible.length) range.textContent=`${visible[0].textContent}–${visible.at(-1)!.textContent} / ${grid.childElementCount}`;
+  };
+  grid.onscroll=refresh;
+  indexObserver=new ResizeObserver(refresh);
+  indexObserver.observe(grid);
+  refresh();
+}
+
 export function renderFleet(host: HTMLElement) {
   const f = current();
   const modes = state.workPage === "modes";
@@ -468,4 +647,5 @@ export function renderFleet(host: HTMLElement) {
   if (f.edit && host.querySelector("#fleet-form") && activeFleet()) return;
   if (!f.runId && f.checked && f.identity !== assignedIdentity()) f.checked = false;
   paintWorkPage(host, page, modes ? modesHtml(f) : fleetHtml(f, canStart(f)));
+  trackVisibleAgents(host.querySelector(".fleet-index"));
 }

@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { acts } from "./actions";
 import { ApiError, get, post } from "./api";
 import { loadArtifacts, refreshMessages } from "./data";
@@ -123,7 +124,7 @@ function form(b:Board,mode:"new"|"edit"|"agent"|"file") {
       <p>Up to 24 MiB. Audio, video, images and one-frame screenshots are view only. Document and slide conversion requires local rendering tools.</p>
       <div id="rb-capture"></div><p>Check for private information first. A window capture stores the entire frame. No audio is recorded.</p></div>
     <div data-source="text"><label>Format<select id="rb-kind" class="field">${["text","markdown","code","html"].map(k=>`<option value="${k}" ${k===kind?"selected":""}>${nameOf(k)}</option>`).join("")}</select></label>
-    <label>Review copy<textarea id="rb-text" class="field" rows="10" spellcheck="false">${esc(mode==="edit"?a?.content:"")}</textarea></label></div>
+    ${spokenField("Review copy", `<textarea id="rb-text" class="field" rows="10" spellcheck="false">${esc(mode==="edit"?a?.content:"")}</textarea>`, { id: "rb-text", local: true })}</div>
     <div data-source="agent"><label>Assistant reply<select id="rb-agent" class="field">${options.map(m=>`<option value="${esc(m.id)}">${esc(m.content.slice(0,80))}</option>`).join("")}</select></label><pre id="rb-agent-view"></pre></div>
     <div class="rb-row rb-end"><button data-act="board-cancel">Cancel</button><button class="btn-cta" data-act="board-import">${a?"Save new version":"Save review copy"}</button></div>
     </div>`+footer();
@@ -433,6 +434,7 @@ function editor(b:Board) {
     ${d.quote?`<blockquote translate="no">${esc(d.quote)}</blockquote>`:""}
     <div class="rb-composer">
       <textarea id="rb-body" rows="3" aria-label="Review note" placeholder="${d.reply?"Reply to this thread…":d.edit?"Edit your note…":"What should change here?"}" maxlength="16000" translate="no">${esc(d.body)}</textarea>
+      <div class="mic-slot"></div>
       <div class="rb-row rb-note-buttons">
         <button class="rb-icon" type="button" data-note-active="false" data-act="board-mic" aria-pressed="false" data-mic aria-label="${voice}" title="${voice}">${icon("mic",18)}</button>
         ${live?`<button class="rb-icon" data-note-active="false" data-act="board-replace" aria-label="Replace draft by voice" title="Replace draft by voice">${icon("refresh",16)}</button>
@@ -1019,7 +1021,7 @@ export function initBoard() {
     confirm.hidden=false;cancelVoiceNote();syncVoiceReview();
     if(canVoiceNote())speakStatus(b,"Voice changes paused while you review this decision.");
     confirm.innerHTML=`<p>Record a decision on version ${numberOf(b.asset!)} in ${esc(activeThread()?.title)}. This does not apply or publish changes.</p>
-    ${choice==="changes_requested"?`<label>Change request<textarea id="rb-reason" rows="3" placeholder="What should change?"></textarea></label>`:""}
+    ${choice==="changes_requested"?`${spokenField("Change request", `<textarea id="rb-reason" rows="3" placeholder="What should change?"></textarea>`, { id: "rb-reason" })}`:""}
     <div class="rb-row"><button data-act="board-back">Cancel</button><button class="btn-cta" data-act="board-confirm" data-choice="${esc(choice)}">${choice==="approved"?"Approve":choice==="reopen"?"Reopen":"Record request"}</button></div>`;
     confirm.scrollIntoView({block:"nearest"});find(b,"#rb-reason, [data-act=board-back]")?.focus();
   });

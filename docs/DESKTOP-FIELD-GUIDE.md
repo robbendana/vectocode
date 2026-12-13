@@ -4,6 +4,16 @@ Use [the roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) 
 
 The [compact sidebar and browser tabs](continuity/pre-100/tabs.png) and [Security workspace](continuity/pre-100/workspace-security-setup.png) show the new interface with synthetic data. Reproduce them with `VECTOCODE_MENU_SHOTS=private/desktop python3 -B tests/desktop-additions.py` after building the UI. Keep these captures separate from the approved Platinum gallery.
 
+## Dictation
+
+Use the mic inside a writing area, including **Team goal**, to add text there. Wait for **Listening**. The accent waveform reacts to the input. The red square ends recording. While **Transcribing…** is visible, wait for editable text. You choose when to send. Changing chats or revising a pending draft prevents a late transcript from replacing your current text.
+
+The stop sound is **off by default**. Use **Settings → Voice → Microphone off sound** to opt in on this device. Reduced motion keeps a still indicator. Dictation, the Live Voice conversation and reading a finished answer aloud are separate controls. Browser recognition can send speech online when allowed. Keep local dictation enabled to use Whisper on this computer.
+
+## Start a task
+
+[Choose a work mode](WORK-MODES.md) in the composer. Select a single worker, a lead that can consult your chosen helpers, or a team working in separate Git copies. Use `/goal` with the desired outcome in that chat. `/pulse` finds active work and decisions across projects.
+
 ## Send or retrieve a file
 
 Select **+ → Add files or screenshots** to import a copy, or paste directly. Expand the file count to review individual files. You can draw on screenshots or switch to extracted text. For formats, privacy and size limits, see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery).

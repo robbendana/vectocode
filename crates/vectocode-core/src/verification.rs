@@ -365,7 +365,58 @@ fn action_guard(key: &str) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
         .map_err(|_| "A check is already running here. Refresh its status.".into())
 }
 
+// Only checks already discovered by the workbench can enter a timed goal.
+// Changing a test recipe or checkout requires another explicit review.
+pub(crate) fn goal_checks(dir: &Path) -> Result<(Vec<String>, String), String> {
+    use sha2::{Digest, Sha256};
+    let tests = recipe(dir, "tests")
+        .ok_or("Add a project test script or a Rust test suite before running a timed goal.")?;
+    let checks: Vec<_> = [
+        recipe(dir, "build"),
+        Some(tests),
+        recipe(dir, "ui"),
+        recipe(dir, "ux"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut hash = Sha256::new();
+
+    hash.update(crate::evidence::head_commit(dir).ok_or_else(stale)?);
+    hash.update(serde_json::json!(checks).to_string());
+    for path in [
+        "package.json",
+        "ui/package.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".npmrc",
+        "ui/.npmrc",
+        ".cargo/config.toml",
+    ] {
+        if !dir.join(path).exists() {
+            continue;
+        }
+        let file = crate::git::workspace_child(dir, path).map_err(|_| stale())?;
+        if file.metadata().map_err(|_| stale())?.len() > 4 * 1024 * 1024 {
+            return Err(stale());
+        }
+        hash.update(path);
+        hash.update(Sha256::digest(std::fs::read(file).map_err(|_| stale())?));
+    }
+    Ok((checks, format!("{:x}", hash.finalize())))
+}
+
 fn execute(dir: &Path, command: &str, revision: &str) -> Result<(i32, u128), String> {
+    execute_check(dir, command, revision, 120, || false).map(|(code, ms, _)| (code, ms))
+}
+
+pub(crate) fn execute_check(
+    dir: &Path,
+    command: &str,
+    revision: &str,
+    seconds: u64,
+    stopped: impl Fn() -> bool,
+) -> Result<(i32, u128, String), String> {
     let mut args = command.split_whitespace();
     let bin = args.next().ok_or("Missing project check.")?;
     let mut cmd = std::process::Command::new(bin);
@@ -402,14 +453,23 @@ fn execute(dir: &Path, command: &str, revision: &str) -> Result<(i32, u128), Str
         return Err(stale());
     }
     let start = std::time::Instant::now();
-    let (code, _, _) = crate::git::wait_for_hook(cmd, 120).map_err(|e| {
+    if stopped() {
+        return Err(stale());
+    }
+    let (code, out, err) = crate::git::wait_for_hook_until(cmd, seconds, stopped).map_err(|e| {
         if e.kind() == std::io::ErrorKind::TimedOut {
-            "The check exceeded two minutes. Its outcome is unknown."
+            "The check timed out or was stopped. Its outcome is unknown."
         } else {
             "The project tool could not be started or monitored. Check the installation."
         }
     })?;
-    Ok((code, start.elapsed().as_millis()))
+    let mut tail: Vec<_> = out.chars().chain(err.chars()).rev().take(1200).collect();
+    tail.reverse();
+    Ok((
+        code,
+        start.elapsed().as_millis(),
+        tail.into_iter().collect(),
+    ))
 }
 
 fn stale() -> String {
@@ -451,7 +511,7 @@ pub async fn decide(
     let cap = resolved.effective["ramHeavyBuildCap"]
         .as_u64()
         .unwrap_or(1)
-        .clamp(1, 16) as u32;
+        .clamp(1, u64::from(crate::settings::MAX_HEAVY_TASKS)) as u32;
     let _permit = limiter
         .try_acquire(cap)
         .ok_or("The build limit is busy. Try again after a running task finishes.")?;

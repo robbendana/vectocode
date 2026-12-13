@@ -39,6 +39,7 @@ function inspect(id: string, page: Inspection["page"]) {
   showPanel("work", page);
   void load(active);
 }
+export const openRunChecks = (id:string) => inspect(id,"checks");
 export const openRunPlan = (id: string) => inspect(id, "plan");
 
 function acceptReports(i: Inspection, result: { reports: Report[] }) {

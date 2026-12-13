@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import "./plugins.css";
 import { acts } from "./actions";
 import { ApiError, get, post, q } from "./api";
@@ -121,8 +122,8 @@ function editorHtml(ed: Editor): string {
   const m = ed.preview;
   const simple = ed.simple && !m ? JSON.parse(ed.source) as Manifest : undefined;
   const field = (label: string, key: string, value: string, wide=false) =>
-    `<label>${label}${wide ? `<textarea class="field" id="plugin-${key}" rows="4">${esc(value)}</textarea>` :
-    `<input class="field" id="plugin-${key}" value="${esc(value)}">`}</label>`;
+    wide ? spokenField(label, `<textarea class="field" id="plugin-${key}" rows="4">${esc(value)}</textarea>`, { id: `plugin-${key}`, local: true }) :
+    `<label>${label}<input class="field" id="plugin-${key}" value="${esc(value)}"></label>`;
   const scope = ed.previous ? `<b>${esc(scopeName(ed.scope))}</b>` :
     `<label>Available in <select id="plugin-scope" class="field">
        <option value="workspace" ${ed.scope==="workspace"?"selected":""}>Workspace</option>
@@ -136,7 +137,7 @@ function editorHtml(ed: Editor): string {
       ${field("Command description","summary",simple.commands![0].description)}
       ${field("Instructions","prompt",simple.commands![0].prompt,true)}
       <p class="s">Use $ARGUMENTS for the words after your command. Add more commands or reusable skills in JSON.</p>` :
-    `<label>Plugin JSON<textarea class="field mono" spellcheck="false" id="plugin-source" rows="14">${esc(ed.source)}</textarea></label>
+    `${spokenField("Plugin JSON", `<textarea class="field mono" spellcheck="false" id="plugin-source" rows="14">${esc(ed.source)}</textarea>`, { id: "plugin-source", local: true })}
       <p class="s">Format 1 supports commands and skills with a name, description and prompt. Keep credentials out of the bundle.</p>`;
   return `<div class="hline-card plugin-editor"><div class="hrow stack" style="align-items:stretch">${scope}<p class="s">${esc(scopeIntro(ed.scope))}</p>${body}
     ${ed.error ? `<div role="alert">${esc(ed.error)}</div>` : ""}

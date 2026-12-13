@@ -790,281 +790,108 @@ export const PARITY_SETTINGS: SettingDef[] = [
 ] as SettingDef[];
 export const PARITY_COMMANDS: CommandDef[] = [
  {
-  "name": "/quick",
-  "aliases": [
-   "/spark",
-   "/vectospark"
-  ],
-  "category": "Execution Modes & Strategy",
-  "args": "",
-  "description": "Choose VectoSpark for a direct answer or edit"
- },
- {
-  "name": "/flow",
-  "aliases": [
-   "/path",
-   "/vectoflow"
-  ],
-  "category": "Execution Modes & Strategy",
-  "args": "",
-  "description": "Choose VectoConduct to follow a plan"
- },
- {
-  "name": "/orchestrator",
-  "aliases": [
-   "/orch",
-   "/conduct",
-   "/conductor",
-   "/vectoconduct"
-  ],
-  "category": "Execution Modes & Strategy",
-  "args": "",
-  "description": "Choose VectoConduct to plan, build and adapt"
- },
- {
-  "name": "/hive",
-  "aliases": [
-   "/swarm",
-   "/fleet",
-   "/vectofleet"
-  ],
-  "category": "Execution Modes & Strategy",
-  "args": "[brief]",
-  "description": "Prepare VectoFleet assignments for review"
- },
- {
-  "name": "/plan",
-  "aliases": [],
-  "category": "Execution Modes & Strategy",
-  "args": "[task]",
-  "description": "Select Plan only permissions and prepare a checklist"
- },
- {
   "name": "/goal",
   "aliases": [],
-  "category": "Execution Modes & Strategy",
-  "args": "<objective>",
-  "description": "Prepare a goal checklist in VectoConduct"
+  "category": "Start work",
+  "args": "[10h] outcome",
+  "description": "Work toward an outcome. Add a time limit for repeated checks."
  },
  {
-  "name": "/boost",
+  "name": "/spark",
   "aliases": [],
-  "category": "Execution Modes & Strategy",
-  "args": "[task]",
-  "description": "Request maximum effort in this chat"
+  "category": "Start work",
+  "args": "task",
+  "description": "Send a task to one model."
  },
  {
-  "name": "/grill",
-  "aliases": [
-   "/grill-me"
-  ],
-  "category": "Execution Modes & Strategy",
-  "args": "[idea]",
-  "description": "Get three questions to clarify an idea"
- },
- {
-  "name": "/compact",
+  "name": "/director",
   "aliases": [],
-  "category": "Context, Memory & Auto-Compacting",
-  "args": "[focus]",
-  "description": "Save a context checkpoint and update estimated usage"
+  "category": "Start work",
+  "args": "task",
+  "description": "Let one lead direct approved helpers."
  },
  {
-  "name": "/autocompact",
+  "name": "/path",
   "aliases": [],
-  "category": "Context, Memory & Auto-Compacting",
-  "args": "[percent | tokens | on | off]",
-  "description": "Show or set the threshold for context checkpoints"
+  "category": "Start work",
+  "args": "task",
+  "description": "Review a plan before the model makes edits."
  },
  {
-  "name": "/context",
+  "name": "/fleet",
   "aliases": [],
-  "category": "Context, Memory & Auto-Compacting",
+  "category": "Start work",
+  "args": "task",
+  "description": "Divide work across a team. Review assignments before launch."
+ },
+ {
+  "name": "/pulse",
+  "aliases": [],
+  "category": "Follow work",
   "args": "",
-  "description": "Inspect estimated context use for this chat"
- },
- {
-  "name": "/clear",
-  "aliases": [
-   "/new"
-  ],
-  "category": "Context, Memory & Auto-Compacting",
-  "args": "",
-  "description": "Start a fresh conversation in this project"
+  "description": "See active work and pending decisions across projects."
  },
  {
   "name": "/resume",
-  "aliases": [
-   "/switch",
-   "/conversation"
-  ],
-  "category": "Context, Memory & Auto-Compacting",
-  "args": "[id or title]",
-  "description": "Find a saved conversation in this project"
+  "aliases": [],
+  "category": "Follow work",
+  "args": "[chat]",
+  "description": "Return to a saved chat in this project."
  },
  {
-  "name": "/rename",
+  "name": "/checks",
   "aliases": [],
-  "category": "Context, Memory & Auto-Compacting",
-  "args": "<title>",
-  "description": "Rename the current conversation"
- },
- {
-  "name": "/memory",
-  "aliases": [],
-  "category": "Context, Memory & Auto-Compacting",
-  "args": "[note]",
-  "description": "Read project memory or append a note"
- },
- {
-  "name": "/learn",
-  "aliases": [],
-  "category": "Context, Memory & Auto-Compacting",
-  "args": "<note>",
-  "description": "Save a correction to project memory"
- },
- {
-  "name": "/init",
-  "aliases": [],
-  "category": "Context, Memory & Auto-Compacting",
+  "category": "Check work",
   "args": "",
-  "description": "Suggest starter rules for this project"
+  "description": "Inspect the latest run in this chat and working copy."
+ },
+ {
+  "name": "/code-review",
+  "aliases": [],
+  "category": "Check work",
+  "args": "",
+  "description": "Check this project’s changes for mistakes."
+ },
+ {
+  "name": "/security",
+  "aliases": [],
+  "category": "Check work",
+  "args": "",
+  "description": "Run a local security scan on this project."
  },
  {
   "name": "/diff",
   "aliases": [],
-  "category": "Review, Permissions & Git Checkpoints",
+  "category": "Check work",
   "args": "",
-  "description": "Open Changes for this worktree"
+  "description": "See which files changed and what changed in them."
  },
  {
-  "name": "/review",
+  "name": "/context",
   "aliases": [],
-  "category": "Review, Permissions & Git Checkpoints",
+  "category": "Manage capacity",
   "args": "",
-  "description": "Ask for a human review in Needs attention"
+  "description": "See what is taking up space in this chat."
  },
  {
-  "name": "/rewind",
+  "name": "/compact",
   "aliases": [],
-  "category": "Review, Permissions & Git Checkpoints",
-  "args": "[checkpoint_id] [--confirm]",
-  "description": "List checkpoints or review a file restore"
- },
- {
-  "name": "/shield",
-  "aliases": [
-   "/permissions"
-  ],
-  "category": "Review, Permissions & Git Checkpoints",
-  "args": "[Careful|Balanced|Full Auto|Plan only]",
-  "description": "View permissions or change them for this chat"
- },
- {
-  "name": "/model",
-  "aliases": [],
-  "category": "Models, Live Subscription Quota & Diagnostics",
-  "args": "[provider:name]",
-  "description": "View or change the model for this chat"
- },
- {
-  "name": "/effort",
-  "aliases": [],
-  "category": "Models, Live Subscription Quota & Diagnostics",
-  "args": "[low|medium|high|max]",
-  "description": "View or change the effort requested for this chat"
+  "category": "Manage capacity",
+  "args": "[keep]",
+  "description": "Save a checkpoint and make room in this chat."
  },
  {
   "name": "/usage",
-  "aliases": [
-   "/cost"
-  ],
-  "category": "Models, Live Subscription Quota & Diagnostics",
-  "args": "",
-  "description": "Show usage reported by your providers"
- },
- {
-  "name": "/status",
   "aliases": [],
-  "category": "Models, Live Subscription Quota & Diagnostics",
+  "category": "Manage capacity",
   "args": "",
-  "description": "Show current permissions, worktree and capacity"
+  "description": "See how much model usage you have left."
  },
  {
   "name": "/doctor",
   "aliases": [],
-  "category": "Models, Live Subscription Quota & Diagnostics",
+  "category": "Manage capacity",
   "args": "",
-  "description": "Check your local tools, project setup and vault"
- },
- {
-  "name": "/changelog",
-  "aliases": [],
-  "category": "Models, Live Subscription Quota & Diagnostics",
-  "args": "",
-  "description": "Read the release notes for VectoCode"
- },
- {
-  "name": "/voice",
-  "aliases": [],
-  "category": "Voice Coordinator, Browser & Automations",
-  "args": "[status|on|off|speaker|speed|duplex]",
-  "description": "Open Live Voice settings or control a session"
- },
- {
-  "name": "/browser",
-  "aliases": [],
-  "category": "Voice Coordinator, Browser & Automations",
-  "args": "[address]",
-  "description": "Open Browser with an optional address to review"
- },
- {
-  "name": "/schedule",
-  "aliases": [],
-  "category": "Voice Coordinator, Browser & Automations",
-  "args": "[list|create|pause ID|resume ID]",
-  "description": "Open Schedules or manage a scheduled task"
- },
- {
-  "name": "/loop",
-  "aliases": [],
-  "category": "Voice Coordinator, Browser & Automations",
-  "args": "[interval task]",
-  "description": "Open Schedules or save a paused recurring task"
- },
- {
-  "name": "/settings",
-  "aliases": [],
-  "category": "Extensibility & Settings",
-  "args": "[section]",
-  "description": "Open a section of Settings"
- },
- {
-  "name": "/mcp",
-  "aliases": [],
-  "category": "Extensibility & Settings",
-  "args": "",
-  "description": "Open MCP tools in Extensions"
- },
- {
-  "name": "/hooks",
-  "aliases": [],
-  "category": "Extensibility & Settings",
-  "args": "",
-  "description": "Open lifecycle automations in Settings"
- },
- {
-  "name": "/plugins",
-  "aliases": [],
-  "category": "Extensibility & Settings",
-  "args": "",
-  "description": "Open Plugins in Extensions"
- },
- {
-  "name": "/agents",
-  "aliases": [],
-  "category": "Extensibility & Settings",
-  "args": "[auto|plan|resume|evidence]",
-  "description": "Inspect assignments or direct a team run"
+  "description": "Check provider connections and setup."
  }
 ];

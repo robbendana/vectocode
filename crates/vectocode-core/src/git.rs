@@ -820,9 +820,14 @@ pub fn run_hook_command(
     }
 }
 
-pub(crate) fn wait_for_hook(
+pub(crate) fn wait_for_hook(cmd: Command, seconds: u64) -> std::io::Result<(i32, String, String)> {
+    wait_for_hook_until(cmd, seconds, || false)
+}
+
+pub(crate) fn wait_for_hook_until(
     mut cmd: Command,
     seconds: u64,
+    stopped: impl Fn() -> bool,
 ) -> std::io::Result<(i32, String, String)> {
     use std::time::{Duration, Instant};
     fn read_output(mut pipe: impl Read) -> std::io::Result<String> {
@@ -854,7 +859,7 @@ pub(crate) fn wait_for_hook(
                 err.join().map_err(read_error)??,
             ));
         }
-        if start.elapsed() >= Duration::from_secs(seconds) {
+        if stopped() || start.elapsed() >= Duration::from_secs(seconds) {
             // A background program can keep a pipe open after its parent
             // exits. Never target a process ID after reaping that child.
             if status.is_none() {

@@ -20,6 +20,14 @@ pub(super) fn binding(
     p: &ThreadRunParams,
     cwd: &std::path::Path,
 ) -> Result<(String, crate::connector_grants::Access), String> {
+    binding_for(p, cwd, true)
+}
+
+pub(super) fn binding_for(
+    p: &ThreadRunParams,
+    cwd: &Path,
+    include_revision: bool,
+) -> Result<(String, crate::connector_grants::Access), String> {
     let settings = p
         .settings
         .resolve(Some(&p.project_id), p.project_root.as_deref());
@@ -50,7 +58,12 @@ pub(super) fn binding(
     {
         return Err(STALE.into());
     }
-    let revision = evidence::review_fingerprint(cwd).ok_or(STALE)?;
+    let revision = if include_revision {
+        evidence::review_fingerprint(cwd)
+    } else {
+        evidence::checkout_key(cwd)
+    }
+    .ok_or(STALE)?;
     let access = crate::adapters::launch_access(
         &p.db,
         &p.settings,

@@ -1,3 +1,4 @@
+import { proposedGoal, useAsTeamGoal } from "./fleet";
 import { fileActions,inlineResult } from "./output-files";
 import { showDetailedSteps } from "./appearance";
 import { acts } from "./actions";
@@ -153,7 +154,13 @@ async function navigate(b:HTMLElement,event:Event) {
     case "security": case "code-review":
       b.dataset.check=key==="security"?"security":"review";
       return acts["project-checks"](b,event);
-    case "fleet": case "modes": case "plan": case "checks":
+    case "fleet": {
+      const messageId = b.closest<HTMLElement>("[data-message]")?.dataset.message;
+      const message = state.messages.find(m => m.id === messageId);
+      if (message && proposedGoal(message)) return useAsTeamGoal(message);
+      return showPanel("work", key);
+    }
+    case "modes": case "plan": case "checks":
       return showPanel("work",key);
     case "files": case "changes": case "work": case "context": case "browser":
       return showPanel(key);

@@ -1,0 +1,46 @@
+.spoken-field { display:grid; gap:5px; width:100%; min-width:0; }
+.spoken-editor { position:relative; width:100%; min-width:0; container-type:inline-size; }
+.spoken-editor > textarea { display:block; min-width:0; width:100%; resize:vertical; }
+.spoken-editor.spoken-editor > textarea:is(.field,[id]) { padding-inline-end:12px; padding-block-end:40px; scrollbar-width:thin; }
+.spoken-editor > button.field-mic {
+  position:absolute; right:10px; bottom:4px;
+  display:inline-grid; place-items:center; width:32px; height:32px; padding:0;
+  margin:0; border:0; background:transparent; color:var(--text-2); box-shadow:none; cursor:pointer; line-height:1;
+}
+.spoken-editor > button.field-mic:hover { color:var(--vc-accent-ink); background:transparent; }
+.spoken-editor > button.field-mic:focus-visible { outline:2px solid var(--vc-accent-ink); outline-offset:-2px; }
+.spoken-editor > button.field-mic[aria-pressed=true] { color:var(--red); background:transparent; border:none; }
+.spoken-editor > button.field-mic[aria-pressed=true] svg { display:none; }
+.spoken-editor > button.field-mic[aria-pressed=true]::before {
+  content:""; background:currentColor; width:12px; height:12px; border-radius:3px;
+}
+.spoken-editor > button.field-mic[aria-pressed=true]::after {
+  content:""; position:absolute; width:28px; height:28px; border-radius:50%;
+  border:1.5px solid color-mix(in srgb,currentColor 65%, transparent);
+}
+.spoken-editor > button.field-mic[aria-busy=true] { cursor:progress; }
+.spoken-editor > textarea:is(:disabled,:read-only) + .field-mic { display:none; }
+.spoken-editor > .mic-pending {
+  position:absolute; inset:auto 52px 10px 14px; font:500 13px/1.4 var(--font);
+  color:var(--vc-accent-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  pointer-events:none;
+}
+.spoken-editor:has(.mic-strip) > .mic-pending { visibility:hidden; }
+.spoken-editor > .mic-strip { position:absolute; inset:auto 52px 5px 14px; }
+.spoken-editor > textarea:is([id],.field):focus-visible,
+.spoken-editor:has(> .mic-strip) > textarea:is([id],.field) {
+  border-color:var(--vc-accent-ink); outline:2px solid var(--vc-accent-ink); outline-offset:-2px;
+}
+.fleet-request .spoken-field > label { font:600 var(--mode-size)/1.4 var(--font); color:var(--text); }
+@container (max-width:290px) {
+  .spoken-editor > .mic-strip { gap:7px; }
+  .spoken-editor > .mic-strip time { display:none; }
+}
+@container (max-width:200px) { .spoken-editor > .mic-strip .mic-caption { font-size:0; gap:0; } }
+@media (max-width:600px), (pointer:coarse) {
+  .spoken-editor > button.field-mic { height:40px; width:40px; bottom:2px; right:6px; }
+  .spoken-editor > .mic-strip { bottom:7px; }
+  .spoken-editor.spoken-editor > textarea:is([id],.field) { padding-block-end:44px; }
+}
+.cmp-steer-row > .spoken-editor { flex:1; }
+.spoken-editor > button.field-mic[hidden] { display:none; }

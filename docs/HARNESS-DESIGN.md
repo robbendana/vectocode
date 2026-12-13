@@ -1,10 +1,12 @@
 # VectoCode harness design
 
+See [the current 15 commands and work modes](WORK-MODES.md#the-command-menu) for the desktop preview.
+
 [Product vision and research](PRODUCT-VISION.md)
 
 VectoCode should make one active project feel simple even when several projects are running. A creator opens the project, says what they want, reviews a working result and keeps going. A developer can open the same task’s plan, agent assignments, terminal, code changes and evidence. This document specifies proposed defaults, what can be changed, and where each control belongs.
 
-The current baseline has 50 settings and 36 slash commands. It already resolves settings across managed policy, CLI overrides, machine-local settings, project settings, global settings and defaults. It has a provider picker, worktree isolation, triage, review, and local and live voice. These are the starting points for the decisions below. Descriptions of future behavior are design decisions. [Settings inventory](PARITY-SCHEMA.json) · [Current API](API-CONTRACT.md)
+The desktop preview has 50 settings and 15 primary slash commands. It already resolves settings across managed policy, CLI overrides, machine-local settings, project settings, global settings and defaults. It has a provider picker, worktree isolation, triage, review, and local and live voice. These are the starting points for the decisions below. Descriptions of future behavior are design decisions. [Settings inventory](PARITY-SCHEMA.json) · [Current API](API-CONTRACT.md)
 
 ## How controls fit together
 

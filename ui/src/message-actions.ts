@@ -1,3 +1,4 @@
+import { useAsTeamGoal } from "./fleet";
 import { sentAttachments } from "./attachments";
 import { acts } from "./actions";
 import { patch } from "./api";
@@ -119,7 +120,7 @@ function show(button:HTMLElement, html:string, label:string) {
     }
     const keys = ["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"];
     if (!keys.includes(e.key)) return;
-    const buttons = $$("button[data-glyph], button[data-jump], button[data-act=message-link], button[data-act=message-delete]",box);
+    const buttons = $$("button[data-glyph], button[data-jump], button[data-act=message-link], button[data-act=message-goal], button[data-act=message-delete]",box);
     const index = buttons.indexOf(document.activeElement as HTMLElement);
     if (index < 0 && e.key !== "ArrowDown") return;
     e.preventDefault();
@@ -213,10 +214,18 @@ export function initMessageActions() {
       toast(say("Message link copied","Enlace del mensaje copiado"));
     } catch { toast(say("Clipboard unavailable","Portapapeles no disponible"),true); }
   };
+  acts["message-goal"] = async b => {
+    const m = source(b);
+    close();
+    if (m) await useAsTeamGoal(m);
+  };
   acts["message-more"] = b => {
+    const m = source(b);
+    const canUse = !archived() && !state.busy && m?.content.trim() && m.content.length <= 16000 && !m.meta?.deleted;
     const pins = state.messages.filter(m => m.meta?.pinned && (!m.threadId || m.threadId===state.threadId));
     const title = say("Pinned in this chat","Fijados en este chat");
-    show(b,`<div class="message-list"><button data-act="message-link">${say("Copy message link","Copiar enlace del mensaje")}</button>${pins.length ? `<h4>${title}</h4>${list(pins)}` : ""}
+    show(b,`<div class="message-list"><button data-act="message-link">${say("Copy message link","Copiar enlace del mensaje")}</button>
+      ${canUse ? `<button data-act="message-goal">${say("Use as team goal","Usar como objetivo del equipo")}</button>` : ""}${pins.length ? `<h4>${title}</h4>${list(pins)}` : ""}
       ${archived() ? `<p>${say("Read only","Solo lectura")}</p>` : `<button data-act="message-delete">${icon("trash",16)}${say("Delete message","Eliminar mensaje")}</button>`}</div>`,b.title);
   };
   acts["message-replies"] = b => {

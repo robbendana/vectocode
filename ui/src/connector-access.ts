@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 interface Rule { mode: "off" | "selected" | "all" | "inherit"; models: string[] }
 export interface ConnectorEntry {
   id: string; name: string; kind: "custom" | "inherited" | "builtin" | "plugin";
@@ -122,7 +123,7 @@ function addForm() {
       <option value="command" ${selected(create.transport,"command")}>Local command</option><option value="http" ${selected(create.transport,"http")}>HTTP endpoint</option>
     </select></label>
     ${create.transport==="command"?`<div class="access-fields"><label>Program<input class="field" id="access-command" value="${esc(create.command)}" placeholder="uvx"></label>
-      <label>Arguments · one per line<textarea class="field" rows="2" id="access-args" placeholder="blender-mcp">${esc(create.args)}</textarea></label></div>`:
+      ${spokenField("Arguments · one per line", `<textarea class="field" rows="2" id="access-args" placeholder="blender-mcp">${esc(create.args)}</textarea>`, { id: "access-args", local: true })}</div>`:
       `<label>HTTP address<input class="field" id="access-url" type="url" value="${esc(create.url)}" placeholder="https://example.org/mcp"></label>`}
     <p>Use only trusted programs and addresses. Keep credentials out of these fields. Adding a server leaves it off until you grant access.</p>
     <div class="btn-row"><button type="button" class="btn-ghost btn-sm" data-act="access-add">Cancel</button>

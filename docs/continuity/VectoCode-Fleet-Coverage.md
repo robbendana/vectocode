@@ -1,5 +1,7 @@
 # VectoCode · What the workflow checks cover
 
+The early counts below describe the previous command set. See [the current 15 commands and work modes](../WORK-MODES.md#the-command-menu) for the desktop preview.
+
 **12 December 2026 · Isolated desktop workbench**
 
 Keep one map for what a person can do, and separate evidence for what each build actually did. The [original register](historical-cases.json) remains tied to its earlier build. Its **425 original cases plus 133 additions** were exercised with the stated limits. The 30 earlier ideas remain proposals. The numbers below describe the current source and targeted reruns. They do not convert passes from another build into current results.
@@ -27,7 +29,7 @@ Control sites can render many instances. A button and its handler also count in 
 
 | Path identifiers | What the person should see | Verification and limits |
 |---|---|---|
-| **work-mode**, **plan-hold** | Spark sends one request. Conduct chooses Follow my plan or Adapt as needed. A plan hold requires a separate decision. An unanswered or changed plan must not start work. | The disposable Fleet engine exercise checked waiting, explicit approval, cancel, changed checkout and queued steering. Check old chats and aliases as well as the new names. |
+| **work-mode**, **plan-hold** | Spark sends one request. Director chooses Follow my plan or Adapt as needed. A plan hold requires a separate decision. An unanswered or changed plan must not start work. | The disposable Fleet engine exercise checked waiting, explicit approval, cancel, changed checkout and queued steering. Check old chats and aliases as well as the new names. |
 | **fleet-team**, **fleet-pin** | Open the assignments before launching. Check each role, folder, task, prerequisite, model and tool. A missing pin must stay blocked. | Real local Git fixture and controlled providers exercised automatic roles, different pinned models, invalid dependencies, required tools, restricted scope and caps. Live subscriptions remain untested. |
 | **fleet-consent**, **fleet-queue**, **fleet-stop** | Recheck the source and proposal. Confirm once. Show why a worker waits. Stop one owner and its dependents without losing unrelated work. | The engine fixture checked stale and repeated approval, waiting and running stops, a missing queued model and revoked access. It preserved the source checkout, isolated integration and released leases. |
 | **run-checks**, **independent-review** | Distinguish individual results from the combined candidate. Show the command and scope. A different eligible reviewer is optional. Its opinion is separate from a person’s approval. | Four verification tests exercised current versus stale scope, consent, observed exit status, manual UX, separate reports, reviewer identity and masking. Automated passes cannot establish visual quality. |
@@ -38,7 +40,7 @@ Control sites can render many instances. A button and its handler also count in 
 | **compact-center** | Resize chat beside an expanded tool. Preserve the visible project, checkout, selected model, permissions, context and active request without losing text. | Chromium retained the draft after full-screen Browser and restored focus after Escape in four menus. Two tests covered long labels, warning text, 11 accessible button names and widths from 320 to 1920 pixels in a controlled fixture. |
 | **project-summary** | Open the summary for the active project. Check the computer, local changes, relevant outputs, subagents and available sources before following a link. Close or switch projects without changing the current chat. | Four Chromium tests passed with a synthetic local API. They checked scope, duplicate worker updates, keyboard return, drill-down links, late replies after a project switch and the difference between unavailable and clean. |
 
-The original route names remain usable in saved work. Spark uses Quick, Conduct retains VectoFlow and Orchestrator, and Fleet retains VectoHive. The registered slash aliases include /spark and /vectospark, /path and /vectoflow, /conduct, /conductor and /vectoconduct, /fleet and /vectofleet. The existing /quick, /flow, /orchestrator, /orch, /hive and /swarm names stay available.
+The original route names remain usable in saved work. Spark uses Quick, Director retains VectoFlow and Orchestrator, and Fleet retains VectoHive. The registered slash aliases include /spark and /vectospark, /path and /vectoflow, /director and /vectodirector, /fleet and /vectofleet. The existing /quick, /flow, /orchestrator, /orch, /hive and /swarm names stay available.
 
 ## How to rerun the checks
 

@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
-const MAX_WORKERS: usize = 32;
+const MAX_WORKERS: usize = crate::settings::MAX_HEAVY_TASKS as usize;
 const TTL_MS: i64 = 120_000;
 const CHANGED: &str =
     "The task, checkout, model or permissions changed. Recheck the team before starting.";
@@ -38,6 +38,7 @@ pub struct Request {
     pub project_id: String,
     pub thread_id: String,
     pub goal: String,
+    goal_id: Option<String>,
     #[serde(default)]
     workers: Vec<Worker>,
     candidates: Option<Vec<Target>>,
@@ -118,8 +119,8 @@ struct Preview {
     ready: bool,
     blockers: Vec<String>,
     max_parallel: u32,
-    max_calls: u32,
-    max_minutes: u32,
+    max_calls: Option<u32>,
+    max_minutes: Option<u32>,
     ram_cap: u32,
     local_only: bool,
     independent_review: bool,
@@ -131,6 +132,12 @@ struct Preview {
     reviewer: Option<Target>,
     review_reason: String,
     integration_worktree: String,
+    #[serde(skip)]
+    goal_id: Option<String>,
+    goal_lead: Option<Target>,
+    goal_checks: Vec<String>,
+    #[serde(skip)]
+    goal_proof: String,
     #[serde(skip)]
     run_id: String,
     #[serde(skip)]
@@ -175,7 +182,7 @@ fn binding(db: &Db, settings: &SettingsStore, project: &str, thread: &str) -> Or
     let ram_cap = resolved.effective["ramHeavyBuildCap"]
         .as_u64()
         .unwrap_or(1)
-        .clamp(1, 16) as u32;
+        .clamp(1, u64::from(crate::settings::MAX_HEAVY_TASKS)) as u32;
     let configured = resolved.effective["shieldMode"]
         .as_str()
         .unwrap_or("Balanced");
@@ -298,14 +305,28 @@ fn propose(goal: &str, source: &Path, read_only: bool) -> Vec<Worker> {
         "design",
         "interface",
     ]) {
-        jobs.push(task(
-            "ui",
-            "UI engineer",
-            folder(&["ui", "frontend", "web", "client"]),
-            "Own the visible interface and its states.",
-            "Check loading, errors, keyboard access and narrow layouts.",
-            check_only,
-        ));
+        // Many applications keep the UI under src. Never propose two writers
+        // for that same tree if a runtime assignment already owns it.
+        let path = folder(&["ui", "frontend", "web", "client", "src"]);
+        if let Some(shared) = jobs.iter_mut().find(|w| w.folder == path) {
+            shared.name = "Application engineer".into();
+            shared.role = shared.name.clone();
+            shared
+                .task
+                .push_str(" Include the visible interface and its states.");
+            shared
+                .check
+                .push_str(" Check loading, errors, keyboard access and narrow layouts.");
+        } else {
+            jobs.push(task(
+                "ui",
+                "UI engineer",
+                path,
+                "Own the visible interface and its states.",
+                "Check loading, errors, keyboard access and narrow layouts.",
+                check_only,
+            ));
+        }
     }
     if mentions(&[
         "tests",
@@ -371,6 +392,18 @@ fn propose(goal: &str, source: &Path, read_only: bool) -> Vec<Worker> {
             check_only,
         ));
     }
+    // A general brief still gets an independent perspective. This helper
+    // reads its own copy of the base commit and cannot contribute a patch.
+    if jobs.len() == 1 && !lower.contains("single helper") {
+        let (id, role) = if jobs[0].id == "edge" {
+            ("review", "Independent reviewer")
+        } else {
+            ("edge", "Edge-case analyst")
+        };
+        jobs.push(task(id,role,&jobs[0].folder,
+            "Inspect the starting behavior independently. Look for overlooked inputs, failure paths and regressions. Do not edit.",
+            "Report concrete edge cases the owner should check on the combined copy.",true));
+    }
     jobs
 }
 
@@ -380,7 +413,7 @@ fn validate_workers(
     settings: &ResolvedSettings,
 ) -> Result<(), String> {
     if workers.is_empty() || workers.len() > MAX_WORKERS {
-        return Err("Choose between 1 and 32 assignments.".into());
+        return Err("Choose between 1 and 64 assignments.".into());
     }
     let mut names = HashSet::new();
     let mut ids = HashSet::new();
@@ -485,7 +518,7 @@ fn validate_workers(
     for (i, w) in workers.iter().enumerate() {
         if workers[i + 1..]
             .iter()
-            .any(|b| paths_overlap(&w.folder, &b.folder))
+            .any(|b| !w.read_only && !b.read_only && paths_overlap(&w.folder, &b.folder))
         {
             return Err(
                 "Choose disjoint ownership paths. A parent folder also reserves its children."
@@ -867,21 +900,21 @@ impl Manager {
         }
         validate_workers(&mut req.workers, &binding, &settings).map_err(OrchError::Invalid)?;
         let count = req.workers.len() as u32 + u32::from(req.independent_review);
-        let max_calls = req.max_calls.unwrap_or(count);
-        let max_minutes = req.max_minutes.unwrap_or(30);
+        let max_calls = req.max_calls;
+        let mut max_minutes = req.max_minutes;
         let ram_cap = binding.ram_cap;
         let requested = req.max_parallel.unwrap_or(ram_cap.min(2));
-        if !(1..=16).contains(&requested)
-            || !(1..=64).contains(&max_calls)
-            || !(1..=1440).contains(&max_minutes)
+        if !(1..=crate::settings::MAX_HEAVY_TASKS).contains(&requested)
+            || max_calls == Some(0)
+            || max_minutes == Some(0)
         {
             return Err(invalid(
-                "Choose 1–16 parallel workers, 1–64 calls and 1–1440 minutes.",
+                "Choose 1–64 parallel workers. Optional limits must be positive whole numbers.",
             ));
         }
         let max_parallel = requested.min(ram_cap);
         let mut blockers = vec![];
-        if count > max_calls {
+        if let Some(max_calls) = max_calls.filter(|&limit| count > limit) {
             blockers.push(format!(
                 "This plan requires {count} calls, above the approved limit of {max_calls}."
             ));
@@ -936,9 +969,52 @@ impl Manager {
         if req.independent_review && reviewer.is_none() {
             blockers.push(review_reason.clone());
         }
+        let mut goal_lead = None;
+        let mut goal_checks = Vec::new();
+        let mut goal_proof = String::new();
+        if let Some(id) = &req.goal_id {
+            let (hours,proof,lead)=p.db.with(|c| Ok(c.query_row(
+                "SELECT g.hours,g.proof,g.model,g.provider FROM work_goals g JOIN threads t ON t.id=g.thread_id
+                 WHERE g.id=?1 AND g.project_id=?2 AND g.thread_id=?3 AND g.wt=?4 AND g.objective=?5 AND g.run_id IS NULL
+                 AND g.expires>?6 AND g.gear='VectoHive' AND t.mode=g.gear AND g.shield=t.shield_mode
+                 AND g.effort=t.effort AND g.provider=t.provider AND g.model=t.model",
+                params![id,p.project_id,p.thread_id,binding.worktree,req.goal.trim(),now_ms()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,Target{model:r.get(2)?,provider:r.get(3)?}))).optional()?))?.ok_or_else(||conflict("The goal changed or expired. Send it again in the same chat."))?;
+            if !proof.is_empty() {
+                if hours > 0 && max_minutes.is_none() {
+                    max_minutes = Some((hours * 60) as u32);
+                }
+                if (hours > 0 && max_minutes.map(i64::from) != Some(hours * 60))
+                    || req.local_only
+                    || !matches!(binding.shield.as_str(), "Balanced" | "Full Auto")
+                    || !workers.iter().any(|w| !w.worker.read_only)
+                {
+                    return Err(invalid(
+                        "Keep this goal’s time limit and approve an editable team with its selected lead.",
+                    ));
+                }
+                if !models.iter().any(|m| m.target == lead && m.eligible) {
+                    blockers
+                        .push("The chat’s lead model is unavailable for the combined copy.".into());
+                }
+                if max_calls.is_some_and(|limit| count + 3 > limit) {
+                    blockers.push("Reserve at least three calls after the team for a plan, changes and review.".into());
+                }
+                let (checks, stamp) =
+                    crate::verification::goal_checks(&binding.source).map_err(conflict)?;
+                if stamp != proof {
+                    return Err(conflict(CHANGED));
+                }
+                goal_proof = proof;
+                goal_checks = checks;
+                goal_lead = Some(lead);
+            }
+        }
         let ready = blockers.is_empty();
         let review_version = digest(json!([
             binding.key,
+            req.goal_id,
+            goal_lead,
+            goal_proof,
             binding.policy,
             binding.fingerprint,
             workers
@@ -951,6 +1027,10 @@ impl Manager {
                 .and_then(|m| m.endpoint.as_ref())
         ]));
         let preview = Preview {
+            goal_id: req.goal_id,
+            goal_lead,
+            goal_checks,
+            goal_proof,
             review_version,
             goal: req.goal.trim().into(),
             project_id: req.project_id,
@@ -1192,9 +1272,30 @@ mod tests {
     }
 
     #[test]
+    fn shared_source_tree_has_one_edit_owner() {
+        let root = std::env::temp_dir().join(format!("vc-fleet-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("src")).unwrap();
+        let jobs = propose("Fix the API and phone layout", &root, false);
+        assert_eq!(jobs.iter().filter(|w| !w.read_only).count(), 1);
+        assert_eq!(jobs[0].folder, "src");
+        assert!(jobs[0].check.contains("keyboard"));
+        std::fs::create_dir(root.join("ui")).unwrap();
+        let jobs = propose("Fix the API and phone layout", &root, false);
+        assert_eq!(jobs[0].folder, "src");
+        assert_eq!(jobs[1].folder, "ui");
+        std::fs::remove_dir(root.join("ui")).unwrap();
+        std::fs::remove_dir(root.join("src")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn automatic_roles_have_distinct_outcomes() {
         let here = Path::new("fixture-without-files");
         assert_eq!(propose("Explain a single helper", here, false).len(), 1);
+        let pair = propose("Improve the layout", here, false);
+        assert_eq!(pair.len(), 2);
+        assert!(pair[1].read_only);
         let roles = propose(
             "Update the backend, tests, docs, UI and accessibility",
             here,

@@ -1,3 +1,4 @@
+import { spokenField } from "./field-mic";
 import { esc, icon, $, $$ } from "./dom";
 import "./settings-usage.css";
 import { initializeAppearance, appearanceEditorHtml } from "./appearance";
@@ -168,7 +169,7 @@ const PLAIN_DESC: Record<string, string> = {
   notifications: "Show a notification when work needs your OK or finishes.",
   statusLine: "Customize what appears along the bottom status bar.",
   cronTz: "Time zone used when running your scheduled tasks.",
-  ramHeavyBuildCap: "How many heavy builds or test runs can happen at the same time.",
+  ramHeavyBuildCap: "How many Fleet agents, builds or tests can run at once. Higher values use more memory.",
   "cliInheritance.claude": "Reuse connectors and plugins already configured in Claude CLI.",
   "cliInheritance.agy": "Reuse connectors and plugins already configured in Antigravity CLI.",
   "cliInheritance.codex": "Reuse connectors and plugins already configured in Codex CLI.",
@@ -415,7 +416,7 @@ function chipArrayControl(d: SettingDef, cfg: { presets: string[]; placeholder: 
       <button type="button" class="btn-sec btn-sm" data-act="chip-add" data-sv="${key}" ${dis}>+ Add</button>
     </div>
     <details class="adv-fold"><summary>Edit list as text · ${own.length} here, ${eff.length} in effect</summary>
-      <textarea class="field" rows="${Math.max(2, Math.min(6, own.length + 1))}" data-sv="${key}" aria-label="${esc(label)}" placeholder="One per line" ${dis}>${esc(own.join("\n"))}</textarea>
+      ${spokenField(label, `<textarea class="field" rows="${Math.max(2, Math.min(6, own.length + 1))}" data-sv="${key}" aria-label="${esc(label)}" placeholder="One per line" ${dis}>${esc(own.join("\n"))}</textarea>`, { local: true })}
     </details>
   </div>`;
 }
@@ -456,7 +457,7 @@ function control(d: SettingDef): string {
         break;
       }
       case "integer":
-        ctl = `<input class="field" type="number" inputmode="numeric" data-sv="${key}" aria-label="${esc(label)}" value="${val ?? ""}" style="width:96px" ${d.key === "autoCompact.windowPercent" ? 'min="10" max="98"' : d.key === "ramHeavyBuildCap" ? 'min="1" max="16"' : 'min="1"'} ${dis}>`;
+        ctl = `<input class="field" type="number" inputmode="numeric" data-sv="${key}" aria-label="${esc(label)}" value="${val ?? ""}" style="width:96px" ${d.key === "autoCompact.windowPercent" ? 'min="10" max="98"' : d.key === "ramHeavyBuildCap" ? 'min="1" max="64"' : 'min="1"'} ${dis}>`;
         break;
       case "integer_nullable":
         ctl = `<input class="field" type="number" inputmode="numeric" data-sv="${key}" aria-label="${esc(label)}" placeholder="Auto (%)" value="${val ?? ""}" style="width:120px" min="4000" ${dis}>`;
@@ -467,7 +468,7 @@ function control(d: SettingDef): string {
       case "string_array":
       case "hook_array": {
         const lines = asStringList(val).join("\n");
-        ctl = `<textarea class="field" rows="${Math.max(2, Math.min(6, lines.split("\n").length + 1))}" data-sv="${key}" aria-label="${esc(label)}" placeholder="One command per line" ${dis}>${esc(lines)}</textarea>`;
+        ctl = spokenField(label, `<textarea class="field" rows="${Math.max(2, Math.min(6, lines.split("\n").length + 1))}" data-sv="${key}" aria-label="${esc(label)}" placeholder="One command per line" ${dis}>${esc(lines)}</textarea>`, { local: true });
         break;
       }
       case "key_value_map": {
@@ -522,7 +523,7 @@ function shieldSectionHtml(items: SettingDef[]): string {
     const colDis = scopeAllowed(d, sc) ? "" : "disabled";
     return `<div class="rule-col ${k}" data-setting-key="${d.key}" data-testid="${d.testId}">
       <h4>${k === "allow" ? "Always allow" : k === "ask" ? "Always ask" : "Always block"} <span class="prec">${asStringList(effectiveOf(d).value).length} listed</span> ${overrideControls(d, sc)}</h4>
-      <textarea class="field" data-sv="${d.key}" aria-label="${k} rules" placeholder="${ph[k]}" ${colDis}>${esc(own.join("\n"))}</textarea>
+      ${spokenField(`${k} rules`, `<textarea class="field" data-sv="${d.key}" aria-label="${k} rules" placeholder="${ph[k]}" ${colDis}>${esc(own.join("\n"))}</textarea>`, { local: true })}
     </div>`;
   };
 
@@ -1177,7 +1178,7 @@ async function commit(sv: string, value: unknown): Promise<void> {
     toast("Enter at least 4,000 tokens or leave it blank.", true); rerender(); return;
   }
   if (d.key === "cleanupPeriodDays" && (typeof value !== "number" || value < 1)) { toast("Keep old history for at least 1 day.", true); rerender(); return; }
-  if (d.key === "ramHeavyBuildCap" && (typeof value !== "number" || value < 1 || value > 16)) { toast("Choose between 1 and 16 heavy tasks.", true); rerender(); return; }
+  if (d.key === "ramHeavyBuildCap" && (typeof value !== "number" || value < 1 || value > 64)) { toast("Choose between 1 and 64 heavy tasks.", true); rerender(); return; }
   if (d.key === "autoCompact.windowPercent" && (typeof value !== "number" || value < 10 || value > 98)) { toast("Pick a percentage between 10 and 98.", true); rerender(); return; }
   if (d.type === "hook_array" && Array.isArray(value)) {
     // A line edit must not strip a saved matcher, timeout or disabled state.
