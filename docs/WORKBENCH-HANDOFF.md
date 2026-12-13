@@ -4,11 +4,13 @@
 
 Open the **`backup/vectocode-workbench-2026-12-12`** branch of `robbendana/vectocode`. The initial open-source release on `main` predates these desktop changes. This guide also works in another editor without access to the original conversation.
 
+**First job on the original computer** — [Refresh the existing desktop from GitHub](BUILD.md#refresh-an-existing-desktop). The computer already has a local build. Identify the running copy and protect the profile before updating. Rebuild the UI first, compile the native app, then verify the shortcut, existing chats and working copies before starting refinements.
+
 **For the next refinement session** use Neon High to coordinate and Neon Extra High for difficult reproductions, fixes and review. That is the preferred setup in Antigravity. It leaves VectoCode’s own model choices alone. Start with the desktop that already exists. Keep the phone app, the separate 100-improvement pass, additional themes and VectoSpec parked.
 
 ### Opening request for Neon
 
-> Read AGENTS.md, the VectoCode desktop skill and this handoff. Verify the checkout against the backup branch. Tell me which build I have, what was proved locally and which tests still need my computer. Start by walking through a real voice session across several projects. Record the first repeatable failure and the exact destination involved. Keep drafts, permissions and running work intact. Reproduce the failure before changing code and show the same case passing afterward. Stay on the desktop refinement task. Leave main and releases alone.
+> This computer already has VectoCode. Fetch the backup branch without changing my files. Read the fetched AGENTS.md, desktop skill, docs/WORKBENCH-HANDOFF.md and docs/BUILD.md. Preserve the original build, local changes and profile. Rebuild the fetched version on this computer and verify which executable and interface open through the shortcut. Show me the revision and confirm my existing chats and projects are present. Then walk through a real voice session across several test projects. Record the first repeatable failure and the exact destination involved. Keep drafts, permissions and running work intact. Reproduce the failure before changing code and show the same case passing afterward. Stay on the desktop refinement task. Leave main and releases alone.
 
 ### Identify the version
 
@@ -75,6 +77,8 @@ Use [the ten supported operations](DESKTOP-REVIEWS.md#one-live-conversation) as 
 
 ## Rebuild from a clean clone
 
+For an existing installation [check the source folder, app and profile first](BUILD.md#refresh-an-existing-desktop). Use these steps for a fresh checkout in a separate folder.
+
 Use Git, Python 3.10 or newer, Node 22.12 or newer with npm and stable Rust. See the [project prerequisites](BUILD.md) for platform-specific Tauri dependencies. The reference checks use Python's standard library. The optional replay and browser suite use Python Playwright with Chromium.
 
 ```sh
@@ -90,7 +94,7 @@ cargo test --locked --workspace -- --test-threads=1
 cargo build --locked --release -p vectocode-desktop -p vectocode-server
 ```
 
-For PowerShell use `python` and `npm.cmd` where applicable. Compare checksums before building or modifying generated files. Git may check text out with CRLF on Windows. Use a fresh LF checkout for byte comparisons. To run the desktop after a build, use `cargo run --release --locked -p vectocode-desktop` in a disposable user profile for testing. The gallery and replay need no provider login or microphone.
+For PowerShell use `python` and `npm.cmd` where applicable. For an existing desktop use the [isolated launch and profile checks](BUILD.md#rebuild-and-verify-locally) before returning to the original profile. Compare checksums before building or modifying generated files. Git may check text out with CRLF on Windows. Use a fresh LF checkout for byte comparisons. To run the desktop after a build, use `cargo run --release --locked -p vectocode-desktop` in a disposable user profile for testing. The gallery and replay need no provider login or microphone.
 
 ```sh
 python3 -m venv .venv

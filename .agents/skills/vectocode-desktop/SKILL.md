@@ -9,7 +9,7 @@ Any coding agent can follow this file as Markdown. Start at the repository root.
 
 ## Pick the relevant context
 
-For a new session, [identify the tested version](../../../docs/WORKBENCH-HANDOFF.md#identify-the-version) and use the [source and test map](../../../docs/WORKBENCH-HANDOFF.md#how-the-workbench-is-connected) to load only the relevant workflow. Before the first live trial see [the cross-project walkthrough](../../../docs/WORKBENCH-HANDOFF.md#first-session-on-a-real-computer).
+For an existing installation, [preserve the local build and refresh it from GitHub](../../../docs/BUILD.md#refresh-an-existing-desktop). For a new session, [identify the tested version](../../../docs/WORKBENCH-HANDOFF.md#identify-the-version) and use the [source and test map](../../../docs/WORKBENCH-HANDOFF.md#how-the-workbench-is-connected) to load only the relevant workflow. Before the first live trial see [the cross-project walkthrough](../../../docs/WORKBENCH-HANDOFF.md#first-session-on-a-real-computer).
 
 - [Design decisions, UX regressions and test map](references/decisions.md)
 - [Product behavior, implementation paths and workflow checks](references/workflows.md)
