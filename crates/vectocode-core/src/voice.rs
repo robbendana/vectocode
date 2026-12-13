@@ -1229,6 +1229,13 @@ impl VoiceEngine {
             .map(str::to_string);
 
         let tid_clean = thread_id.map(str::trim).unwrap_or("");
+        // Both local engines share the legacy provider ID. Speaker names can
+        // overlap and change mid-call, so record the engine at the source.
+        let mut started = json!({ "provider": cfg.provider, "duplex": cfg.duplex });
+        if cfg.provider == "local_whisper_piper" {
+            started["localVoiceSource"] = json!(cfg.local_voice_source);
+            started["localTtsEngine"] = json!(cfg.local_tts_engine);
+        }
         db.with(|c| {
             c.execute(
                 "INSERT INTO voice_sessions (id, project_id, provider, speaker, speed, duplex, status, barge_in_count, started_at, thread_id)
@@ -1250,7 +1257,7 @@ impl VoiceEngine {
                 params![
                     session_id,
                     pid.as_deref().unwrap_or(""),
-                    json!({ "provider": cfg.provider, "duplex": cfg.duplex }).to_string(),
+                    started.to_string(),
                     now
                 ],
             )?;
@@ -1406,25 +1413,40 @@ impl VoiceEngine {
             )?)
         })?;
 
-        // Build turn-by-turn transcript from voice_events (dispatch records)
+        // Older sessions have no engine snapshot. Never infer one from the
+        // user's current defaults when naming their transcript.
+        let mut local_label = "Local Whisper";
         let mut turns: Vec<VoiceTurn> = Vec::new();
-        let events: Vec<(String, i64)> = db
+        let events: Vec<(String, String, i64)> = db
             .with(|c| {
                 let mut stmt = c.prepare(
-                    "SELECT payload_json, created_at FROM voice_events
-                     WHERE session_id = ?1 AND kind = 'dispatch' ORDER BY id ASC",
+                    "SELECT kind, payload_json, created_at FROM voice_events
+                     WHERE session_id = ?1 AND kind IN ('session_started', 'dispatch') ORDER BY id ASC",
                 )?;
                 let rows = stmt
                     .query_map(params![sid], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(rows)
             })
             .unwrap_or_default();
 
-        for (payload_str, ts) in events {
+        for (kind, payload_str, ts) in events {
             if let Ok(v) = serde_json::from_str::<Value>(&payload_str) {
+                if kind == "session_started" {
+                    if v["provider"] == "local_whisper_piper" {
+                        local_label =
+                            match (v["localVoiceSource"].as_str(), v["localTtsEngine"].as_str()) {
+                                (Some("built_in" | "http"), Some("kokoro")) => {
+                                    "Local Whisper + Kokoro"
+                                }
+                                (Some("http"), Some("piper")) => "Local Whisper + Piper",
+                                _ => "Local Whisper",
+                            };
+                    }
+                    continue;
+                }
                 let iso = ts_to_iso(ts);
                 if let Some(u) = v["transcript"].as_str().filter(|s| !s.trim().is_empty()) {
                     turns.push(VoiceTurn {
@@ -1472,7 +1494,7 @@ impl VoiceEngine {
             "gemini_live" => "Gemini Live",
             "openai_realtime" => "OpenAI Realtime",
             "xai_realtime" => "xAI Realtime",
-            "local_whisper_piper" => "Local Whisper + Piper",
+            "local_whisper_piper" => local_label,
             _ => "Voice",
         };
         let summary_title = format!("Voice check-in · {provider_label}");
@@ -3963,6 +3985,98 @@ async fn dispatch_gemini_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_labels_use_the_recorded_engine_or_a_neutral_legacy_name() {
+        let _mode = crate::adapters::override_test_adapter_mode(true);
+        let dir = std::env::temp_dir().join(format!("vc-voice-labels-{}", uuid::Uuid::new_v4()));
+        let db = Db::open_in_dir(&dir).unwrap();
+        let vault = SecretVault::new(dir.clone(), true);
+        let engine = VoiceEngine::new();
+        let mut saved = Vec::new();
+        for (provider, source, tts, legacy, label) in [
+            (
+                "local_whisper_piper",
+                "built_in",
+                "kokoro",
+                false,
+                "Local Whisper + Kokoro",
+            ),
+            (
+                "local_whisper_piper",
+                "http",
+                "kokoro",
+                false,
+                "Local Whisper + Kokoro",
+            ),
+            (
+                "local_whisper_piper",
+                "http",
+                "piper",
+                false,
+                "Local Whisper + Piper",
+            ),
+            (
+                "local_whisper_piper",
+                "http",
+                "piper",
+                true,
+                "Local Whisper",
+            ),
+            ("gemini_live", "http", "piper", false, "Gemini Live"),
+        ] {
+            // Deliberately reuse the same speaker name for both local engines.
+            engine
+                .patch_config(
+                    &db,
+                    PatchVoiceConfig {
+                        provider: Some(provider.into()),
+                        local_voice_source: Some(source.into()),
+                        local_tts_engine: Some(tts.into()),
+                        speaker: Some(
+                            if provider == "gemini_live" {
+                                "Kore"
+                            } else {
+                                "af_heart"
+                            }
+                            .into(),
+                        ),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let sid = engine
+                .start_session(&db, &vault, None, None, None)
+                .unwrap()
+                .state
+                .session_id
+                .unwrap();
+            if legacy {
+                db.with(|c| {
+                    let old = json!({ "provider":provider, "duplex":true });
+                    c.execute("UPDATE voice_events SET payload_json = ?1 WHERE session_id = ?2 AND kind = 'session_started'",
+                        params![old.to_string(), sid])?;
+                    Ok(())
+                }).unwrap();
+            }
+            let card = engine
+                .stop_session(&db, &vault, None)
+                .unwrap()
+                .transcript_card
+                .unwrap();
+            let title = format!("Voice check-in · {label}");
+            assert_eq!(card.summary_title, title);
+            assert!(card.bullets.contains(&format!("Provider: {label}")));
+            assert!(card.turns.is_empty());
+            saved.push((sid, title));
+        }
+        for (sid, title) in saved {
+            let stored = engine.get_session_transcript(&db, &vault, &sid).unwrap();
+            assert_eq!(stored.summary_title, title);
+        }
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[tokio::test]
     async fn voice_decisions_require_a_specific_pending_item_in_the_open_chat() {

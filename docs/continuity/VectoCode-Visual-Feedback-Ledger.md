@@ -3,7 +3,7 @@
 **Isolated workbench · 12 December 2026**
 [Review guide](VectoCode-Visual-Feedback.md) · [Review references](VectoCode-Review-Sources.md) · [Queue](../DESKTOP-QUEUE.md) · [Coverage boundaries](VectoCode-Fleet-Coverage.md)
 
-This is a new ledger. Its scenario identifiers do not change the earlier 425 and 133. Rows describe specific checks, several of which share a test. They are not a count of independent test processes. **Observed** means the named local fixture exercised the transition. **Simulated** means a consequential component was substituted. **Source** means the behavior was inspected in the implementation. **Open** identifies a remaining case or capability.
+The 53 scenarios here extend the evidence for the earlier 425 cases and 133 additions. The earlier records retain their original identifiers. Several scenarios share a single test run. **Observed** means the named local fixture exercised the transition. **Simulated** means a consequential component was substituted. **Source** means the behavior was inspected in the implementation. **Open** identifies a remaining case or capability.
 
 ## Evidence key
 
@@ -90,4 +90,6 @@ The tested route starts a disposable local engine and points Chromium to the bui
 
 For the speech controls in tests/ui-workflows.py use the cases **test_voice_hands_free_wireframe_version_area_and_pause**, **test_voice_review_no_whisper_mutes_without_cloud_fallback**, **test_voice_review_failed_preview_cannot_receive_speech**, **test_voice_review_rejects_stale_phrase_and_saves_no_draft** and **test_voice_review_waits_for_ack_and_adopts_new_home**. The Reply tests begin **test_chat_reply_**. These use controlled microphone and service substitutes. The independent WS/HTTP test covers the session boundary with a controlled provider. Neither demonstrates acoustic quality on a physical laptop.
 
-The board now rejects a stale Open button after the active selection changes. The first slide-jump browser pass searched for a general Open board button during a selection change. It failed to find the expected page field. The rerun targeted the exact artifact identifier and checked its title before manipulating pages. Keep that identity assertion in future runs.
+A repeated test uncovered a missed click when Chromium scrolled from an old saved web thumbnail to the next item. Saved review copies now have passive thumbnails. Live application previews still accept interaction. Open board also checks the active artifact identifier. The rebuilt engine passed all 14 end-to-end groups, including the transition to slide 31. A separate diagnostic then completed six successive switches while preserving the unsent chat draft.
+
+[Local test excerpts](VectoCode-Review-Checks.txt)

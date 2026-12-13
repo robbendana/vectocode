@@ -4,6 +4,15 @@ December 12, 2026 · Development checkpoint
 
 This record describes the checks performed while integrating the desktop changes. Focused results refer to the fixtures and code available at the time of each run. They do not certify a release. An independent checkout can check the stored UI with [the replay and checksum commands](WORKBENCH-HANDOFF.md).
 
+## Handoff checks
+
+- The previous source at `ab1c007` passed 147 core, 8 server and 22 integration tests, strict TypeScript, reference replay and Clippy. Browser, local engine and fixture checks covered the 14 Review groups, the compact split, summary, three-project call, permissions, Fleet, connectors, media, recovery and interrupted terminals. Synthetic audio and local model substitutes were used for the three-project run.
+- Local extraction returned the expected spoken sentence with segment times and four different frames. A separate test reached second 124 over five windows and 25 frames. Silent video produced no speech.
+- The voice checkpoint passed 148 core, 8 server and 22 integration tests, formatting and Clippy. The 11 focused voice tests are a subset. Eight targeted Chromium scenarios passed after correcting a test to close Settings before using the language switch and to check the exact Spanish heading. They cover manual mute, hands-free audio, alternate recognition, delayed permission, translation and anchored mockup revision. This is controlled input.
+- The rebuilt server passed seven local voice and media checks. In a four-turn replay with synthetic speech, the first and third replies stayed silent, the other two played once and all eight transcript entries survived. The compact menu study also passed keyboard open, selection and dismissal and displayed all four groups at 1400 × 880 and 960 × 620 without external requests.
+- Build the matching server before running `node tests/voice-interruptions.mjs` and `node tests/phase3-voice-check.mjs`. Run `python3 tests/ui-workflows.py -v` against a fresh production UI. Repeat the desktop release build and local launch on that same revision. The previous Linux package predates these changes.
+- The four desktop menu groups are approved. The interactive [compact menu study](proposals/desktop-menus/VectoCode-Desktop-Menus.md) illustrates the interaction with local samples. Test native menu wiring, platform shortcuts and focus in each supported OS before release.
+
 ## Focused results
 
 | Area | Observed result | Limit |
@@ -14,7 +23,7 @@ This record describes the checks performed while integrating the desktop changes
 | Fleet | Targeted local tests exercised 15 assignments at two concurrency levels, a selective stop with 14 completions, expiry, double submission, changed grants, model pins and whole-team stops. | Local stand-ins. Provider quota and scheduling across real accounts remain unverified. Additional Fleet controls are proposals unless backed by the engine. |
 | Local media | Local FFmpeg and speech fixtures produced real frames and clip timestamps. The adapter received two explicitly approved JPEGs and selected speech. A long-file test reached the end and a sparse file exceeded 2 GiB. | Seekable windows up to 90 seconds, 12 samples per window, speech clips up to 15 seconds. Timestamps refer to clips. Each supported Spark turn takes up to four JPEGs and 6,000 speech characters. |
 | Documents and slides | Tested pages 1, 31, 40 and 2 in that order on sample PDF, DOCX and PPTX. A browser check reached slide 31. A separate Linux PDF exercise reached page 77. | Installed local converters required. Viewing, annotating, editing a copy and direct source editing have different availability. |
-| Workflow map | An intermediate integration check covered 101 paths, 380 actions, 489 controls, 250 events, 53 callbacks, 193 fields, 50 settings, 36 commands and 7 choices. It rejected intentionally broken mappings. | Inventory coverage only. Rerun on any change to registrations, handlers or endpoints. |
+| Workflow map | The integration check at `ab1c007` covered 103 paths, 382 actions, 491 controls, 259 events, 55 callbacks, 193 fields, 50 settings, 36 commands and 7 choices. It rejected intentionally broken mappings. | Inventory coverage only. Rerun on any change to registrations, handlers or endpoints. |
 | Historical cases | Earlier Linux evidence counted 425 original cases and 133 later cases. New Review and Fleet tests are tracked separately. | Never add test counts together as a unique coverage total or reuse previous passes to close a current failure. |
 
 ## Live acceptance pending

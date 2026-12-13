@@ -1397,6 +1397,142 @@ class Workbench(unittest.TestCase):
         self.assertEqual("openai_realtime", self.voice_status["config"]["provider"])
         self.assertEqual([3, 0, 0], self.page.evaluate("[voiceSocket.readyState, grants.length, recStarts]"))
 
+    def start_manual_voice(self, *, browser=False):
+        requests = []
+        p = self.page
+        self.simulated_audio()
+        self.command_fixture(requests, voice_config=dict(duplex=False))
+        if browser:
+            self.voice_status["config"].update(provider="gemini_live", keychainConfigured={})
+            self.voice_status["bridge"].update(transport="browser_fallback", ready=False)
+        with p.expect_request("**/voice/session/start"):
+            p.locator("#mic-btn").click()
+        self.voice_status["state"] = dict(active=True, sessionState="listening", sessionId="manual")
+        self.pending_starts.pop().fulfill(json=self.voice_status)
+        p.wait_for_function("!!window.voiceSocket?.onmessage")
+        self.assertEqual([0, 0], p.evaluate("[grants.length, recStarts]"))
+        expect(p.get_by_test_id("voice-mute-mic")).to_have_attribute("aria-pressed", "true")
+        p.evaluate("""() => {
+          window.sent = [];
+          voiceSocket.send = data => sent.push(typeof data === "string" ? JSON.parse(data) : {type:"pcm"});
+        }""")
+        return requests
+
+    def install_synthetic_utterance(self):
+        # Advance only the PCM detector's clock. Never touch the real microphone.
+        self.page.evaluate("""() => {
+          window.utterance = (node=processor) => {
+            let time = performance.now();
+            const feed = amplitude => node.onaudioprocess({inputBuffer: {
+              getChannelData: () => new Float32Array(1600).fill(amplitude)
+            }});
+            Object.defineProperty(performance, "now", {configurable:true, value:()=>time});
+            try {
+              feed(.1);
+              time += 1000;
+              feed(0);
+            } finally { delete performance.now; }
+          };
+        }""")
+
+    def test_manual_voice_pcm_remutes_after_one_utterance(self):
+        requests = self.start_manual_voice()
+        p = self.page
+        mic = p.get_by_test_id("voice-mute-mic")
+        self.install_synthetic_utterance()
+        mic.click()
+        p.wait_for_function("grants.length === 1")
+        p.evaluate("grants.shift()()")
+        p.wait_for_function("!!window.processor")
+        p.evaluate("() => {window.oldProcessor=processor; utterance(); utterance();}")
+        self.assertEqual(["pcm","pcm","audio_commit"], p.evaluate("sent.map(x => x.type)"))
+        self.assertEqual(["first","manual",1], p.evaluate("[sent[2].threadId,sent[2].target.sessionId,trackStops]"))
+        expect(mic).to_have_attribute("aria-pressed", "true")
+        # Start another turn explicitly. Late buffers from the first stay dead.
+        mic.click()
+        p.wait_for_function("grants.length === 1")
+        p.evaluate("grants.shift()()")
+        p.wait_for_function("processor !== oldProcessor")
+        p.evaluate("() => {utterance(oldProcessor); feedAudio(1600)}")
+        mic.click()
+        p.evaluate("utterance()")
+        self.assertEqual(["pcm","pcm","audio_commit","pcm","audio_commit"], p.evaluate("sent.map(x => x.type)"))
+        self.assertEqual([2,0,0], p.evaluate("[trackStops,grants.length,recStarts]"))
+        self.assertFalse(any(path.endswith("/dispatch") for path,_ in requests))
+
+    def test_manual_voice_browser_one_final_without_restart(self):
+        requests = self.start_manual_voice(browser=True)
+        p = self.page
+        self.action("toggle-lang").click()
+        mic = p.get_by_test_id("voice-mute-mic")
+        mic.click()
+        self.action("voice-fallback-consent").click()
+        p.wait_for_function("recStarts === 1")
+        p.evaluate("""() => {
+          window.recResult = (text, final=true) => ({0:{transcript:text}, isFinal:final});
+          window.firstResult = lastRec.onresult;
+          window.firstEnd = lastRec.onend;
+          firstResult({resultIndex:0, results:[recResult("Sta",false)]});
+        }""")
+        self.assertEqual([], p.evaluate("sent"))
+        expect(mic).to_have_attribute("aria-pressed", "false")
+        p.evaluate("""() => {
+          firstResult({resultIndex:0, results:[recResult("Status"),recResult("Another request")]});
+          firstResult({resultIndex:0, results:[recResult("Replay")]});
+          firstEnd();
+        }""")
+        self.assertEqual([["audio_transcript","Status","manual"]],
+                         p.evaluate("sent.map(x=>[x.type,x.text,x.target?.sessionId])"))
+        self.assertEqual([1,False,"es-ES"], p.evaluate("[recStarts,lastRec.continuous,lastRec.lang]"))
+        expect(mic).to_have_attribute("aria-pressed", "true")
+        mic.click()
+        self.action("voice-fallback-consent").click()
+        p.wait_for_function("recStarts === 2")
+        p.evaluate("""() => {
+          firstResult({resultIndex:0,results:[recResult("Late replay")]});
+          firstEnd();
+          lastRec.onresult({resultIndex:0, results:[recResult("Summary")]});
+        }""")
+        self.assertEqual(["Status","Summary"], p.evaluate("sent.filter(x=>x.type==='audio_transcript').map(x=>x.text)"))
+        self.assertEqual([2,0], p.evaluate("[recStarts,grants.length]"))
+        expect(mic).to_have_attribute("aria-pressed", "true")
+        self.assertFalse(any(path.endswith("/dispatch") for path,_ in requests))
+
+    def test_voice_duplex_allows_second_pcm_utterance(self):
+        self.start_simulated_call([])
+        self.install_synthetic_utterance()
+        p = self.page
+        p.evaluate("""() => {
+          window.commits=0;
+          voiceSocket.send=data=>{ if(typeof data==="string" && JSON.parse(data).type==="audio_commit") commits++; };
+          utterance(); utterance();
+        }""")
+        self.assertEqual([2,0,0], p.evaluate("[commits,trackStops,grants.length]"))
+        expect(p.get_by_test_id("voice-mute-mic")).to_have_attribute("aria-pressed", "false")
+
+    def test_manual_voice_settings_describe_one_turn_in_both_languages(self):
+        self.command_fixture([], voice_config=dict(duplex=False))
+        p = self.page
+        self.action("nav", '[data-view="settings"]').click()
+        self.action("sec-jump", '[data-sec="voice"]').click()
+        def switch_language():
+            # The language switch is in the sidebar behind the Settings overlay.
+            self.action("settings-close").click()
+            self.action("toggle-lang").click()
+            self.action("nav", '[data-view="settings"]').click()
+            self.action("sec-jump", '[data-sec="voice"]').click()
+
+        option = p.get_by_test_id("voice-duplex-setting")
+        expect(option).to_have_attribute("aria-checked", "false")
+        expect(p.locator("#sv-hands")).to_contain_text("one turn at a time")
+        switch_language()
+        expect(option).to_have_attribute("aria-label", "Dúplex manos libres")
+        expect(p.get_by_text("Conversación con manos libres", exact=True)).to_be_visible()
+        expect(p.locator("#sv-hands")).to_contain_text("un turno a la vez")
+        switch_language()
+        expect(p.locator("#sv-hands")).to_contain_text("one turn at a time")
+        self.assertEqual([0,0], p.evaluate("[grants.length,recStarts]"))
+
     def test_voice_duplex_off_stops_current_capture(self):
         self.start_simulated_call([])
         self.action("nav", '[data-view="settings"]').click()

@@ -1,4 +1,5 @@
 import { esc, icon, $ } from "./dom";
+import { getLang } from "./i18n";
 import { state, emit, persist, on, toast, activeThread, type RpTab } from "./state";
 import { get, put, post, tryGet, wsUrl, ApiError } from "./api";
 import { acts } from "./actions";
@@ -659,23 +660,44 @@ export function liveVoiceMessages(): Message[] {
 }
 
 // ---------- speech in ----------
+// A manual tap grants one utterance. Stop only the input after handing the
+// completed turn to the transport. Its pending reply stays on the same call.
+function finishManualTurn(): void {
+  if (!voice.hold) return;
+  voice.hold = false;
+  voice.micMuted = true;
+  voice.interim = "";
+  stopAudioInput();
+  paint();
+}
+
 function startRec(): void {
   const w = window as any; const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
-  if (!Ctor) { voice.heard = false; return; }
+  if (!Ctor) { voice.heard = false; finishManualTurn(); return; }
   stopRec();
-  rec = new Ctor(); rec.lang = localStorage.getItem("vc.lang") === "es" ? "es-ES" : "en-US"; rec.continuous = true; rec.interimResults = true;
+  rec = new Ctor(); rec.lang = getLang() === "es" ? "es-ES" : "en-US"; rec.continuous = !voice.hold; rec.interimResults = true;
   const session = rec;
   rec.onresult = (e: any) => {
     if (!mayCapture() || rec !== session) return;
     let interim = ""; let fin = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) fin += r[0].transcript; else interim += r[0].transcript; }
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) {
+        fin += r[0].transcript;
+        if (voice.hold && fin.trim()) break;
+      } else interim += r[0].transcript;
+    }
     if ((interim || fin) && (sstate() === "speaking" || sstate() === "thinking")) bargeIn(true);
     voice.interim = interim; paintFeed(); emit("voice-lines");
-    if (fin.trim()) sendSpoken(fin.trim());
+    if (fin.trim()) {
+      try { sendSpoken(fin.trim()); }
+      finally { finishManualTurn(); }
+    }
   };
   rec.onerror = (e: any) => {
     if (!mayCapture() || rec !== session) return;
     const code = String(e?.error ?? "");
+    finishManualTurn();
     if (code === "not-allowed" || code === "service-not-allowed" || code === "network" || code === "audio-capture") {
       stopRec();
       if (code === "network" || code === "service-not-allowed") {
@@ -688,9 +710,14 @@ function startRec(): void {
       }
     }
   };
-  rec.onend = () => { if (rec !== session) return; if (voice.recOn && mayCapture()) { try { rec.start(); } catch { /* already running */ } } else { voice.recOn = false; paintState(); } };
+  rec.onend = () => {
+    if (rec !== session) return;
+    if (voice.hold) { finishManualTurn(); return; }
+    if (voice.recOn && mayCapture()) { try { rec.start(); } catch { /* already running */ } }
+    else { voice.recOn = false; paintState(); }
+  };
   try { rec.start(); voice.recOn = true; voice.heard = true; }
-  catch { stopRec(); voice.setupNotice = "Browser speech is unavailable. Type a request or choose local speech in Voice settings."; paint(); }
+  catch { stopRec(); finishManualTurn(); voice.setupNotice = "Browser speech is unavailable. Type a request or choose local speech in Voice settings."; paint(); }
   paintState();
 }
 function stopRec(): void {
@@ -762,14 +789,22 @@ async function startAudioInput(): Promise<void> {
   if (br.ready && br.transport !== "browser_fallback" && !state.demo && state.live) {
     const useServerVad = br.transport === "gemini_live_ws" && (cfg()?.duplex ?? true);
     const ok = await startPcmCapture({
-      onFrame: (buf) => { if (ws && ws.readyState === 1 && !voice.micMuted) ws.send(buf); },
+      onFrame: (buf) => { if (epoch === inputEpoch && ws?.readyState === 1 && mayCapture()) ws.send(buf); },
       onLevel: (lvl) => setLevel(lvl),
-      onCommit: useServerVad ? undefined : () => { if (mayCapture()) wsSend({ type: "audio_commit", ...commandTarget() }); },
+      onCommit: useServerVad ? undefined : () => {
+        if (epoch !== inputEpoch || !mayCapture()) return;
+        try {
+          if (!wsSend({ type: "audio_commit", ...commandTarget() }) && voice.hold) {
+            voice.setupNotice = "Voice disconnected. Reconnect and repeat that turn.";
+          }
+        } finally { finishManualTurn(); }
+      },
       onVoiceActivity: useServerVad ? undefined : () => { if (sstate() === "speaking" || sstate() === "thinking") bargeIn(true); },
     });
     if (epoch !== inputEpoch || !mayCapture()) return;
     voice.pcmOn = ok;
     if (ok) { stopRec(); paintState(); syncVoiceReview(); return; }
+    finishManualTurn();
     voice.setupNotice = "Could not open your microphone. Allow microphone access in Windows Privacy settings.";
     paint();
     return;

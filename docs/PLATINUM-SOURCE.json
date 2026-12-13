@@ -67,7 +67,7 @@
     "ui/src/generated/parity.ts": "23fa03b6897667f453c614b19de5f5ae7825fdfa7c0ef123f534efa5c68f065a",
     "ui/src/github.ts": "ac47723be40cb2c0a39570932fe3c32fa54a1b94addeee1eb31d885d56e26937",
     "ui/src/guard.ts": "98cc250e55768727cfb7f541ab5e1519e3ba0891d5e4196afce3f32875f63db0",
-    "ui/src/i18n.ts": "3fefd8381af4a8a209744d574d41d098ab9e373032613d20ded287d62d0e7933",
+    "ui/src/i18n.ts": "8006170eff5d756698b3400b6273539f0474f12ed837dbc3cbcf3a84053a10f7",
     "ui/src/local-voice.ts": "9652eccb84952e40372b8ca72e257ca8541cf0218d0c16723651b3e8a64fd00d",
     "ui/src/main.ts": "11f5bfefd79d4d61e5273d8e5d9203a26228d627aaf81e8a22e9bdff2db6ce62",
     "ui/src/markdown.ts": "f68d84e928077c6231d2630e713976c0dee8628b6e18eb1c84b5e8bf83263540",
@@ -109,7 +109,7 @@
     "ui/src/voice-readiness.ts": "5fec7fcc9e97a0c90295e42ea225dde0f32d2d6062ed7a458797c2445a58c6c1",
     "ui/src/voice-surface.css": "76772c9e30f720501af71103d4adf93f096c8f5d9d35b0c4e1e00596aed5161e",
     "ui/src/voice-visual.ts": "9ac14cc44bb91b4bfd13a117ba353da64ed5c49af433f1ad7e02cb685e27803b",
-    "ui/src/voice.ts": "2ab88db885e93ae4de951c58414a3172f2c5e05137803e6d4f0a4672dbc36523",
+    "ui/src/voice.ts": "6dc743c2698700411a34e887dc8230539ebfa3a9f4a7f02d35214f6ad863a276",
     "ui/tsconfig.json": "6dc27b52af283af41ebd5cd8ab71fb0e15a1431cffa3f9d6cfbb17557985c357",
     "ui/vite.config.ts": "5fa0e0adda538b4f1d58b6af011f90d85042c50abbd8aeadd39d752fa14bd83e"
   }

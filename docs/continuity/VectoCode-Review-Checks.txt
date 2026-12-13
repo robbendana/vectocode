@@ -1,0 +1,78 @@
+VectoCode desktop review · local test excerpts · 12 December 2026
+
+These excerpts come from separate targeted checks in the isolated workbench. They omit build paths and service addresses. The desktop and server were local. No live microphone, camera, public review or external model was used.
+
+UI and local HTTP server · python tests/review-board.py --documents
+Generated 40-page PDF, DOCX and PPTX, a WebM and WAV, a checkout fixture and simulated picker.
+PASS · Typed revisions, owners, edited words, saved replies, idempotent saves, atomic delivery, replay and stale verdicts.
+PASS · Byte-range playback and invalid interval handling.
+PASS · pdf → 40 pages, jump to 31 and 40, back to 2, text, PNGs and final-page comment.
+PASS · docx → 40 pages, jump to 31 and 40, back to 2, text, PNGs and final-page comment.
+PASS · pptx → 40 pages, jump to 31 and 40, back to 2, text, PNGs and final-page comment.
+PASS · Full-width editor beside the mark, keyboard close and return, filter and rail recovery.
+PASS · Pointer, keyboard, three numbered marks, close recovery, linked note, exact send and no automatic run.
+PASS · Immutable returned version, comparison, human approval and reopen.
+PASS · Local player timestamp, range, draft and exact seek on return.
+PASS · Video frame point within a range and return to the start.
+PASS · Text selection and keyboard inline comment.
+PASS · Explicit preparation leaves an unsent request and protects existing drafts.
+PASS · Actual slide 31 and view-only copy.
+PASS · Synthetic window capture with no audio, ended track, image note and canceled picker.
+
+Inventory · node tests/workflow-coverage.mjs
+Workflow coverage passed for 103 paths, 382 actions, 491 controls, 259 events, 55 callbacks, 193 fields, 50 settings, 36 commands, 7 choices, 195 requests, 183 endpoints
+Workflow coverage passed for 103 paths, 382 actions, 491 controls, 259 events, 55 callbacks, 193 fields, 50 settings, 36 commands, 7 choices, 195 requests, 183 reviewed endpoints (UI-only)
+Rejected changes to interactions, modes, requests, schema, command aliases and workflow metadata.
+Rejected unmapped, dynamic, missing and changed server methods in a disposable copy.
+
+Rust review tests · cargo test --locked -p vectocode-core review:: --lib
+test review::pages::tests::decoder_rejects_truncated_or_invalid_windows ... ok
+test review::pages::tests::invalid_ranges_never_launch_a_renderer ... ok
+test review::board::tests::voice_revisions_commit_once_on_the_same_selected_pending_copy ... ok
+test review::pages::tests::rejects_invalid_names_and_content_before_starting_tools ... ok
+test review::tests::pins_batch_send_decisions_allowlist_and_media_range ... ok
+test review::tests::review_delivery_checks_the_whole_destination_and_rolls_back_failures ... ok
+test review::pages::tests::jumps_directly_to_the_last_page_of_a_long_pdf_or_reports_missing_tools ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 2.67s
+
+Voice transport · tests/phase3-voice-check.mjs
+[phase3] Testing bound live voice, wireframe creation and a scoped correction in the same call...
+[phase3] 7/7 ALL PHASE 3 VOICE & MEDIA EXTRACT CHECKS PASSED.
+
+Bound local model fixture
+test voice::wireframe::tests::live_wireframe_turns_reach_only_the_bound_local_model_and_preserve_prior_revision ... ok
+
+Fleet · tests/fleet-engine.py
+PASS    Exact pins, distinct reviewer, automatic roles, DAG, tools, caps and stale approval
+PASS    Two exact nondefault models, one-use approval and isolated integration of new files with three verification reports
+PASS    Out-of-scope file blocked integration and dependent worker, preserving the source
+PASS    Stopping one waiting assignment preserved the other worker
+PASS    Deliberate active stop and canceled dependency preserved an independent owner
+PASS    Missing exact queued model blocked dispatch without substituting another candidate
+PASS    Waiting assignment withheld after access changed, all leases released
+PASS    Stop all prevented queued launches and released all leases
+PASS    Path waits for one explicit decision, honors stop, protects checkout changes and keeps new steering queued
+
+Verification · Rust checks
+test verification::tests::all_modes_preserve_distinct_reports_and_change_detection ... ok
+test verification::tests::independent_review_is_separate_pinned_masked_and_never_approval ... ok
+test verification::tests::verification_requires_current_checkout_exact_scope_permissions_and_explicit_consent ... ok
+test verification::tests::signed_off_checks_record_observed_exits_and_distinguish_manual_ux ... ok
+
+Additional Chromium diagnostic · saved webpage to scrolled asset and back
+Six successive cycles with ordinary controls and the production passive thumbnail. Each return exercised protection of an existing chat draft and checked that no run had started. The extra repetition used a temporary diagnostic fixture. The checked-in browser test covers the thumbnail and a single real slide transition.
+Iteration 0
+Iteration 1
+Iteration 2
+Iteration 3
+Iteration 4
+Iteration 5
+PASS · Synthetic window capture with no audio, ended track, image note and canceled picker.
+
+Project summary · tests/workspace-summary.py · controlled local API in Chromium
+test_scope_keyboard_and_sizes (__main__.Summary.test_scope_keyboard_and_sizes) ... ok
+test_destinations (__main__.Summary.test_destinations) ... ok
+test_late_replies_and_plan_permissions (__main__.Summary.test_late_replies_and_plan_permissions) ... ok
+test_unavailable_and_mismatched_data (__main__.Summary.test_unavailable_and_mismatched_data) ... ok
+Ran 4 tests in 61.603s
+OK

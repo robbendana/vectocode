@@ -1,8 +1,16 @@
 # VectoCode desktop handoff
 
-**Start here when continuing this branch in Antigravity, Codex or another editor.** December 12, 2026. This is a development checkpoint. Changes belong on the checkpoint branch or a branch based on it. Preserve the default branch. No release, deployment or external account test is part of recovery.
+**Start here when continuing this branch in Antigravity, Codex or another editor.** December 13, 2026 UTC. This is a development checkpoint. Changes belong on the checkpoint branch or a branch based on it. Preserve the default branch. No release, deployment or external account test is part of recovery.
 
 [Visual standard](PLATINUM-UI.md) · [Approved examples and screenshots](platinum/README.md) · [Desktop queue](DESKTOP-QUEUE.md) · [Workflow map](WORKFLOWS.md) · [API contracts](API-CONTRACT.md)
+
+## Next desktop checkpoint
+
+- Continue from the latest remote backup branch. Verify the presence of [the interruption test](../tests/voice-interruptions.mjs) and [the desktop menu study](proposals/desktop-menus/VectoCode-Desktop-Menus.md). Inspect the working tree before editing. Preserve all unrelated edits.
+- [File, Edit, View and Help](proposals/desktop-menus/VectoCode-Desktop-Menus.md) are approved. The four labels beside the title felt crowded. The new offline study defaults to a single button. Wire live commands with focus, keyboard, terminal and active-work protection. Preserve the cross-platform UI and the separate workspace summary.
+- The newest voice work covers returning to mute after one manual utterance, preserving hands-free capture, suppressing interrupted replies and naming the actual local speech engine. Verify the combined app against the same source revision. Use the [test record](DESKTOP-VERIFICATION.md) to separate earlier passes from remaining checks.
+- Triage each active item in the [queue](DESKTOP-QUEUE.md) against current behavior. Fleet controls beyond the supported engine, checks for all work modes, direct editing of unsupported file types and real device coverage remain separate questions. Keep simulation labels and permissions intact.
+- Rebuild the Linux desktop with its matching server, rerun launch and recovery, and make a clean, verified handoff. Keep Windows hardware, real microphone and authenticated provider acceptance with the owner. Leave phone development and the 100-improvement pass paused.
 
 ## Resume with the current design
 
@@ -94,3 +102,6 @@ These files describe the snapshot each specialist checked. Review the current co
 - [VectoCode Review](continuity/VectoCode-Review-Design.md)
 - [VectoCode voice on Windows](continuity/VectoCode-Windows-Voice.md)
 - [Historical case register](continuity/historical-cases.json)
+
+- [Legacy inventory and replacement map](continuity/VectoCode-Desktop-Legacy-Audit.md)
+- [Review and summary test excerpts](continuity/VectoCode-Review-Checks.txt)
