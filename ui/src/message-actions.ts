@@ -1,3 +1,4 @@
+import { sentAttachments } from "./attachments";
 import { acts } from "./actions";
 import { patch } from "./api";
 import { refreshMessages } from "./data";
@@ -52,7 +53,9 @@ export function messageRow(m:Message, row:HTMLElement, replies:Message[]) {
     ${!archived() ? action("react","react",say("Add reaction","Añadir reacción"),'aria-haspopup="dialog"') : ""}
     ${action("more","more",say("Message options","Opciones del mensaje"),'aria-haspopup="dialog"')}
     ${stamp(m)}`;
-  el.append(row,tools);
+  el.append(row);
+  sentAttachments(m,el);
+  el.append(tools);
   if (reaction || replies.length) {
     const info = document.createElement("div");
     info.className = "message-tags";

@@ -2,3 +2,8 @@
 identifier = "allow-workbench-quit"
 description = "Request guarded quit from the active workbench."
 commands.allow = ["request_desktop_quit"]
+
+[[permission]]
+identifier = "allow-save-project-copy"
+description = "Save a selected project file to a new location chosen in the system dialog."
+commands.allow = ["save_project_copy"]

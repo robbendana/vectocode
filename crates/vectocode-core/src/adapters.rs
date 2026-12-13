@@ -1796,19 +1796,19 @@ pub(crate) async fn run_prompt_stream_with_images(
     if child_pid != 0 {
         let _ = tx.send(StreamEvent::ProcessStarted(child_pid)).await;
     }
-    if bin == "claude"
-        && let Some(f) = &frames
-    {
+    if let Some(mut stdin) = child.stdin.take() {
         use tokio::io::AsyncWriteExt;
-        let input = f.claude_stdin(&base.prompt);
-        let written = if let Some(mut stdin) = child.stdin.take() {
+        let selected = frames
+            .as_ref()
+            .filter(|_| bin == "claude")
+            .map(|f| f.claude_stdin(&base.prompt));
+        let input = selected.as_deref().unwrap_or(base.prompt.as_bytes());
+        let written = {
             tokio::select! {
                 biased;
                 _=cancel_rx.changed()=>false,
-                result=tokio::time::timeout(Duration::from_secs(15),stdin.write_all(&input))=>matches!(result,Ok(Ok(()))),
+                result=tokio::time::timeout(Duration::from_secs(15),stdin.write_all(input))=>matches!(result,Ok(Ok(()))),
             }
-        } else {
-            false
         };
         if !written {
             if child_pid != 0 {
@@ -1817,8 +1817,12 @@ pub(crate) async fn run_prompt_stream_with_images(
             let _ = child.kill().await;
             let _ = tx
                 .send(StreamEvent::Error(
-                    "Claude could not receive the selected images. No text-only retry was made."
-                        .into(),
+                    if selected.is_some() {
+                        "Claude could not receive the selected images. No text-only retry was made."
+                    } else {
+                        "The provider could not receive the full prompt. No partial retry was made."
+                    }
+                    .into(),
                 ))
                 .await;
             return;

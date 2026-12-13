@@ -78,8 +78,18 @@
 #thread-col .lead-text .md-list {
   padding-inline:1.55em 0; gap:.35em;
 }
+#thread-col .lead-text .md-list li { text-wrap:pretty; }
 #thread-col .lead-text .md-list .md-list { margin-block:.3em 0; }
 #thread-col .lead-text .md-quote { border:0; border-inline-start:2px solid var(--line-2); }
 #thread-col .lead-text .md-prose :is(.md-p,.md-list,.md-quote):last-child { margin-block-end:0; }
 .thread-passage { display:block; }
 .thread-passage + .thread-passage { margin-block-start:.78em; }
+
+.thread-result {padding:10px 0;border-block:1px solid var(--line);white-space:normal}
+.thread-result strong {display:block;overflow-wrap:anywhere;font:500 13px/1.5 var(--mono);color:var(--text)}
+.thread-result pre {font:400 var(--vc-reading-size,15px)/1.55 var(--font);white-space:pre-wrap;overflow-wrap:anywhere;max-height:42vh;overflow:auto;color:var(--text);margin:4px 0}
+.thread-result pre.source {font-family:var(--mono);font-size:max(13px,calc(var(--vc-reading-size,15px) * .9))}
+.thread-result iframe {width:100%;height:40vh;background:white;border:0}
+.result-tools {display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding-block:6px}
+.result-tools > button:first-child {margin-inline-end:auto}
+.result-tools button {min-height:28px}

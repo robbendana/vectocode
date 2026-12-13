@@ -1,5 +1,6 @@
 mod agent_commands;
 mod connector_access;
+mod documents;
 mod fleet;
 mod frame_input;
 mod legacy_chat;
@@ -1787,7 +1788,8 @@ async fn post_thread_message(
     if stream || !(content.starts_with('/') || content.starts_with('!') || content == "?") {
         return legacy_chat::submit(state, id, req, stream).await;
     }
-    if req.media_frames.is_some()
+    if !req.documents.is_empty()
+        || req.media_frames.is_some()
         || req.media_approval.is_some()
         || req.reply_to.is_some()
         || req.independent_review
@@ -1971,6 +1973,8 @@ async fn post_thread_message(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PostRunReq {
+    #[serde(default)]
+    documents: Vec<documents::Document>,
     reply_to: Option<reply::Source>,
     media_frames: Option<Vec<vectocode_core::adapters::images::SelectedFrame>>,
     media_approval: Option<vectocode_core::adapters::images::Approval>,
@@ -2031,6 +2035,14 @@ async fn start_streaming_thread_run(
     let Some(thread) = load_thread_json(&state.db, &id)? else {
         return Err(ApiError::not_found("thread_not_found", "Thread not found."));
     };
+    if !req.documents.is_empty()
+        && (req.handoff.is_some() || req.media_frames.is_some() || req.media_approval.is_some())
+    {
+        return Err(ApiError::bad_request(
+            "documents_scope",
+            "Send documents separately from images or a handoff.",
+        ));
+    }
     let frames = frame_input::prepare(&state, &thread, &mut req).await?;
     let content = req.content.trim();
     if content.is_empty() {
@@ -2215,6 +2227,16 @@ async fn start_streaming_thread_run(
         user_meta["replyTo"] = reply.check(&state.db, &thread, content, &masker)?;
     }
 
+    let prompt = documents::attach(content, &req.documents, &masker, &mut user_meta)?;
+    if !req.documents.is_empty()
+        && matches!(provider.as_str(), "agy" | "antigravity")
+        && prompt.len() > 16000
+    {
+        return Err(ApiError::bad_request(
+            "documents_provider",
+            "This CLI needs a smaller input. Split the document or choose another model.",
+        ));
+    }
     let user_message = json!({
         "id": user_msg_id,
         "threadId": id,
@@ -2245,7 +2267,7 @@ async fn start_streaming_thread_run(
         model,
         effort,
         shield_mode: shield,
-        prompt: content.to_string(),
+        prompt,
         token_budget,
         simulate_tokens: req.simulate_tokens,
         user_message: Some(RunUserMessage {
@@ -3684,6 +3706,44 @@ async fn get_media_stream(
     let (rel, mut file) = vectocode_core::review::media::open_media(&wt_dir, rel_raw)?;
 
     let (mime, _kind) = detect_media_mime_and_kind(&rel);
+    // Ordinary browser downloads must not be cut off at the preview limit.
+    // Continue to mask text through the existing preview path below.
+    if q.get("download").is_some_and(|s| s == "1") && !is_text_mime(mime) {
+        let size = file
+            .metadata()
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .len();
+        let stream = futures_util::stream::try_unfold(
+            (tokio::fs::File::from_std(file), size),
+            |(mut file, left)| async move {
+                use tokio::io::AsyncReadExt;
+                if left == 0 {
+                    return Ok::<_, std::io::Error>(None);
+                }
+                let mut bytes = vec![0u8; left.min(128 * 1024) as usize];
+                file.read_exact(&mut bytes).await?;
+                let remaining = left - bytes.len() as u64;
+                Ok(Some((bytes, (file, remaining))))
+            },
+        );
+        let mut response = Response::new(axum::body::Body::from_stream(stream));
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("application/octet-stream"),
+        );
+        response
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, size.into());
+        response.headers_mut().insert(
+            header::CONTENT_DISPOSITION,
+            header::HeaderValue::from_static("attachment"),
+        );
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+        return Ok(response);
+    }
     let range_hdr = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
     // Text files pass through SecretMasker

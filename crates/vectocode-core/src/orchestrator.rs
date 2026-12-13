@@ -1231,7 +1231,7 @@ fn spawn_checked_thread_run(
                 "INSERT INTO messages (id, thread_id, role, author, content, kind, metadata_json, tokens, created_at, context_key)
                  VALUES (?1, ?2, 'user', 'user', ?3, 'chat', ?4, ?5, ?6, ?7)",
                 params![message.id, p.thread_id, message.content, message.metadata.to_string(),
-                    context::estimate(&message.content), started_ms, context::scope(&p.provider, &p.model, checkout_key.as_deref())],
+                    context::estimate(if message.metadata["documents"].is_array() { &p.prompt } else { &message.content }), started_ms, context::scope(&p.provider, &p.model, checkout_key.as_deref())],
             )?;
         }
         tx.execute(
@@ -1615,7 +1615,7 @@ async fn execute_thread_run_bg(
             && !crate::adapters::is_test_adapter_mode()
         {
             format!(
-                "VectoCode display hint: When useful, link known destinations with Markdown, e.g. [Review](vectocode://review), [Screenshot](vectocode://review/ID), [Weekly template](vectocode://template/weekly). Review targets use an exact ID or URL-encoded unique title in this chat. Templates: morning, health, weekly, hourly. Other destinations: files, changes, context, work, fleet, browser, code-review, security, settings/voice, message/ID. Use relative links for project files. Never invent IDs. Respect the requested output format.\n\n{prompt}"
+                "VectoCode display hint: When useful, link known destinations with Markdown, e.g. [Review](vectocode://review), [Screenshot](vectocode://review/ID), [Weekly template](vectocode://template/weekly). Review targets use an exact ID or URL-encoded unique title in this chat. Templates: morning, health, weekly, hourly. Other destinations: files, changes, context, work, fleet, browser, code-review, security, settings/voice, message/ID. When asked to bring back a file or deliver a build, return a direct Markdown link to the verified project-relative file, e.g. [Open report](assets/report.md). Encode spaces as %20. Include the folder when names collide. Never invent files or IDs. Respect the requested output format.\n\n{prompt}"
             )
         } else {
             prompt

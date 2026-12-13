@@ -1,4 +1,4 @@
-#voice-welcome { width:min(470px,96vw); max-height:94vh; padding:22px; margin:auto; overflow:auto; color:var(--text); background:var(--composer); border:1px solid var(--line-2); border-radius:17px; font:400 13px/1.5 var(--font); box-shadow:0 16px 70px #0005; }
+#voice-welcome { width:min(470px,96vw); max-height:94vh; padding:0; margin:auto; overflow:hidden; color:var(--text); background:var(--composer); border:1px solid var(--line-2); border-radius:17px; font:400 13px/1.5 var(--font); box-shadow:0 16px 70px #0005; }
 #voice-welcome::backdrop {background:#0007;}
 #voice-welcome h2 { font-size:21px; font-weight:550; letter-spacing:-.035em; }
 #voice-welcome p,#voice-welcome small,.setup-clis { color:var(--text-2); margin:7px 0; }
@@ -10,4 +10,18 @@
 #voice-welcome small { display:block; font-size:12px; margin:0; }
 .setup-clis { font-size:11px; }
 #voice-welcome summary { cursor:pointer; }
-#voice-welcome footer { margin-top:18px; justify-content:end; }
+#voice-welcome footer { padding:12px 20px; justify-content:end; border-top:1px solid var(--line); flex-shrink:0; }
+
+#voice-welcome[open] {display:flex;flex-direction:column}
+#voice-welcome .setup-body {overflow:auto;min-height:0;padding:20px 22px 14px}
+#voice-welcome #setup-transfer {flex:1 0 100%;margin:0;font-size:12px}
+@media (max-height:500px) {
+  #voice-welcome h2 {font-size:18px}
+  #voice-welcome fieldset {margin:7px 0}
+  #voice-welcome label span small {display:inline;margin-inline-start:7px}
+  #voice-welcome .setup-body > p {margin-block:4px}
+  #voice-welcome footer {gap:6px}
+  #voice-welcome .setup-body {padding:12px 16px}
+  #voice-welcome label {padding:4px 9px}
+  #voice-welcome footer {padding:8px 14px}
+}

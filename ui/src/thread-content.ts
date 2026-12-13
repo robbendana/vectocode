@@ -1,3 +1,4 @@
+import { fileActions,inlineResult } from "./output-files";
 import { showDetailedSteps } from "./appearance";
 import { acts } from "./actions";
 import { q } from "./api";
@@ -40,7 +41,7 @@ function fileLink(el:HTMLElement) {
   const description=media==="img"?say("Image","Imagen"):media==="audio"?"Audio":media==="video"?"Video":say("File","Archivo");
   b.title=description+" · "+path;
   b.setAttribute("aria-label",b.title+" · "+el.textContent);
-  if(media) b.setAttribute("aria-expanded","false");
+  b.setAttribute("aria-expanded","false");
   if (!media) b.setAttribute("role","link");
   const label=document.createElement("span");
   label.append(...el.childNodes);
@@ -325,33 +326,49 @@ export function initThreadContent() {
     b.setAttribute("aria-pressed",String(!old));
     b.textContent=old?say("Preview","Vista previa"):say("Source","Código");
   };
+  let nextPreview=0;
   acts["thread-file"]=(b,event)=>{
     if (!b.isConnected || b.dataset.owner!==owner() || !state.projectId || missingWorktree()) {
       toast(say("Open the original project and working copy first.","Abre primero el proyecto y la copia originales."),true);return;
     }
     const path=b.dataset.path!;
     const kind=mediaKind(path);
-    if(!kind) {
-      b.dataset.wt=state.worktree;
-      showPanel("files");
-      return acts["tree-file"](b,event);
-    }
-    const old=b.nextElementSibling;
+    const old=document.getElementById(b.getAttribute("aria-controls")||"");
     if(old?.classList.contains("thread-media")) {
       const player=old.querySelector<HTMLMediaElement>("audio,video");
       if (player) { player.pause(); player.onerror=null; player.removeAttribute("src"); player.load(); }
-      old.remove(); b.setAttribute("aria-expanded","false");return;
+      old.remove(); b.removeAttribute("aria-controls"); b.setAttribute("aria-expanded","false");return;
     }
     const wrap=document.createElement("span");
     wrap.className="thread-media";
+    const pid=state.projectId, wt=state.worktree;
+    wrap.classList.add("thread-result");
+    const title=document.createElement("strong");title.textContent=path;
+    const tools=document.createElement("span");tools.className="result-tools";
+    const files=threadButton();files.className="btn-ghost btn-sm";files.textContent=say("Open in Files","Abrir en Archivos");
+    files.onclick=()=>{
+      if(!b.isConnected || b.dataset.owner!==owner()) return;
+      b.dataset.wt=wt;
+      showPanel("files");
+      void acts["tree-file"](b,event);
+    };
+    tools.append(files);
+    fileActions(tools,pid,wt,path);
+    wrap.append(title,tools);
+    // Keep punctuation and other links in their sentence when a file expands.
+    wrap.id="thread-preview-"+(++nextPreview);
+    b.setAttribute("aria-controls",wrap.id);
+    const paragraph=b.closest(".md-p,.md-h");
+    if(paragraph) paragraph.after(wrap);
+    else (b.closest("li,td,th,.lead-text") || b.parentElement!).append(wrap);
+    b.setAttribute("aria-expanded","true");
+    if(!kind) return inlineResult(wrap,pid,wt,path,safePreview);
     const media=document.createElement(kind);
     if(media instanceof HTMLImageElement) media.alt=b.textContent || path;
     else { media.controls=true; media.preload="metadata"; }
     media.setAttribute("aria-label",path);
-    media.onerror=()=>{wrap.textContent=say("Preview unavailable. Check the file in this working copy.","Vista no disponible. Revisa el archivo en esta copia.");};
+    media.onerror=()=>{media.replaceWith(say("Preview unavailable. Check the file in this working copy.","Vista no disponible. Revisa el archivo en esta copia."));};
     media.src="/api/media/stream"+q({project_id:state.projectId,worktree:state.worktree,path});
     wrap.append(media);
-    b.after(wrap);
-    b.setAttribute("aria-expanded","true");
   };
 }

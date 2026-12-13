@@ -19,15 +19,15 @@ export async function offerSpeech() {
   const box=document.createElement("dialog");
   box.id="voice-welcome";
   box.setAttribute("aria-labelledby","setup-title");
-  box.innerHTML=`<h2 id="setup-title">Choose a local voice</h2>
-    <p>Use your existing command-line sign-ins. VectoCode checks them automatically.</p>
+  box.innerHTML=`<div class="setup-body"><h2 id="setup-title">Choose a local voice</h2>
+    <p>VectoCode automatically finds your signed-in coding tools.</p>
     <div class="setup-clis">${state.providers.map(p=>`<span>${esc(p.name)} · ${p.authenticated?"Signed in":p.installed?"Sign-in needed":"Not installed"}</span>`).join("")}</div>
     <fieldset><legend>Read aloud</legend>${choices.map(([id,name,detail])=>`<label><input type="radio" name="speech-pack" value="${id}" ${id==="kokoro"?"checked":""}>
     <span>${name}<small>${detail}</small></span><small>${Math.ceil(packs[id].downloadBytes!/1e6)} MB</small></label>`).join("")}</fieldset>
-    <p id="setup-transfer" aria-live="polite"></p>
+    <p>Change speaker and speed in Settings → Voice.</p>
     <details><summary>Licenses and system requirements</summary><p></p></details>
-    <p role="status"></p>
-    <footer><button class="btn-sec">Set up later</button><button class="btn-cta">Agree and download</button></footer>`;
+    <p role="status"></p></div>
+    <footer><p id="setup-transfer" aria-live="polite"></p><button class="btn-sec">Set up later</button><button class="btn-cta">Agree and download</button></footer>`;
   document.body.append(box);
   const current = () => box.querySelector<HTMLInputElement>("input:checked")!.value as Name;
   const required = () => [current(),"whisper" as const].filter(name=>!packs[name].ready);
@@ -35,7 +35,7 @@ export async function offerSpeech() {
   const result=box.querySelector<HTMLElement>("[role=status]")!;
   function describe() {
     const bytes=required().reduce((sum,id)=>sum+(packs[id].installed?0:packs[id].downloadBytes??0),0);
-    box.querySelector("#setup-transfer")!.textContent="Includes Whisper dictation. "+(bytes?"Up to "+transferSize(bytes)+". ":"Files already installed. ")+"Change speaker and speed in Settings → Voice.";
+    box.querySelector("#setup-transfer")!.textContent=(bytes?"With Whisper dictation · up to "+transferSize(bytes):"Voice and dictation already installed.");
     box.querySelector("details p")!.textContent=[packs[current()].license,packs.whisper.license,packs.whisper.requires].join(" ");
     install.textContent=bytes?"Agree and download":"Use installed voice";
   }

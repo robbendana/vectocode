@@ -177,6 +177,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Save a selected project file to a new location chosen in the system dialog.",
+          "type": "string",
+          "const": "allow-save-project-copy",
+          "markdownDescription": "Save a selected project file to a new location chosen in the system dialog."
+        },
+        {
           "description": "Request guarded quit from the active workbench.",
           "type": "string",
           "const": "allow-workbench-quit",

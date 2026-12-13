@@ -49,3 +49,9 @@ These checks run from the repository root. The browser scripts use Python Playwr
 | `python tests/recovery-browser.py` | Delayed diffs, checkpoint lists and repository copy responses after switching chats. Verify file picker recovery and exact attachment identities. Uses `ui/dist` by default or `VECTOCODE_UI_DIST`. |
 | `python tests/recovery-provider.py target/debug/vectocode-server` | POSIX fixture. A simulated provider failure hides private diagnostics. A worker waiting for a slot launches after tool access is revoked. |
 | `python tests/recovery-terminal.py target/debug/vectocode-server` | Linux fixture. A terminal starts in the chosen checkout, rejects missing destinations, reports a failing exit and closes its process on disconnect. Requires Python `websockets` with synchronous client support and access to `/proc`. |
+
+## Attachments and UI review
+
+Use `npm --prefix ui ci` with the lockfile and build the production UI. The pinned Impeccable source check runs automatically as part of the build. To check a rendered state, add a named `self.capture(...)` in a local menu-based fixture and run it with `VECTOCODE_LINT_SHOTS=1` and a separate `VECTOCODE_MENU_SHOTS` folder. Each screenshot gets its own detector report. A failed detector or a missing executable fails the test. This opens a loopback-only debugging port on a temporary Chromium profile for the duration of the test. Never use a personal or signed-in browser for that purpose.
+
+`tests/attachments.py` uses Python Playwright, Pillow, ReportLab, openpyxl, python-docx, python-pptx, DejaVu Sans and FFmpeg. `tests/attachment-delivery.py` requires the built server. Check file count expansion, compact layout and command blocking, switch chat, preview the exact content, inspect local OCR, mark an image and review sharing. Verify the output link, static preview, cancellation, confirmed save and draft ownership.

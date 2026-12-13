@@ -288,8 +288,8 @@ html[data-vc-appearance="light"] .vc-symbol { filter: brightness(.45); }
 
 .lang-btn b {
   font-weight: 500;
-  opacity: 0.42;
-  transition: opacity 120ms var(--ease), color 120ms var(--ease);
+  color: var(--text-3);
+  transition: color 120ms var(--ease);
 }
 
 .lang-btn b.on {
@@ -942,7 +942,7 @@ body.no-rp #btn-rp {
 
 .quota-tab {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   color: var(--text-3);
   padding: 2px 5px;
@@ -1607,8 +1607,15 @@ select.field optgroup {
   flex-wrap: wrap;
 }
 
-.env-chips {
-  display: contents;
+.env-chips:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+  max-width: 100%;
+  max-height: min(16vh, 120px);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .env-item {
@@ -1653,36 +1660,26 @@ select.field optgroup {
   color: var(--vecto);
 }
 
-.chip {
+.env-chips .chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 4px 0 8px;
-  border-radius: 5px;
-  background: var(--elevated);
-  border: 1px solid var(--line);
-  font-size: 11.5px;
-  font-family: var(--mono);
+  gap: 6px;
+  min-width: 0;
+  max-width: min(100%, 260px);
+  font: 500 13px/1.45 var(--font);
   color: var(--text-2);
-  max-width: 180px;
 }
-
-.chip.quote {
-  font-family: var(--font);
-  max-width: 260px;
-}
-
-.chip button {
-  width: 16px;
-  height: 16px;
+.env-chips .chip > svg { flex: none; }
+.env-chips .chip button {
+  flex: none;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
-  border-radius: 3px;
+  border-radius: 5px;
   color: var(--text-3);
-  font-size: 12px;
-  line-height: 1;
 }
+.env-chips .chip button:focus-visible { outline-offset: -2px; }
 
 .chip button:hover {
   color: var(--text);
@@ -1719,7 +1716,7 @@ select.field optgroup {
 }
 
 .status-line {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-3);
   padding: 5px 10px 0;
   text-align: right;
@@ -1729,24 +1726,14 @@ select.field optgroup {
 }
 
 .mode-pill {
-  align-self: flex-start;
-  display: none;
-  align-items: center;
-  gap: 6px;
-  height: 21px;
-  padding: 0 8px;
-  border-radius: 5px;
-  font-size: 11px;
-  font-family: var(--mono);
-  color: var(--vecto);
-  border: 1px solid var(--vecto-line);
-  background: var(--vecto-wash);
-  margin-bottom: -2px;
+  display:none;align-items:center;gap:7px;min-width:0;
+  color:var(--text-2);font:400 13px/1.5 var(--font);
 }
-
-.mode-pill.on {
-  display: inline-flex;
-}
+.mode-pill.on {display:flex}
+.mode-pill strong {font-weight:550;color:var(--text)}
+.mode-pill svg {flex:none}
+.mode-pill.on ~ #prompt {font-family:var(--mono);font-size:max(14px,var(--workspace-size))}
+#send-btn:disabled {background:var(--hover);color:var(--text-3);cursor:default}
 
 .prompt-foot {
   display: flex;
@@ -3821,6 +3808,7 @@ pre.code {
   -webkit-user-drag: none;
 }
 
+.pin-markers,
 .pin-layer {
   position: absolute;
   inset: 0;
@@ -5001,7 +4989,6 @@ body.rp-expanded .doc-pdf-frame {
   padding: 10px 14px;
   background: rgba(255, 255, 255, 0.02);
   border: 1px solid var(--line);
-  border-left: 2px solid var(--line-2);
   border-radius: 8px;
   line-height: 1.5;
 }
@@ -6324,25 +6311,21 @@ body.companion {
   color: var(--text-2);
   background: rgba(255, 255, 255, 0.024);
   border: 1px solid var(--line);
-  border-left: 2px solid var(--line-2);
 }
 
 .scope-banner.is-global {
-  border-left-color: var(--line-3);
   color: var(--text-2);
 }
 
 .scope-banner.is-project {
   background: color-mix(in srgb, var(--vc-accent-ink) 6%, transparent);
   border-color: color-mix(in srgb, var(--vc-accent-ink) 22%, transparent);
-  border-left-color: var(--blue);
   color: var(--text);
 }
 
 .scope-banner.is-local {
   background: var(--vecto-wash);
   border-color: var(--vecto-line);
-  border-left-color: var(--vecto);
   color: var(--text);
 }
 
@@ -6445,7 +6428,7 @@ section[data-section] {
   .wb-btn,
   .rp-tabs .wb-btn,
   [data-testid="rp-expand"] { width: var(--tap); height: var(--tap); }
-  .wb-mark .vc-brand .vc-wordmark, .cmp-mark .vc-brand .vc-wordmark { display: none; }
+  html .winbar .wb-mark .vc-brand .vc-wordmark, .cmp-mark .vc-brand .vc-wordmark { display: none; }
   .vc-brand .vc-symbol { display: block; }
   .engine-pill { display: none; }
   .lang-btn { min-width: var(--tap); height: var(--tap); }

@@ -83,3 +83,22 @@ See the [reference gallery](platinum/README.md) and [rebuild steps](WORKBENCH-HA
 
 - In chat, use `reply-editor.ts` and `reply-editor.css` for the selection, microphone and independent text box. Keep Quote in chat, Add to batch and Send distinct, with accessible names. Preserve the main draft.
 - In the Review board, use `review-board.ts`, `review-board.css`, `review-workspace.css` and `review-voice.ts`. Keep the small point visible beside its number and the editor clear of the target. Place advanced position fields behind a disclosure. A resolved thread can reopen. Saving feedback, preparing an instruction and approving a version are different actions.
+
+## Component review
+
+Use [Impeccable](https://github.com/pbakaus/impeccable) in refinement mode alongside the local review guide. The existing Platinum references set the visual direction. Start from an existing control, text style and spacing pattern. Keep the conversation readable and place secondary actions where they are used.
+
+- Use a small icon and plain label for file references, quotes and secondary details. Group long lists behind one descriptive row. Keep the title and each action separate. Avoid nested interactive elements, including buttons inside a clickable row.
+- Keep a clear primary action, explicit decisions and visible selected states. For file lists, tint the keyboard-focused row, accent its icon and underline its label. Leave space at both edges for the icon, disclosure arrow and high-contrast focus outline. Check expanded rows and the last action at minimum height.
+
+1. Run `npm --prefix ui run lint:ui`. The pinned detector also runs before `npm --prefix ui run build`. Fix findings at their source. Never hide them with a broad exclusion.
+2. Source lint uses pattern matching on TypeScript and CSS. It cannot see the final layout or grade a PNG. Inspect live fixtures and their screenshots independently. Use the installed detector against an isolated local fixture for rendered checks. Keep production profiles and credentials out of captures.
+3. Inspect the full path at 480 × 360, side by side, maximized and restored. Check regular and enlarged text, translated labels, keyboard, hover, empty, progress, confirmation and failure states. Verify adjacent controls, attachment and message alignment, clipping, contrast and draft preservation.
+4. Record the evidence separately from open checks. If verification is requested from a second reviewer, give them the actual captures and the reference gallery. Leave the approved reference gallery intact.
+
+### Small desktop regressions
+
+- Keep only the standalone V at 860 px and below. The full wordmark includes a V already. Check light and dark themes after a resize.
+- In short desktop windows, keep Settings, voice and EN/ES together below a single scrolling area. Scroll to both ends with usage expanded. Keep the brand clear above it.
+- Verify the first and last visible filenames, remove controls and Send after tabbing through eight files at 480 × 360. Check the 19 px interface separately from the 32 px reading preference. Do not lower the reading limit to mask unrelated layout defects.
+- Size image markup to the image and tools, within the window. Preserve the aspect ratio and stroke positions on resize. Check a small image, a landscape capture and a tall portrait before approving it.

@@ -1,3 +1,4 @@
+import {fileActions} from "./output-files";
 import { checksSection, initProjectChecks } from "./project-checks";
 import { esc, icon, $ } from "./dom";
 import { state, emit, on, persist, toast, activeProject, projectTriage, needsAttention, selectedWorktree, missingWorktree, type RpTab } from "./state";
@@ -342,7 +343,9 @@ function paneFiles(b: HTMLElement): void {
   if (!state.projectId) { b.innerHTML = `<div class="rp-scroll">${empty("Pick a project folder to browse its files.")}<div class="btn-row" style="margin-top:8px"><button class="btn-sec btn-sm" data-act="add-project">${icon("folder", 12)} Pick a folder on my PC</button></div></div>`; return; }
   const wts = state.worktrees.length ? state.worktrees : [{ id: "m", name: "main", branch: "main", isMain: true }];
   b.innerHTML = `<div class="rp-scroll"><div class="tree" role="tree">${wts.map((w) => { const k = `${w.name}:`; const open = fileOpen.has(k); return `<button class="tree-row ${open ? "open" : ""}" data-act="tree-dir" data-wt="${esc(w.name)}" data-path="">${icon("chevr", 10, "tchev")}${icon("branch", 13)}<span class="ell">${esc(w.branch || w.name)}</span><span class="badge dim" style="margin-left:auto">${(w as any).isMain ? "Main folder" : "Safe copy"}</span></button>${open ? `<div class="tree-kids">${treeLevel(w.name, "")}</div>` : ""}`; }).join("")}</div>
-    ${fileView ? viewerHtml() : empty("Click any file above to read it here. Select text to leave a note.")}</div>`;
+    ${fileView ? '<div class="result-tools"></div>'+viewerHtml() : empty("Click any file above to read it here. Select text to leave a note.")}</div>`;
+  if(fileView && !state.demo && (!fileView.note || fileView.note==="(binary file)"))
+    fileActions(b.querySelector(".result-tools")!,state.projectId,fileView.wt,fileView.path);
 }
 let extractOut: { path: string; data?: any; error?: string; busy?: boolean } | null = null;
 function extractHtml(path: string): string {

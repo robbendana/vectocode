@@ -97,7 +97,7 @@ export function stageSelection(selection: MediaSelection, capability?: Capabilit
 
 // Chromium attaches an ICC profile even to fresh sRGB canvases. Omit only
 // those tagged APP2 segments. The server still validates the full JPEG.
-function canvasJpeg(canvas: HTMLCanvasElement, quality: number) {
+export function canvasJpeg(canvas: HTMLCanvasElement, quality: number) {
   const jpeg = canvas.toDataURL("image/jpeg", quality);
   if (!validImage(jpeg)) return "";
   const raw = atob(jpeg.slice(23));
@@ -142,16 +142,16 @@ async function reviewImage(frame: ClipFrame, cap: Capability): Promise<ClipFrame
 
 // Fail closed. No background steering, fallback to plain messages or later
 // substitution of another provider is allowed for a reviewed selection.
-export async function prepareMediaSend(chips: Chip[], prompt: string) {
+export async function prepareMediaSend(chips: Chip[], prompt: string, photos?:{selection:MediaSelection;capability:Capability}) {
   const chip = chips.find(c => c.kind === "media");
-  const selected = chip && selections.get(chip);
-  if (!selected || !chip || chips.length !== 1 || selected.owner !== workOwner() || selected.route !== mediaRoute()) {
+  const selected = photos ? {...photos.selection,owner:workOwner(),route:mediaRoute(),destination:photos.capability.destination} : chip && selections.get(chip);
+  if (!selected || (!photos && (!chip || chips.length !== 1)) || selected.owner !== workOwner() || selected.route !== mediaRoute()) {
     toast("Send this media selection alone, from its original chat, model and working copy.", true); return null;
   }
   if (modeOptions().independentReview) {
     toast("Turn off independent review before sharing media with one model.", true); return null;
   }
-  const current = () => routeReady() && mediaRoute() === selected.route && state.chips.length === 1 && state.chips[0] === chip;
+  const current = () => routeReady() && mediaRoute() === selected.route && state.chips.length === chips.length && chips.every((c,i)=>state.chips[i]===c);
   try {
     const c = await checkMediaTarget(selected);
     if (!current() || c?.destination !== selected.destination) throw new Error("The media destination changed. Check the chat and model again.");
@@ -167,13 +167,14 @@ export async function prepareMediaSend(chips: Chip[], prompt: string) {
     const preview = document.createElement("div");
     preview.className = "media-confirm";
     preview.tabIndex = 0;
+    const caption=(frame:ClipFrame,i:number)=>photos ? esc(chips[i].label) : clipTime(frame.timestampSec);
     preview.innerHTML = `<div class="media-target"><b>${esc(activeProject()?.name)} · ${esc(activeThread()?.title)} · ${esc(worktree)}</b>
       <div>${esc([model, provider, c?.destination !== provider ? c?.destination : null].filter(Boolean).join(" · "))}</div></div>
       ${c?.simulated ? "<b>Test adapter. No inference.</b>" : ""}
-      <p>${esc(countLabel(selected))}</p>
-      ${frames.length ? `<div class="media-preview-grid">${frames.map(frame => `<figure><img alt="${clipTime(frame.timestampSec)}" src="${esc(frame.dataUrl)}"><figcaption>${clipTime(frame.timestampSec)}</figcaption></figure>`).join("")}</div>` : ""}
+      <p>${photos?frames.length+(frames.length===1?" image":" images"):esc(countLabel(selected))}</p>
+      ${frames.length ? `<div class="media-preview-grid">${frames.map((frame,i) => `<figure><img alt="${caption(frame,i)}" src="${esc(frame.dataUrl)}"><figcaption class="ell">${caption(frame,i)}</figcaption></figure>`).join("")}</div>` : ""}
       <div class="media-quote" translate="no">${esc(content)}</div>`;
-    const consent = await confirmBox(tr("Send this selection?"),
+    const consent = await confirmBox(photos?"Send these images?":tr("Send this selection?"),
       tr("Only the displayed content is attached. The provider or its command-line tool may retain inputs according to its settings."),
       tr("Send selection"), preview);
     if (!consent) return null;

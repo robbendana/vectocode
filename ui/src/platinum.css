@@ -337,12 +337,34 @@ body.rp-expanded .right-panel [data-testid=rp-expand] { display: inline-flex; al
   .sidebar .quota { max-height: none; overflow: visible; }
   .sidebar:has(.sb-ext.open) .sb-nav { max-height: 29vh; overflow-y: auto; }
 }
+.sb-contents { display: contents; }
 @media (max-height: 740px), (max-width: 860px) {
   /* One scroll surface at short heights. Never stack two scrollbars or clip a row. */
   .sidebar { overflow-y: auto; }
-  .sidebar > * { flex-shrink: 0; }
+  .sidebar > *, .sb-contents > * { flex-shrink: 0; }
   .sidebar .sb-scroll { flex: 1 0 auto; overflow: visible; }
   .sidebar:has(.sb-ext.open) .sb-nav { overflow: visible; max-height: none; }
+}
+
+@media (min-width: 861px) {
+  .sb-foot .set-btn { max-width: calc(100% - 96px); min-width: 0; }
+  .sb-foot .set-btn svg { flex: none; }
+  .sb-foot .set-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (min-width: 861px) and (max-height: 740px) {
+  /* Keep voice and language in the Settings row, even when usage is expanded. */
+  .sidebar { overflow: hidden; }
+  .sidebar .sb-scroll { padding-block: 4px; gap: 4px; }
+  .sidebar .sb-top .new-conv-btn, .sidebar .sb-attention { min-height: 32px; }
+  .sidebar .sb-contents {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 6px;
+  }
 }
 
 /* A short tile leaves the input and its controls in view before decoration. */
@@ -361,4 +383,17 @@ body.rp-expanded .right-panel [data-testid=rp-expand] { display: inline-flex; al
   #center .center-void .comp-host { margin-top: auto; }
   #center .center-void #prompt { min-height: 40px; max-height: 18vh; }
   #center .center-void .quick-pills { margin-top: 6px; }
+}
+
+/* File details and status labels read as metadata inside their parent row.
+   Keep semantic colors and leave interactive choices and decisions alone. */
+:is(.tree-row,.ctx-h,.ctx-kv,.ctx-connector,.sched-title-row,.rp-launch-list,
+    .review-heading,.art-meta,.icmt-h,.decide-row) .badge,
+#settings-layer .set-pane :is(.prec,.badge) {
+  height: auto;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: 450 12px/1.45 var(--font);
+  font-variant-numeric: tabular-nums;
 }

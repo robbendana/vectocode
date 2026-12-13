@@ -1998,12 +1998,13 @@ pub fn read_file_content(
     let meta = std::fs::metadata(&target)?;
     let size = meta.len();
     let max_bytes = 512 * 1024usize;
-    let raw_bytes = std::fs::read(&target)?;
-    let slice = if raw_bytes.len() > max_bytes {
-        &raw_bytes[..max_bytes]
-    } else {
-        &raw_bytes[..]
-    };
+    // Never load an entire build or video to produce a bounded chat preview.
+    use std::io::Read;
+    let mut raw_bytes = Vec::new();
+    std::fs::File::open(&target)?
+        .take(max_bytes as u64)
+        .read_to_end(&mut raw_bytes)?;
+    let slice = raw_bytes.as_slice();
     let binary = slice.iter().take(4096).any(|&b| b == 0);
     if binary {
         return Ok(FileContent {

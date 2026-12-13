@@ -404,6 +404,7 @@
     "check": "Test duplicate names from two copies, missing files, permission denial, a late picker after switching threads, a busy run, a quote alone and file-only input. Inspect the delivered content.",
     "actions": [
       "attach-files",
+      "import-files",
       "ins",
       "menu",
       "pick-mention",
@@ -411,6 +412,7 @@
     ],
     "controls": [
       "composer.ts attach-files",
+      "composer.ts import-files",
       "composer.ts ins",
       "composer.ts ins",
       "composer.ts menu",
@@ -3329,10 +3331,26 @@
   "thread-content": {
     "title": "Read, copy and preview an answer",
     "check": "Keep clipboard content exact, protect spreadsheet cells, restrict previews to inert content and local media, wrap long links and fold noisy logs.",
-    "actions": ["thread-navigate", "copy-review-link", "thread-copy", "thread-preview", "thread-file"],
-    "controls": ["review-board.ts copy-review-link", "thread-content.ts sets \"thread-navigate\"", "thread-content.ts sets \"thread-file\"", "thread-content.ts thread-preview", "thread-content.ts thread-copy"],
-    "callbacks": ["thread-content.ts media.onerror"],
-    "fields": ["thread-content.ts creates button"]
+    "actions": [
+      "thread-navigate",
+      "copy-review-link",
+      "thread-copy",
+      "thread-preview",
+      "thread-file"
+    ],
+    "controls": [
+      "review-board.ts copy-review-link",
+      "thread-content.ts sets \"thread-navigate\"",
+      "thread-content.ts sets \"thread-file\"",
+      "thread-content.ts thread-preview",
+      "thread-content.ts thread-copy"
+    ],
+    "callbacks": [
+      "thread-content.ts media.onerror"
+    ],
+    "fields": [
+      "thread-content.ts creates button"
+    ]
   },
   "messages": {
     "title": "Manage individual saved messages",
@@ -3466,6 +3484,61 @@
     "endpoints": [
       "GET /api/projects/{id}/checks -> lib.rs:project_checks::list",
       "POST /api/projects/{id}/checks -> lib.rs:project_checks::run"
+    ]
+  },
+  "attachments": {
+    "title": "Read attachments and save a copy of a result",
+    "check": "Paste a long draft, extract a local document, inspect OCR, mark an image, cancel and confirm sharing, then save a project file without replacing the original. Check expired ownership and unsupported models.",
+    "events": [
+      "composer.ts ta vc-paste",
+      "composer.ts ta paste"
+    ],
+    "callbacks": [
+      "attachments.ts input.onchange",
+      "attachments.ts open.onclick",
+      "attachments.ts remove.onclick",
+      "attachments.ts b.onclick",
+      "attachments.ts b.onclick",
+      "attachments.ts d.querySelector(\"button\")!.onclick",
+      "attachments.ts d.onclose",
+      "attachments.ts copy.onclick",
+      "attachments.ts draw.onclick",
+      "attachments.ts b.onclick",
+      "attachments.ts canvas.onpointerdown",
+      "attachments.ts canvas.onpointermove",
+      "attachments.ts canvas.onlostpointercapture",
+      "attachments.ts undo.onclick",
+      "attachments.ts save.onclick",
+      "attachments.ts ocr.onclick",
+      "composer.ts new MutationObserver",
+      "document-reader.ts media.onloadedmetadata",
+      "document-reader.ts media.onerror",
+      "output-files.ts save.onclick",
+      "output-files.ts copy.onclick",
+      "output-files.ts toggle.onclick",
+      "thread-content.ts files.onclick"
+    ],
+    "fields": [
+      "attachments.ts creates input",
+      "attachments.ts creates button",
+      "attachments.ts creates button",
+      "attachments.ts creates dialog",
+      "attachments.ts creates button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "output-files.ts creates a",
+      "output-files.ts creates button",
+      "output-files.ts creates button",
+      "output-files.ts creates button"
+    ],
+    "requests": [
+      "output-files.ts GET /api/projects/{}/file-content",
+      "output-files.ts GET /api/projects/{}/file-content"
     ]
   }
 }

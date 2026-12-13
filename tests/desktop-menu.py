@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import unittest
 from playwright.sync_api import expect
 
@@ -34,9 +35,20 @@ class Menu(Summary):
         expect(self.popup).to_be_hidden()
 
     def capture(self, name):
+        # A row can have sibling actions, but one button cannot own another.
+        expect(self.page.locator(
+            ':is(button,[role=button],summary) :is(button,[role=button],a[href],input,select)'
+        ), name).to_have_count(0)
         if folder := os.getenv("VECTOCODE_MENU_SHOTS"):
             self.page.mouse.move(1, 1)
             self.page.screenshot(path=Path(folder) / (name + ".png"), animations="disabled")
+            if self.lint_port:
+                tool = Path(__file__).resolve().parents[1] / "ui/node_modules/impeccable/cli/bin/cli.js"
+                with (Path(folder) / (name + ".json")).open("w") as report:
+                    check = subprocess.run(["node", str(tool), "detect", "--json", "--cdp", self.lint_port,
+                                            "--target", self.url], stdout=report, timeout=60)
+                if check.returncode:
+                    self.errors.append(f"{name} failed Impeccable ({check.returncode}). See {name}.json")
 
     def test_keyboard_geometry_and_focus(self):
         self.desktop(1490,920)

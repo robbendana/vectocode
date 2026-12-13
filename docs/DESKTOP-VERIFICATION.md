@@ -1,7 +1,40 @@
 # Desktop verification record
 
-**Pre-100 desktop scope** — Include [D01–D20 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D25 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
+
+## Files, reading and desktop layout · December 13, 2026 UTC
+
+[Paste](continuity/pre-100/compact-upload.png) · [File list](continuity/pre-100/compact-files.png) · [Large type](continuity/pre-100/compact-files-large.png) · [Markup](continuity/pre-100/marked-image.png) · [Sent image](continuity/pre-100/image-in-thread.png) · [Project file](continuity/pre-100/inline-output.png) · [Sidebar](continuity/pre-100/sidebar-top.png) · [Usage](continuity/pre-100/sidebar-bottom.png)
+
+### Linux evidence
+
+- **D19 and D20.** The backup branch returned `c5926ffa6e68050568a52ea542367f41660e1781` for internal links and `9a960ca444612f4c27a23e2f8d67290a749aa0c6` for reading and activity. The earlier reading package had SHA-256 `c23c2b1271772d4ff9b98771a9bb77953ca37bf15b854571edf3b144a8dc61ef`. Six link cases checked destinations and refusals. Eight reading cases covered 32 px text alongside a 19 px interface, a 410 px chat column, long prose, mixed scripts, folded work and failures. The message and toolbar sizes were measured independently.
+- **D21 and D22.** Paste tests covered 4,000 code points, emoji, larger TXT, MD and HTML snapshots, draft switching and refusal to run a terminal command with attachments. Local test documents included DOCX, XLSX, EPUB, PDF and PowerPoint. OCR recovered the sample heading on scanned pages and image-only slides without an external request. Generated WAV and WebM used a transcription substitute. A real server handed a long Unicode document to local Codex and Claude substitutes through standard input and retained the text. No paid accounts were used.
+- **D23 and D24.** A 720 × 320 drawing surface fit a 746 × 440 dialog. Landscape, portrait and small images preserved proportions through the minimum tile and restore. The marked JPEG matched the approved send and reopened in chat. The desktop save command was exercised with a dialog substitute, plus a real Rust file-copy test. A synthetic 66 MiB APK transfer preserved the bytes. Missing, protected and out-of-scope files were refused.
+- **D25, independent review.** A second reviewer found a nested pin target, cramped file controls and a short-window collision with language and voice. File labels and secondary details now use flat rows. The pin target and markers are siblings. The sidebar scrolls between the brand and Settings footer. Keyboard focus leaves space around labels. A light-theme regression showed both brand assets. The corrected view displays a single V and all three visible filenames after tabbing to file eight. The reviewer rechecked these views separately from lint.
+- **[Split composer](continuity/pre-100/split-composer.png).** The rebuilt Debian package (SHA-256 `c700972381141554f4f85ca03ddfa0b49a67062987c2813488a6a41613f6f217`) matched the built binaries and web assets. Linux tiling passed with Send visible at 735 × 426 and 480 × 360. Packaged continuity, recovery, two browser tabs and all seven media checks passed. Seven focused desktop suites passed and all 37 capture checks were clean.
+- **Combined checks.** Formatting, strict workspace Clippy and the serial Rust workspace suite passed with 148 core, 6 desktop, 10 server and 22 integration cases. The UI build ran the Impeccable source check, workflow inventory and type checks. The approved examples replayed offline. The test inventory covered 109 paths and 410 actions. The integration pass included 23 targeted workflows, a 22-capture visual walkthrough, provider recovery using substitutes, the parity suite, narration and seven voice and media steps. Two canceled replies stayed silent, the next two played once each and eight transcript entries were retained. Reruns and overlapping fixtures are not additional unique cases.
+
+### Open acceptance and limits
+
+The [owner and platform checks](#open-acceptance) still apply. Confirm the native Save dialog, clipboard, real speech, provider delivery and Windows Snap on the target computer. Test actual listening on slower hardware. Pending warm-up and a long CPU-bound read can still delay audio. The local review and security checks cover the reported changes only. Export older Office files and Google shortcuts before import. OCR can miss text. Video and audio import extract supported speech tracks. Recent sent images remain available in the active session. A project-file link depends on the model locating the correct working copy. See [delivery limits](THREAD-DISPLAY.md#attachments-and-delivery).
+
+### Recheck these changes
+
+Use the build and isolated profile in [Reproduction](#reproduction). The document fixtures also require FFmpeg, Pillow, ReportLab, python-docx, python-pptx and openpyxl. Run the private clipboard check only on a disposable display. For rendered lint, use an isolated test profile and a new capture directory.
+
+```sh
+python3 -B .agents/skills/vectocode-desktop/scripts/checkpoint.py
+python3 -B tests/attachment-delivery.py "$VECTOCODE_SERVER_BIN"
+export VECTOCODE_MENU_SHOTS="$(mktemp -d)"
+export VECTOCODE_LINT_SHOTS=1
+for suite in desktop-menu desktop-additions attachments thread-reading
+do
+  python3 -B "tests/$suite.py" -v || exit 1
+done
+unset VECTOCODE_LINT_SHOTS VECTOCODE_MENU_SHOTS
+```
 
 ## Main conversation · December 13, 2026 UTC
 

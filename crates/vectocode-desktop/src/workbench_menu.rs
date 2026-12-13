@@ -171,3 +171,99 @@ mod tests {
         assert!(!allowed("main", &format!("{base}/api/artifacts/preview")));
     }
 }
+
+// Only a local user chooses the destination. Never accept a destination from
+// the renderer, overwrite an existing file, or launch an exported build.
+fn save_copy(mut source: std::fs::File, destination: &std::path::Path) -> Result<(), String> {
+    use std::io::Read;
+    let before = source.metadata().map_err(|e| e.to_string())?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut out = opts.open(destination).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            "That name already exists. Choose another name.".to_owned()
+        } else {
+            e.to_string()
+        }
+    })?;
+    let copied = std::io::copy(&mut source.by_ref().take(before.len()), &mut out);
+    if matches!(copied,Ok(n) if n==before.len())
+        && out.sync_all().is_ok()
+        && source.metadata().is_ok_and(|now| {
+            now.len() == before.len() && now.modified().ok() == before.modified().ok()
+        })
+    {
+        return Ok(());
+    }
+    drop(out);
+    let _ = std::fs::remove_file(destination);
+    Err("The file changed or the copy failed. Check available space and try again.".into())
+}
+
+#[tauri::command]
+pub(super) async fn save_project_copy(
+    window: WebviewWindow,
+    project_id: String,
+    worktree: String,
+    path: String,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let info = window.state::<DesktopServerInfo>();
+    let url = window.url().map_err(|e| e.to_string())?;
+    if !is_workbench(window.label(), &url, &info.base_url) {
+        return Err("Save a copy from the workbench.".into());
+    }
+    let root = info
+        .state
+        .project_root(Some(&project_id))
+        .ok_or("Project unavailable.")?;
+    let app = window.app_handle().clone();
+    tokio::task::spawn_blocking(move || {
+        let wt = vectocode_core::git::resolve_worktree_path(&root, Some(&worktree))
+            .map_err(|_| "Working copy unavailable.")?;
+        let (name, source) = vectocode_core::review::media::open_media(&wt, &path)
+            .map_err(|_| "File unavailable or protected.")?;
+        let filename = name.rsplit('/').next().ok_or("Choose a file.")?;
+        let Some(chosen) = app
+            .dialog()
+            .file()
+            .set_title("Save a new copy")
+            .set_file_name(filename)
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let dest = chosen.into_path().map_err(|_| "Choose a local folder.")?;
+        save_copy(source, &dest)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| "Could not open the save dialog.")?
+}
+
+#[test]
+fn saving_never_overwrites_or_launches() {
+    let root = std::env::temp_dir().join(format!(
+        "vecto-copy-{}-{:?}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let source = root.join("build.apk");
+    let dest = root.join("copy.apk");
+    let data = vec![42u8; 1_048_577];
+    std::fs::write(&source, &data).unwrap();
+    save_copy(std::fs::File::open(&source).unwrap(), &dest).unwrap();
+    std::fs::write(&source, "new").unwrap();
+    assert!(save_copy(std::fs::File::open(&source).unwrap(), &dest).is_err());
+    assert_eq!(std::fs::read(dest).unwrap(), data);
+    std::fs::remove_dir_all(root).unwrap();
+}

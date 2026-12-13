@@ -145,10 +145,16 @@ function quotaRow(p: PlanQuota | undefined, label: string, win: "week" | "5h", p
   return `<button type="button" class="quota-row" data-act="open-set-sec" data-sec="providers" title="${esc(tip)}" aria-label="${esc(tip)}"><b>${esc(label)}</b><div class="qbar ${cls}"><i style="width:${ok ? Math.min(100, Math.max(0, rem)) : 0}%"></i></div><span class="pct">${ok ? Math.round(rem) + "%" : "–"}</span></button>`;
 }
 
+// Short desktop windows scroll the navigation together between fixed rails.
+function scrollingList(): HTMLElement | null {
+  const body = root().querySelector<HTMLElement>(".sb-contents");
+  return body && body.clientHeight ? body : root().querySelector<HTMLElement>(".sb-scroll");
+}
+
 export function renderSidebar(): void {
   const focused = root().contains(document.activeElement) ? document.activeElement as HTMLElement : null;
   const activeId = root().querySelector<HTMLElement>(".sb-item.active")?.dataset.threadItem;
-  const scroll = root().querySelector(".sb-scroll")?.scrollTop ?? 0;
+  const scroll = scrollingList()?.scrollTop ?? 0;
   const threads = visibleThreads();
   const autoPinned = (t: Thread) => (state.sb.autoPinNeedsOk && t.status === "waiting") || (state.sb.autoPinRunning && t.status === "running");
   const pinned = sortThreads(threads.filter((t) => t.pinned || autoPinned(t)));
@@ -165,6 +171,7 @@ export function renderSidebar(): void {
   const ext = (tab: string, label: string) =>
     `<button class="sb-link ${state.view === "extensions" && state.extTab === tab ? "on" : ""}" data-act="open-ext" data-tab="${tab}"><span>${label}</span></button>`;
   root().innerHTML = `
+    <div class="sb-contents">
     <div class="sb-top">
       <button class="new-conv-btn" data-act="new-chat" aria-keyshortcuts="Control+Alt+n">${icon("compose", 18)}<span>New Chat</span><kbd>Ctrl+Alt+N</kbd></button>
       <button class="new-conv-btn" data-act="open-palette" aria-keyshortcuts="Control+k" title="Search and commands (Ctrl+K)" aria-label="Search and commands">${icon("search", 18)}<span>Search</span><kbd>Ctrl+K</kbd></button>
@@ -219,11 +226,12 @@ export function renderSidebar(): void {
         ${paceSummary ? `<div class="quota-pace ell" title="${esc(paceSummary)}">${esc(paceSummary)}</div>` : ""}
       </div>`;
     })()}
+    </div>
     <div class="sb-foot"><button class="set-btn ${state.view === "settings" ? "on" : ""}" data-act="nav" data-view="settings">${icon("gear", 14)}<span>Settings</span></button></div>`;
-  root().querySelector(".sb-scroll")?.scrollTo({ top: scroll });
+  scrollingList()?.scrollTo({ top: scroll });
   const active = root().querySelector<HTMLElement>(".sb-item.active");
   if (active && active.dataset.threadItem !== activeId) {
-    const list = root().querySelector<HTMLElement>(".sb-scroll")!;
+    const list = scrollingList()!;
     const row = active.getBoundingClientRect(), bounds = list.getBoundingClientRect();
     if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom + 6;
     else if (row.top < bounds.top) list.scrollTop += row.top - bounds.top - 6;
@@ -297,7 +305,7 @@ async function togglePinThread(t: Thread): Promise<void> {
   }
   if (needRender) renderSidebar();
   if (nextPinned) {
-    const sc = root().querySelector<HTMLElement>(".sb-scroll");
+    const sc = scrollingList();
     if (sc) sc.scrollTop = 0;
   }
   toast(nextPinned ? `Pinned "${t.title}".` : `Unpinned "${t.title}".`);

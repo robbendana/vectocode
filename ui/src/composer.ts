@@ -1,3 +1,4 @@
+import {chooseAttachments,converting,documentChips,imagePayload,importAttachments,pasteText,pictures,rememberPictures,renderAttachments} from "./attachments";
 import { esc, icon, $, fuzzy } from "./dom";
 import { renderContextButton } from "./chat-context";
 import { state, emit, persist, on, toast, activeThread, activeProject, selectedWorktree, missingWorktree, inProject } from "./state";
@@ -22,7 +23,7 @@ import { consumeOptions, modeFor, modeOptions, validGear } from "./modes";
 import { previewFleet, showWorkingModes } from "./fleet";
 import { openRunPlan } from "./verification";
 import { prepareMediaSend } from "./media-share";
-import { translated as tr } from "./i18n";
+import { getLang, translated as tr } from "./i18n";
 
 type ModeOption<T> = { id: T; label: string; glyph: string; d: string; note?: string };
 const SHIELDS: ModeOption<Shield>[] = [
@@ -152,7 +153,7 @@ function restoreDraft(): void {
   ta.value = saved?.text ?? "";
   if (saved) ta.setSelectionRange(saved.start, saved.end, saved.direction);
   state.chips = saved?.chips ?? [];
-  $("#mode-pill", el)?.classList.toggle("on", ta.value.startsWith("!"));
+  updateCommandState();
   autosize();
 }
 
@@ -190,7 +191,9 @@ export function buildComposer(): HTMLElement {
     <div class="voice-dock" id="voice-dock" data-testid="voice-dock" hidden></div>
     <div class="draft-bar" id="draft-bar" role="status"></div>
     <div class="steer-banner" id="steer-banner" role="status"></div>
+    <div id="dictation-state" role="status"></div>
     <div class="composer-box">
+      <div class="uploads"></div>
       <div class="env-tray" id="env-tray">
         <span class="env-item env-local" tabindex="0" aria-label="This Computer (Local)" title="Files and commands use this computer. The model may run elsewhere.">${icon("monitor", 13)}<span class="lbl">This Computer (Local)</span></span>
         <span class="env-sep" aria-hidden="true"></span>
@@ -200,7 +203,7 @@ export function buildComposer(): HTMLElement {
       </div>
       <button id="duet-stop" type="button" class="btn-sec btn-sm" data-act="duet-stop" aria-label="Stop reading" title="Stop reading" hidden>${icon("speakerOff", 14)} <span>Stop reading</span></button>
       <div class="prompt-box">
-        <div class="mode-pill" id="mode-pill">${icon("term", 12)}<span>! Terminal command · runs in your project folder</span></div>
+        <div class="mode-pill" id="mode-pill" role="status">${icon("term", 15)}<strong>Terminal</strong><span></span></div>
         <label class="sr" for="prompt">Message</label>
         <textarea id="prompt" rows="1" autocomplete="off" spellcheck="true"></textarea>
         <div class="prompt-foot">
@@ -235,6 +238,28 @@ export function buildComposer(): HTMLElement {
     if (width && width !== promptWidth) { promptWidth = width; autosize(); }
   }).observe(ta);
   ta.addEventListener("keydown", onKey);
+  const canAttach=()=>!ta.disabled && !ta.readOnly && displayedDraft===draftRoute();
+  ta.addEventListener("vc-paste",e=>{
+    if(canAttach() && pasteText((e as CustomEvent<string>).detail)) e.preventDefault();
+  });
+  ta.addEventListener("paste",e=>{
+    const data=e.clipboardData;
+    if(!data || !canAttach())return;
+    if(data.files.length){
+      e.preventDefault();
+      const epoch=draftEpoch;
+      void importAttachments(Array.from(data.files),()=>epoch===draftEpoch && canAttach());
+    } else if(pasteText(data.getData("text/plain") || data.getData("text/html"))) e.preventDefault();
+  });
+  const mic=el.querySelector<HTMLElement>("#dictate-btn")!;
+  new MutationObserver(()=>{
+    const busy=mic.getAttribute("aria-busy")==="true";
+    const live=mic.classList.contains("live");
+    const status=busy?"Transcribing…":live?"Listening · Click the microphone to finish":"";
+    el.querySelector("#dictation-state")!.textContent=tr(status);
+    mic.title=tr(busy?"Transcribing…":live?"Finish dictation":"Dictate into message");
+    mic.setAttribute("aria-label",mic.title);
+  }).observe(mic,{attributes:true,attributeFilter:["aria-busy","class"]});
   const box = $(".composer-box", el)!;
   box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("drag"); });
   box.addEventListener("dragleave", () => box.classList.remove("drag"));
@@ -242,7 +267,8 @@ export function buildComposer(): HTMLElement {
     e.preventDefault();
     box.classList.remove("drag");
     const files = Array.from(e.dataTransfer?.files ?? []);
-    attachFilePaths(files.map(f => (f as File & {path?: string}).path));
+    const epoch=draftEpoch;
+    if(files.length) void importAttachments(files,()=>epoch===draftEpoch && canAttach());
   });
   for (const t of ["composer", "thread", "projects", "threads", "settings"]) on(t, renderComposer);
   on("chat-context", () => renderContextButton($("#ctx-ring", el)!));
@@ -306,7 +332,16 @@ export function renderComposer(): void {
   ].filter(Boolean);
   $(".compact-warning", el)!.textContent = critical.join(" · ");
 
-  const chipsHtml = state.chips.map((c, i) => `<span class="chip ${c.kind === "quote" ? "quote" : ""}" data-chip="${esc(c.value)}" ${c.kind === "quote" ? `title="${esc(c.text ?? "")}"` : ""}><span class="ell">${c.kind === "quote" ? "&ldquo;" + esc(c.label) + "&rdquo;" : esc(c.value)}</span><button data-act="rm-chip" data-i="${i}" aria-label="Remove ${esc(c.value)}">&times;</button></span>`).join("");
+  renderAttachments(el.querySelector(".uploads")!);
+  const chipsHtml = state.chips.map((c, i) => {
+    if (c.kind === "document" || c.kind === "picture") return "";
+    const quote = c.kind === "quote";
+    const name = quote ? c.label : c.value;
+    return `<span class="chip${quote ? " quote" : ""}" data-chip="${esc(c.value)}" title="${esc(quote ? c.text ?? name : name)}">
+      ${icon(quote ? "reply" : "file", 15)}<span class="ell">${esc(name)}</span>
+      <button type="button" data-act="rm-chip" data-i="${i}" aria-label="Remove ${esc(name)}">${icon("x", 12)}</button>
+    </span>`;
+  }).join("");
   if (chipsHtml !== lastChipsHtml) {
     lastChipsHtml = chipsHtml;
     const chipsHost = $("#env-chips", el);
@@ -344,7 +379,7 @@ export function renderComposer(): void {
   renderModeMenu("shield", SHIELDS, state.shield);
   const shield = SHIELDS.find(s => s.id === state.shield);
   $("#shield-btn", el)!.title = [tr("Safety Shield"), tr(shield?.label ?? state.shield), tr(shield?.d ?? "")].filter(Boolean).join(" · ");
-  $("#menu-attach", el)!.innerHTML = `<button class="mi" data-act="attach-files"><span class="nm">+ Attach files or images...</span><span class="ds">Browse PC</span></button><button class="mi" data-act="ins" data-ch="@"><span class="nm">@ Pick a project file or helper</span><span class="ds">Mention</span></button><button class="mi" data-act="ins" data-ch="/"><span class="nm">/ Quick actions</span><span class="ds">Commands</span></button>`;
+  $("#menu-attach", el)!.innerHTML = `<button class="mi" data-act="import-files"><span class="nm">Add files or screenshots…</span><span class="ds">Read contents</span></button><button class="mi" data-act="attach-files"><span class="nm">Reference a local path…</span><span class="ds">Browse PC</span></button><button class="mi" data-act="ins" data-ch="@"><span class="nm">@ Pick a project file or helper</span><span class="ds">Mention</span></button><button class="mi" data-act="ins" data-ch="/"><span class="nm">/ Quick actions</span><span class="ds">Commands</span></button>`;
 
   renderContextButton($("#ctx-ring", el)!);
 
@@ -353,8 +388,7 @@ export function renderComposer(): void {
   else sb.classList.remove("on");
   const send = $<HTMLButtonElement>("#send-btn", el)!;
   send.classList.toggle("stop", false);
-  send.title = state.gear === "VectoHive" ? "Review assignments" : state.busy || t?.status === "running" ? "Send as a follow-up note" : "Send";
-  send.setAttribute("aria-label", send.title);
+  updateCommandState();
   if (menu && focused && !focused.isConnected) {
     const replacement = Array.from(menu.querySelectorAll("button")).find((b) =>
       b.dataset.act === focused.dataset.act && b.dataset.id === focused.dataset.id && b.dataset.name === focused.dataset.name);
@@ -392,10 +426,26 @@ function onInput(): void {
   updateMenus();
 }
 
+function updateCommandState(): void {
+  const command=ta.value.trimStart().startsWith("!");
+  const blocked=command && state.chips.length>0;
+  const es=getLang()==="es";
+  const label=$("#mode-pill",el)!;
+  label.classList.toggle("on",command);
+  const hint=blocked ? (es?"Quita los adjuntos para ejecutar.":"Remove attachments to run.")
+    : (es?"Se ejecuta en la carpeta del proyecto.":"Runs in the project folder.");
+  const note=label.querySelector("span")!;
+  if(note.textContent!==hint) note.textContent=hint;
+  const send=$<HTMLButtonElement>("#send-btn",el)!;
+  send.disabled=blocked;
+  send.title=blocked?hint:command?(es?"Enviar comando":"Submit command"):
+    tr(state.gear==="VectoHive"?"Review assignments":state.busy || activeThread()?.status==="running"?"Send as a follow-up note":"Send");
+  send.setAttribute("aria-label",send.title);
+}
+
 function updateMenus(): void {
   const v = ta.value;
-  const pill = $("#mode-pill", el)!;
-  pill.classList.toggle("on", v.startsWith("!"));
+  updateCommandState();
   if (v.startsWith("/") && !/\s/.test(v.slice(0, ta.selectionStart))) { renderSlash(v.slice(1)); return; }
   const caret = ta.selectionStart;
   const m = /(^|\s)@([\w./:\\-]*)$/.exec(v.slice(0, caret));
@@ -601,7 +651,8 @@ export async function submit(): Promise<void> {
   }
   const raw = ta.value;
   const text = raw.trim();
-  const hasQuotes = state.chips.some((c) => c.kind === "quote");
+  if(converting()) {toast("Wait for the files to finish loading.",true);return;}
+  const hasQuotes = state.chips.some((c) => ["quote","document","picture"].includes(c.kind));
   if (!text && !hasQuotes) {
     if (state.chips.length) toast("Add a message for these references.", true);
     return;
@@ -642,7 +693,7 @@ export async function submit(): Promise<void> {
     if (ta.value === raw) {
       ta.value = "";
       autosize();
-      $("#mode-pill", el)?.classList.remove("on");
+      updateCommandState();
     }
   } else {
     updateMenus();
@@ -687,13 +738,24 @@ async function sendChat(textIn: string, sent: { route: string; chips: typeof sta
   const independentReview = options.independentReview;
   const requirePlanApproval = gear === "VectoFlow" && options.hold;
   const prevChips = sent.chips;
-  let text = textIn;
+  const docs=documentChips(prevChips), photos=pictures(prevChips);
+  let text = textIn || (docs.length ? "Read the attached documents." : photos.length ? "Review the attached images." : "");
   let t = activeThread();
-  const mentions = prevChips.filter((c) => c.kind !== "quote" && c.kind !== "media").map((c) => c.value);
+  const mentions = prevChips.filter((c) => !["quote","media","document","picture"].includes(c.kind)).map((c) => c.value);
   const quotes = prevChips.filter((c) => c.kind === "quote").map((c) => "> " + (c.text ?? c.label).replace(/\n/g, "\n> "));
   if (quotes.length) text = quotes.join("\n\n") + (text ? "\n\n" + text : "");
-  const includesMedia = prevChips.some(c => c.kind === "media");
-  const media = includesMedia ? await prepareMediaSend(prevChips, text) : null;
+  if ((docs.length || photos.length) && (state.busy || t?.status==="running")) {
+    toast("These files are ready. Send them when the current reply finishes.",true);return false;
+  }
+  if (photos.length && !t) {
+    const nt=await createThread(text);
+    if (!nt || displayedDraft!==sent.route) return false;
+    t=nt;state.threadId=nt.id;state.messages=[];state.view="chat";
+    sent.route=displayedDraft=draftRoute();
+    emit("nav","threads","thread","projects");
+  }
+  const includesMedia = photos.length>0 || prevChips.some(c => c.kind === "media");
+  const media = photos.length ? await imagePayload(prevChips,text) : includesMedia ? await prepareMediaSend(prevChips, text) : null;
   if (includesMedia) {
     if (!media || displayedDraft !== sent.route || ta.value.trim() !== textIn ||
         options.independentReview !== independentReview || state.busy || !t || t.status === "running") return false;
@@ -735,13 +797,14 @@ async function sendChat(textIn: string, sent: { route: string; chips: typeof sta
     try {
       r = await post<any>(`/api/threads/${t.id}/runs`, { content: text, mentions, gear, model,
         ...(replyTo ? { replyTo } : {}),
+        ...(docs.length ? { documents:docs } : {}),
         ...media?.payload,
         ...(independentReview ? { independentReview } : {}), ...(requirePlanApproval ? { requirePlanApproval } : {}) });
       if (replyTo && (!r?.run?.id || r.run.threadId && r.run.threadId !== t.id || r.ok === false)) {
         throw new Error("Delivery is unconfirmed. Check this chat before retrying.");
       }
     } catch (err) {
-      if (!replyTo && !includesMedia && !independentReview && !requirePlanApproval && err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+      if (!docs.length && !replyTo && !includesMedia && !independentReview && !requirePlanApproval && err instanceof ApiError && (err.status === 404 || err.status === 405)) {
         r = await post<any>(`/api/threads/${t.id}/messages`, { content: text, mentions });
       } else {
         throw err;
@@ -751,6 +814,7 @@ async function sendChat(textIn: string, sent: { route: string; chips: typeof sta
     if (state.threadId !== t.id) { void loadThreads(); return true; }
     if (!replyTo) acceptSpokenRequest(spokenTicket, t.id, r.run?.id, r.assistantMessage);
     if (r.userMessage) {
+      if(photos.length && media?.payload.mediaFrames) rememberPictures(r.userMessage.id,photos.map((c,i)=>({name:c.label,text:media.payload.mediaFrames![i].dataUrl})));
       state.messages = state.messages.map((m) => (m.id === tempId ? r.userMessage : m));
     }
     if (r.run) {
@@ -1003,6 +1067,11 @@ export function initComposer(): void {
   acts["rm-chip"] = (b) => { state.chips.splice(Number(b.dataset.i), 1); renderComposer(); };
   acts["pick-command"] = (b) => { const c = state.commands.find((x) => x.name === b.dataset.command); if (c) pickCommand(c); };
   acts["pick-mention"] = (b) => pickMention(Number(b.dataset.i));
+  acts["import-files"]=(_b,e)=>{
+    e.stopPropagation();closeMenus();
+    const epoch=draftEpoch;
+    chooseAttachments(()=>epoch===draftEpoch && displayedDraft===draftRoute());
+  };
   acts["attach-files"] = async (_b, ev) => {
     ev.stopPropagation();
     closeMenus();

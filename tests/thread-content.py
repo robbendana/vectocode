@@ -116,6 +116,8 @@ class Thread(Menu):
             b.click()
             expect(media).to_have_count(0)
         self.row.locator(".thread-file").last.click()
+        expect(self.row.locator(".thread-result pre")).to_have_text("File opened here")
+        self.row.get_by_role("button",name="Open in Files").click()
         expect(self.page.locator("#rp-body")).to_contain_text("File opened here")
         expect(self.prompt).to_have_value("Keep my draft.")
 

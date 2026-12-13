@@ -1,6 +1,6 @@
 # Desktop continuity queue
 
-**Pre-100 desktop scope** — Include [D01–D20 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D25 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate. For D21–D24 see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery). D25 applies the [Platinum UI checks](PLATINUM-UI.md#component-review) before shipping any new control.
 
 
 [Handoff](WORKBENCH-HANDOFF.md) · [Visual standard](PLATINUM-UI.md) · [Reference gallery](platinum/README.md)

@@ -79,6 +79,8 @@ class Additions(Menu):
         expect(box).to_contain_text("KB")
         expect(box).to_contain_text("10 Mbps")
         self.assertEqual([],posts)
+        expect(box.locator("footer")).to_be_in_viewport(ratio=1)
+        expect(box.locator("#setup-transfer")).to_be_in_viewport(ratio=1)
         self.capture("voice-choice")
         box.locator("button.btn-cta").click()
         expect(box).to_have_count(0)
@@ -107,16 +109,28 @@ class Additions(Menu):
 
     def test_new_chat_short_tiles(self):
         p=self.page
+        p.add_init_script("window.__TAURI_INTERNALS__={invoke:async()=>null}")
         self.fixture({"/api/threads":{"threads":[]}})
         expect(p.locator(".center-void")).to_be_visible()
-        for width,height in [(735,426),(480,360),(960,540),(1440,900),(735,426)]:
+        for width,height in [(735,426),(480,360),(699,426),(700,360),(860,426),(861,540),(960,540),(1440,900),(735,426)]:
             p.set_viewport_size(dict(width=width,height=height))
             p.wait_for_timeout(300)
             for sel in ["#prompt","#send-btn","#desktop-menu-button" if p.locator("#desktop-menu-button").count() else "#btn-rp"]:
                 rect=p.locator(sel).bounding_box()
                 self.assertTrue(rect and rect["y"]>=0 and rect["y"]+rect["height"]<=height and
                                 rect["x"]>=0 and rect["x"]+rect["width"]<=width,(sel,width,height,rect))
-            self.capture("home-"+str(width))
+            if width<=860:
+                self.assert_compact_bounds()
+                self.assertTrue(p.evaluate("""()=>{
+                    const box=s=>document.querySelector(s).getBoundingClientRect()
+                    const menu=box('#desktop-menu-button'),panel=box('#btn-rp')
+                    const actions=[...document.querySelectorAll('.quick-pill')].map(b=>b.getBoundingClientRect())
+                    return menu.left>=panel.right && menu.left-panel.right<=10 &&
+                       Math.abs((menu.top+menu.bottom)-(panel.top+panel.bottom))<2 &&
+                       actions.every(a=>a.bottom<=innerHeight && a.top===actions[0].top)
+                }"""),width)
+            if width in [480,735,960,1440]:
+                self.capture("home-"+str(width))
             if width==735:
                 self.prompt.fill("Keep this draft.")
             else:
@@ -152,6 +166,32 @@ class Additions(Menu):
         expect(rail.locator(".sb-nav")).to_be_hidden()
         self.action("toggle-sb-nav").click()
         expect(rail.locator('[data-thread-item="row55"]')).to_be_in_viewport(ratio=0.98)
+
+    def test_short_sidebar_footer(self):
+        p=self.page
+        self.start()
+        self.prompt.fill("Keep this draft.")
+        for w,h in [(960,620),(1220,360),(1440,900),(960,620)]:
+            p.set_viewport_size(dict(width=w,height=h))
+            p.wait_for_timeout(250)
+            for edge in ("top","bottom"):
+                self.assertTrue(p.evaluate("""edge=>{
+                    const el=s=>document.querySelector(s)
+                    const box=s=>el(s).getBoundingClientRect()
+                    const sc=el(".sb-contents")
+                    sc.scrollTop=edge==="top"?0:sc.scrollHeight
+                    const foot=box(".sb-foot"), settings=box(".sb-foot .set-btn")
+                    const voice=box("#btn-voice"), lang=box(".lang-btn")
+                    const within=b=>b.top>=foot.top && b.bottom<=foot.bottom && b.right<=foot.right
+                    return foot.bottom<=innerHeight && within(voice) && within(lang) &&
+                         settings.right<=voice.left && voice.right<=lang.left &&
+                         (innerHeight>740 || (box(".sb-contents").bottom<=foot.top &&
+                         box(".sb-contents").top>=box(".winbar").bottom))
+                }""",edge),(w,h,edge))
+                if (w,h)==(960,620) and p.locator(".lang-btn .on").inner_text()=="EN":
+                    self.capture("sidebar-"+edge)
+            p.locator(".lang-btn").click()
+            expect(self.prompt).to_have_value("Keep this draft.")
 
     def test_archive_in_settings(self):
         p=self.page

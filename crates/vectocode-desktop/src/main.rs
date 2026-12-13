@@ -609,7 +609,7 @@ fn main() {
             state: server_state.clone(),
             data_dir: data_dir.clone(),
         })
-        .invoke_handler(tauri::generate_handler![get_server_url, pick_project_folder, workbench_menu::request_desktop_quit])
+        .invoke_handler(tauri::generate_handler![get_server_url, pick_project_folder, workbench_menu::request_desktop_quit, workbench_menu::save_project_copy])
         .setup(move |app| {
             let window = build_main_window(app, &startup_url, &data_dir_for_setup)
                 .map_err(std::io::Error::other)?;

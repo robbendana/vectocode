@@ -11,16 +11,24 @@
     "typecheck": "tsc --noEmit",
     "check:workflows": "node scripts/check-workflows.mjs",
     "build": "node scripts/gen-schema.mjs && node scripts/check-workflows.mjs && tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint:ui": "impeccable detect src index.html",
+    "prebuild": "npm run lint:ui"
   },
   "devDependencies": {
+    "impeccable": "4.13.11",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },
   "dependencies": {
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@fontsource-variable/inter": "^5.3.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/spa": "1.0.0",
     "@xterm/addon-fit": "^0.11.0",
-    "@xterm/xterm": "^6.0.0"
+    "@xterm/xterm": "^6.0.0",
+    "fflate": "0.8.2",
+    "pdfjs-dist": "5.4.624",
+    "tesseract.js": "6.0.1"
   }
 }

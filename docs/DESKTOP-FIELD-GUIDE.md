@@ -4,6 +4,10 @@ Use [the roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) 
 
 The [compact sidebar and browser tabs](continuity/pre-100/tabs.png) and [Security pane](continuity/pre-100/security.png) show the new interface with synthetic data. Reproduce them with `VECTOCODE_MENU_SHOTS=private/desktop python3 -B tests/desktop-additions.py` after building the UI. Keep these captures separate from the approved Platinum gallery.
 
+## Send or retrieve a file
+
+Select **+ → Add files or screenshots** to import a copy, or paste directly. Expand the file count to review individual files. You can draw on screenshots or switch to extracted text. For formats, privacy and size limits, see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery).
+
 ## Find a chat or tool
 
 The menu beside Back and Forward contains File, Edit, View and Help. F10 opens it in the desktop app. Arrow keys move between groups. Escape dismisses the current layer. Edit commands follow the focused field or terminal. Closing the window and quitting the background workbench have different effects.
@@ -24,7 +28,7 @@ Underlined words use your highlight color. Follow them to the named file, page o
 
 Use **Copy text** for a ready-to-send note, **Copy code** for one snippet, or **Copy table** for spreadsheet columns. Use the small disclosure arrow to bring a long block back into view. **Copy message** still copies the original response. HTML starts as source. The optional preview shows structure with scripts and network requests disabled.
 
-Open a relative project file in Files or choose a local recording to display a player. A web link opens only when selected. The [conversation audit](THREAD-DISPLAY.md) includes examples, limits and the comparison with ChatGPT, Codex, Claude Code and Antigravity.
+Ask the model for the file itself. Select its relative link to open it in the conversation. Use **Save a copy** to keep a second copy or **Open in Files** to inspect the original. Select a local recording to display a player. A web link opens only when selected. The [conversation audit](THREAD-DISPLAY.md) includes examples, limits and the comparison with ChatGPT, Codex, Claude Code and Antigravity.
 
 Use [internal links](THREAD-DISPLAY.md#links-inside-vectocode) in a conversation to open a screenshot on the Review board, jump to a saved message or find a schedule template. To share a reference in the same chat, choose **Copy message link** under More or **Copy review link** beside Open review board. Paste the link into the chat. Template links focus the card and leave the schedule untouched.
 

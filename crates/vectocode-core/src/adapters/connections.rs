@@ -350,6 +350,12 @@ pub(super) fn configure(
     configure_with_images(cmd, bin, req, home, None)
 }
 
+// Avoid command-line size limits and keep attached document contents out of
+// process arguments for the CLIs supporting standard input.
+pub(super) fn pipe_prompt(prompt: &str) -> bool {
+    prompt.len() > 16000 || prompt.contains("\n\nAttached documents (JSON).")
+}
+
 pub(super) fn configure_with_images(
     cmd: &mut Command,
     bin: &str,
@@ -407,6 +413,8 @@ pub(super) fn configure_with_images(
             if frames.is_some() {
                 cmd.args(["--input-format", "stream-json", "--no-session-persistence"])
                     .stdin(Stdio::piped());
+            } else if pipe_prompt(&base.prompt) {
+                cmd.stdin(Stdio::piped());
             } else {
                 cmd.args(["--", &base.prompt]);
             }
@@ -457,7 +465,11 @@ pub(super) fn configure_with_images(
             if let Some(sid) = session {
                 cmd.arg(sid);
             }
-            cmd.arg(&base.prompt);
+            if pipe_prompt(&base.prompt) {
+                cmd.arg("-").stdin(Stdio::piped());
+            } else {
+                cmd.arg(&base.prompt);
+            }
         }
         _ => return Err("Unsupported coding provider.".into()),
     }

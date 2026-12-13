@@ -46,7 +46,8 @@ export function editingTarget() {
         const text = await navigator.clipboard.readText();
         if (!valid() || !current() || field.readOnly || document.activeElement !== field
             || field.selectionStart !== start || field.selectionEnd !== end) return;
-        if (!text || document.execCommand("insertText", false, text)) return;
+        if (!text || !field.dispatchEvent(new CustomEvent("vc-paste",{detail:text,cancelable:true})) ||
+            document.execCommand("insertText", false, text)) return;
       } catch { /* let the user paste directly instead */ }
     }
     toast(getLang() === "es" ? "Usa el atajo de teclado en el campo original." : "Use the keyboard shortcut in the original field.", true);

@@ -1,0 +1,100 @@
+.upload-history {display:flex;gap:6px;min-width:0;max-width:100%;overflow:auto;align-items:center;padding:5px 10px;font:500 13px/1.4 var(--font);color:var(--text-2)}
+#composer .uploads:empty {display:none}
+#composer .uploads:not(:empty) {
+  min-width:0;padding:5px 14px;border-bottom:1px solid var(--line);
+  color:var(--text-2);font:500 13px/1.45 var(--font);
+}
+.uploads summary {display:flex;align-items:center;gap:8px;list-style:none;cursor:pointer;min-height:30px}
+.uploads summary::-webkit-details-marker {display:none}
+.uploads summary > svg:last-child {margin-inline-start:auto}
+.uploads details[open] summary > svg:last-child {transform:rotate(180deg)}
+.uploads summary:hover,.uploads summary:focus-visible {color:var(--text)}
+.upload-types {font-size:12px;letter-spacing:.025em;color:var(--text-3)}
+.upload-items {display:grid;grid-template-columns:minmax(0,1fr);max-height:min(19vh,155px);overflow:auto;overscroll-behavior:contain}
+.upload-items:has(.upload-chip:nth-child(4)) {padding-block:2px;scroll-padding-block:2px}
+.upload-chip .upload-open {flex:1;text-align:start}
+.upload-chip {padding:2px 0}
+.upload-chip svg,.uploads summary svg,.upload-open img {flex:none}
+.upload-open .ell {text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.uploads [role=status] {display:block;padding:4px 0}
+/* Keep the keyboard marker in the gutter, clear of icons and labels.
+   Use the same inset with or without focus so filenames never shift. */
+.uploads summary,.upload-chip .upload-open,.upload-history .upload-open {
+  padding-inline:10px;
+  border-radius:5px;
+}
+#composer .uploads summary:focus-visible,#composer .upload-chip .upload-open:focus-visible,#thread-col .upload-history .upload-open:focus-visible {
+  outline:2px solid transparent;
+  outline-offset:-2px;
+  background:var(--rail-active);
+  color:var(--text);
+}
+.uploads summary:focus-visible > svg,.upload-open:focus-visible > svg {color:var(--vc-accent-ink)}
+.uploads summary:focus-visible > span:first-of-type,.upload-open:focus-visible .ell {text-decoration:underline;text-underline-offset:3px}
+.upload-chip button:last-child:focus-visible {outline:2px solid var(--vc-accent-ink);outline-offset:-2px}
+
+.upload-chip,.upload-open {display:inline-flex;align-items:center;gap:7px;min-width:0;}
+.upload-history .upload-open {flex:none;padding-block:4px;max-width:min(260px,95%);}
+.upload-chip button,.upload-history button {min-height:26px;min-width:24px;border-radius:6px}
+.upload-open img {width:48px;height:35px;border-radius:5px;object-fit:cover;cursor:zoom-in}
+.upload-history .upload-open:has(img) {display:block;padding:4px 8px}
+.upload-history .upload-open:has(img) span {display:none}
+.upload-history .upload-open img {display:block;width:auto;max-width:100%;height:auto;max-height:148px;object-fit:contain}
+.upload-history {width:fit-content;margin-inline-start:auto;padding-inline:0;align-self:end}
+.upload-chip button:hover,.upload-history button:hover,.attachment-view button:hover {background:var(--hover);color:var(--text)}
+.attachment-view {margin:auto;max-width:95vw;max-height:94vh;width:min(84vw,860px);background:var(--panel);color:var(--text);border:1px solid var(--line-2);border-radius:15px;padding:0}
+.attachment-view::backdrop {background:rgb(0 0 0 / 75%)}
+.attachment-view[open] {display:flex;flex-direction:column}
+.attachment-view header,.ink-tools {display:flex;gap:6px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line)}
+.attachment-view header strong {flex:1;min-width:0;font:550 14px/1.4 var(--font)}
+.attachment-view button {display:grid;place-items:center;min-height:32px;min-width:32px;padding:5px;border-radius:7px;flex:none}
+.attachment-view pre {padding:16px;overflow:auto;max-height:70vh;white-space:pre-wrap;overflow-wrap:anywhere;font:400 var(--vc-reading-size,16px)/1.55 var(--font)}
+/* Hug the image. The toolbar sets a floor for narrow portraits, while the
+   available height limits both axes so drawing coordinates stay one-to-one. */
+.picture-view {
+  --picture-height:min(62vh,calc(100vh - 164px));
+  --display-width:min(var(--image-width),calc(var(--picture-height) * var(--image-ratio)));
+  width:max(416px,calc(var(--display-width) + 26px));
+  height:fit-content;
+  max-width:min(84vw,1200px);
+  max-height:calc(100vh - 32px);
+}
+.picture-view::backdrop {background:rgb(0 0 0 / 52%)}
+.picture-view header,.picture-view .ink-tools {flex:none;padding:7px 12px}
+.ink-stage {display:flex;justify-content:center;align-items:center;padding:12px;min-width:0;background:var(--canvas)}
+.ink-stage canvas {display:block;width:var(--display-width);height:auto;max-width:100%;min-width:0;border-radius:3px}
+@media (max-width:600px) {
+  .picture-view {max-width:calc(100vw - 36px)}
+  .picture-view .ink-tools {gap:4px;padding-inline:8px}
+}
+.ink-stage canvas.drawing {cursor:crosshair;touch-action:none}
+.ink-tools {justify-content:flex-end;flex-wrap:wrap;border:0;border-top:1px solid var(--line);font-size:13px}
+.ink-tools button[style]::before {content:"";width:18px;height:18px;border-radius:50%;background:var(--ink)}
+.ink-tools [aria-pressed=true] {box-shadow:inset 0 0 0 1px var(--vc-accent-ink)}
+.ink-tools .btn-cta {padding-inline:12px}
+#dictation-state {color:var(--vc-accent-ink);font:500 13px/1.45 var(--font);padding:4px 14px}
+#dictation-state:empty {display:none}
+
+.upload-history > :first-child {margin-inline-start:auto}
+.upload-chip > button:last-child {flex:none}
+.upload-open .ell {min-width:0}
+.attachment-view button:disabled {opacity:.5;cursor:default}
+.attachment-view header button:not(:last-child) {color:var(--text-2);font:500 13px/1.4 var(--font)}
+.attachment-view pre.source {font-family:var(--mono)}
+/* A snapped window uses the same single row as a narrow chat column.
+   Keep full labels in wider columns beside the desktop panels. */
+@container chat (width < 700px) or ((width <= 860px) and (width = 100vw)) {
+  /* Place the tray before the five explicit rows, even with a terminal warning or a reply. */
+  #center #composer .uploads:not(:empty) {grid-area:-7 / 1 / -6 / -1;padding:0 6px 4px;margin-bottom:7px}
+}
+
+/* Reserve the action row at the desktop's minimum tile height. Let longer
+   lists and multiline drafts scroll independently without moving Send. */
+@media (min-width:480px) and (max-height:500px) {
+  #center:has(.uploads details[open]) .thread-scroll {padding-block:0}
+  #center #composer:has(.uploads details[open]) #prompt {min-height:25px;max-height:8vh;margin-block:1px 4px}
+  #center #composer .uploads details[open] .upload-items {max-height:82px}
+  #center #composer .uploads details[open] .upload-chip {padding:0}
+  #center #composer:has(.uploads details[open]) .composer-box {padding-block:5px}
+  #center #composer:has(.uploads details[open]) .uploads {margin-block:0 4px}
+}

@@ -4,6 +4,8 @@ Open-source, local-first, harness-agnostic coding workbench (MIT). Runs locally 
 
 Start with [the master specification](docs/MASTER-SPEC.md) for the current product decisions, implementation order, and links to the detailed designs.
 
+For VectoCode desktop work, load the repository-only [VectoCode desktop skill](.agents/skills/vectocode-desktop/SKILL.md) at the start of each session, including after a handoff. Keep its decision guide and regression checks current when a new lesson emerges.
+
 For the desktop checkpoint, start with the [continuation guide](docs/WORKBENCH-HANDOFF.md) and [work queue](docs/DESKTOP-QUEUE.md). Before changing the UI, compare the closest [approved reference](docs/platinum/README.md) and follow the [Platinum standard](docs/PLATINUM-UI.md). Keep the saved reference images separate from new captures.
 
 ## Core Rules
@@ -16,3 +18,7 @@ For the desktop checkpoint, start with the [continuation guide](docs/WORKBENCH-H
 - Database migrations only ADD (new tables/columns; never drop or rename).
 - Run builds and tests locally; always include `[skip ci]` in private repo commits to conserve GitHub Actions minutes.
 - Never publish publicly, push to public GitHub, spend money, or run destructive commands without Rob's explicit OK.
+
+## Desktop UI review
+
+For every added or changed control, follow [component review](docs/PLATINUM-UI.md#component-review). Use the Impeccable skill and `npm --prefix ui run lint:ui`, then inspect the rendered result against the Platinum references at full and split sizes. Source lint alone cannot establish visual acceptance.

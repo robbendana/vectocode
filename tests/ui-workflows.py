@@ -9,6 +9,7 @@ import http.server
 import os
 from pathlib import Path
 import shutil
+import socket
 import threading
 import unittest
 from urllib.parse import parse_qs, urlsplit
@@ -33,9 +34,17 @@ class Workbench(unittest.TestCase):
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.url = "http://127.0.0.1:" + str(cls.server.server_port)
         cls.runtime = sync_playwright().start()
+        args = ["--disable-background-networking"]
+        cls.lint_port = None
+        if os.getenv("VECTOCODE_LINT_SHOTS") == "1":
+            # Only the temporary test browser. Never connect to a desktop profile.
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                cls.lint_port = str(sock.getsockname()[1])
+            args.extend(["--remote-debugging-address=127.0.0.1", "--remote-debugging-port="+cls.lint_port])
         cls.browser = cls.runtime.chromium.launch(
             executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"),
-            args=["--disable-background-networking"],
+            args=args,
         )
 
     @classmethod
@@ -4355,6 +4364,8 @@ class Workbench(unittest.TestCase):
         expect(p.locator("#pin-text")).to_have_value("Preserve this note")
         self.action("pin-save").click()
         expect(p.locator("#pin-text")).to_have_count(0)
+        expect(p.locator(".pin-markers button.pin")).to_have_count(1)
+        expect(p.locator(".pin-layer button")).to_have_count(0)
         self.assertEqual(posts[0][1]["threadId"], "owner")
         self.assertEqual(posts[0][1]["projectId"], "one")
         self.assertEqual(posts[0][1]["worktree"], "main")
