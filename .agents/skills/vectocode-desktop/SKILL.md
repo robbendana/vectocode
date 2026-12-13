@@ -7,6 +7,12 @@ description: Use for VectoCode desktop changes, design review, tests, packaging 
 
 Any coding agent can follow this file as Markdown. Start at the repository root. No previous chat, private notes or model-specific integration is required.
 
+## Pick the relevant context
+
+- [Design decisions, UX regressions and test map](references/decisions.md)
+- [Product behavior, implementation paths and workflow checks](references/workflows.md)
+- [Change history, rationale and exact diffs](references/history.md)
+
 ## Establish the checkpoint
 
 1. Read [AGENTS.md](../../../AGENTS.md). Run `python3 -B .agents/skills/vectocode-desktop/scripts/checkpoint.py` for a read-only local inventory. Without Python, inspect `git status -sb`, `git rev-parse HEAD` and the files listed in [the script](scripts/checkpoint.py). Preserve all existing changes and main.

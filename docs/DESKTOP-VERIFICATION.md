@@ -17,6 +17,10 @@
 - The rerun passed both CLI substitutes with complete Unicode input and retained text, the 66 MiB download and refusals, five targeted workflows, parity, narration, interruption and media checks. Seven focused desktop suites passed 51 tests, including 11 reading tests. The inventory covered 110 paths and 410 actions. All 39 rendered Impeccable reports were empty. The offline replay passed along with 49 reference files and 136 source and asset hashes.
 - The D26 Debian package SHA-256 is `845ccbab807a1bf3ec34890abe3eb7af94258ca9ae664f5ee71c1f6ee2faaf5b`. Both installed binaries and the UI matched the tested release. Packaged continuity, recovery, two browser tabs, clean quit, all seven end-to-end checks, Linux halves, quarter, minimize, maximize, restore and embedded asset comparison passed.
 
+### Repository handoff
+
+GitHub returned `b64752a2c5d4f119cb1dd87c6c485558a1b42495` for the packaged UI and the fetched tree matched `be9fb0f9f77c36d707636571d1f4790ed46f691d`. The [project skill](../.agents/skills/vectocode-desktop/SKILL.md) was checked in a disposable source archive without private files or installed UI dependencies. Its inventory reported 26 requirements and the history reader flagged missing ancestry. In the full checkout, the 14 patches from the release through D26 were replayed individually in a temporary index. Each result matched its committed tree, including binary changes. These checks cover portability of the material. No specific downstream model was run.
+
 ### Open acceptance for D26
 
 Check [hardware and account behavior](#open-acceptance) separately. Linux tiling does not verify the Windows Snap flyout. Browser-based timeline checks used synthetic conversations and run events.
