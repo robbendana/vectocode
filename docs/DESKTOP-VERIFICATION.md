@@ -1,9 +1,78 @@
 # Desktop verification record
 
-**Pre-100 desktop scope** — Include [D01–D17 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D18 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
 
-December 12, 2026 · Development checkpoint
+## Integrated desktop candidate · December 12, 2026
+
+Started at `20de529` after checking the interruption fixes, the [voice test](../tests/voice-interruptions.mjs) and [menu proposal](proposals/desktop-menus/VectoCode-Desktop-Menus.md). The [pre-100 roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) and [field guide](DESKTOP-FIELD-GUIDE.md) cover the current implementation. The earlier entries below are historical.
+
+The verified D01–D17 source is `1f833a1cd76989ec33472de19974a332df875752`. The GitHub readback matched tree `58bb2f571a3d4cea63af650d8f339e5639801874`. Main was unchanged. This checkpoint precedes the D18 thread changes.
+
+### Evidence from Linux
+
+| Scope | Observed with disposable data |
+| --- | --- |
+| D01–D03, D09, D17, B01–B09, C01–C02 | All six desktop menu scenarios passed, including English and Spanish, shortcuts, terminal focus, disabled actions and a delayed clipboard read. Chat and address drafts survived switches between 480 × 360, 683 × 690, 960 × 620, 1440 × 900 and 640 × 660. With 60 long thread titles, the last thread and tools stayed reachable at heights of 900, 620 and 360. Focused tests used a desktop bridge substitute. |
+| D04–D05, V01–V13 | A new test profile installed all four packs from pinned downloads. Kokoro, Kitten and Piper returned nonempty 24 kHz audio. Whisper exercised its decoder with synthetic silence. A simulated player scheduled consecutive clips and canceled them together. Narration fixtures covered prose order, punctuation, headings, dates, lists, units, tables, links, code and long numbers. |
+| D06–D08 | UI tests covered reaction search, canceling removal, archive search and reopening. A real SQLite profile persisted pin, reaction and archived state through restart. The server refused stale edits and wrong scopes. Thread deletion left project files intact. Context tested 118,000 estimated tokens against a 200,000 budget with 41% free and unavailable provider detail. |
+| D10–D13 | Real headless Chromium and two local pages retained history and a form value. An explicitly registered test connector navigated the current tab. A stale close was rejected. Closing the final tab stopped the browser. Disconnect blocked subsequent tool use. A non-desktop client could not grant itself computer input. |
+| D14–D15 | Local changes in a temporary Git repository produced distinct review and security reports. Checks covered staged and unstaged line numbers, excluded new files, invalid kind and scope, last-ten history, persistence after restart and absence of the test source marker. The UI fixture jumped to the matching added line. |
+| F01–F05, F07, M01–M02, M04–M06 | Local substitutes covered exact model pins, independent review, stale approvals, scope, dependency stops, policy changes while queued and retained completed work. Stop-all released reservations. The approved Path flow waited for a decision. Rust cases covered verification across modes, separate review, current inputs and stale evidence. Cross-project voice dispatch remains separate from a Fleet run. |
+| R01–R14 | Review covered point and area notes, keyboard controls, pinned versions, text selections, media positions, draft protection and cancellation. Document fixtures exercised page and slide navigation, including slide 31. Unsupported formats are view-only. The media test extracted real frames from local samples, bounded long input, avoided provider calls and exercised a sparse file larger than 2 GiB. |
+| A01–A02, Q01–Q06, D16 | See [legacy audit](continuity/VectoCode-Desktop-Legacy-Audit.md). Recovery covered failed providers, revoked tools, terminal shutdown, branches, interrupted work and saved instructions. The historical sets of 425 and 133 cases remain separate. This run did not recount them as new tests. |
+
+### Build and regression checks
+
+- Rust formatting and Clippy with warnings denied passed. The serial workspace run passed 148 core, 5 desktop, 9 server and 22 integration tests. A previous parallel run had an intermittent cleanup failure. Serial results above refer to the complete rerun.
+- The reference audit verified 49 files including every Settings category and 127 UI source and asset checksums. Both offline examples replayed with no external requests or microphone access. The saved screenshots under [pre-100](continuity/pre-100/) came from the new tests. The Platinum originals are unchanged.
+- The two interrupted voice replies stayed silent, each follow-up played once and eight transcript entries were saved. The local voice and media suite passed all seven steps. The hardening run used the four local checks. The live provider step was excluded.
+- Review ran against locally generated 40-page PDF, DOCX and PPTX samples, including jumps to pages 31, 40 and 2. The plugin test initially raced the empty list. It now waits for the loaded list and passed on rerun. The final activity toggle regression covers a click before the completed run finishes rendering.
+
+- The 94-case browser suite and visual walkthrough passed. After that run, a native maximize, restore and tile sequence exposed stale WebKitGTK layout rules. The last fix refreshes the stylesheet on Linux when the resize settles. Three narrower workbench tests, all seven desktop additions and six menu tests passed again after the change.
+- The extracted unsigned amd64 development package had SHA-256 `78378cb28145609c11134f7aeb2512b301c79f7645d8aaa6d066d916fb8ca38e`. Server, desktop, installed UI and standalone embedded assets matched the release build. Desktop continuity, engine recovery, real browser tabs, menu quit and seven end-to-end checks passed. The tested environment used an isolated Linux display with the GTK and WebKit runtime available. System-wide installation and upgrades were not exercised.
+- The XFCE tiling test put two applications in separate 735 × 886 halves, maximized VectoCode to 1490 × 896, restored, minimized, restored again and tiled to 735 × 426. A visual check for the Send control failed before the fix. It passed with the fix at 735 × 426 and 480 × 360. The test uses the default dark palette and ImageMagick to check the bright area of the button.
+- Kokoro with the default voice on the idle, CPU-only test machine returned 0.81 seconds of audio for “Hello there.” in 7.477 seconds from cold. The next requests took 1.853, 1.842 and 1.694 seconds. A 66-character sample took 6.009 seconds for 3.831 seconds of sound. These times cover generation through the local API. They exclude speaker output and do not establish continuous playback. Concurrent builds slowed generation substantially.
+
+### Reproduction
+
+Use [the clean build instructions](WORKBENCH-HANDOFF.md#rebuild-from-a-clean-clone) with Playwright Chromium, Git, system Tauri dependencies, FFmpeg, document converters and the test fixture libraries. Use disposable data. Run hosted provider tests only with separate authorization.
+
+```sh
+cargo fmt --all --check
+cargo test --locked --workspace -- --test-threads=1
+cargo clippy --locked --workspace --all-targets -- -D warnings
+bash scripts/package-linux.sh
+export VECTOCODE_SERVER_BIN="$PWD/target/release/vectocode-server"
+export VECTOCODE_DESKTOP_BIN="$PWD/target/release/vectocode-desktop"
+python3 -B tests/platinum-references.py --source --capture private/replay
+for suite in ui-workflows desktop-menu desktop-additions desktop-continuity browser-tabs voice-packs recovery-browser workspace-summary plugin-workflow media-ui
+do
+  python3 -B "tests/$suite.py" || exit 1
+done
+for suite in engine-recovery recovery-provider recovery-terminal media-windows fleet-engine
+do
+  python3 -B "tests/$suite.py" "$VECTOCODE_SERVER_BIN" || exit 1
+done
+python3 -B tests/review-board.py --documents
+node --experimental-strip-types tests/narration.mjs
+for suite in workflow-coverage parity-check phase2-review-check phase3-voice-check voice-interruptions phase4-e2e-check
+do
+  node "tests/$suite.mjs" || exit 1
+done
+node tests/phase5-hardening-check.mjs --local-only
+EDGE_PATH=$(command -v chromium) SCREENSHOT_DIR="$PWD/private/visual" node tests/visual-check.mjs
+# Use the XFCE default shortcuts and theme with xvfb, dbus-run-session, xfwm4, xmessage, ImageMagick and xdotool.
+bash tests/linux-tiling.sh
+```
+
+### Open acceptance
+
+- **Owner hardware and accounts** — Windows native Snap Layouts, close and quit behavior, installed CLI discovery and sign-in reuse, provider-specific connectors, real capacity and quotas, hearing each voice, microphone and speaker switching, latency on slower hardware, and individual computer action grants. Check that denied and expired requests do nothing. Native macOS menus also need a platform test.
+- **Coverage limits** — No project-wide security guarantee or hosted analysis. PR filtering only sees the repository list returned by GitHub. The connector exercise used local tool requests. Existing HTML, viewport and cookie options in other apps are design references. The browser adds no arbitrary local file access or cookie deletion. Live provider reviews, screen sharing and publish operations were not run.
+- **Queue boundaries** — F06 extra Fleet controls and M03 helper routing remain proposals. F07 uses separate approved project assignments. Unsupported direct editing stays unavailable. Phone work and the 100-improvement pass are parked.
+
+## Earlier development checkpoint · December 12, 2026
 
 This record describes the checks performed while integrating the desktop changes. Focused results refer to the fixtures and code available at the time of each run. They do not certify a release. An independent checkout can check the stored UI with [the replay and checksum commands](WORKBENCH-HANDOFF.md).
 
