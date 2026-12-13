@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="121" height="24" viewBox="0 0 121 24" role="img" aria-label="desktop preview">
+  <path fill="#28364a" d="M0 0h61v24H0z"/>
+  <path fill="#86c6ff" d="M61 0h60v24H61z"/>
+  <g text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11.5">
+    <text x="30.5" y="16" fill="#f3f8ff">desktop</text>
+    <text x="91" y="16" fill="#0b101b" font-weight="bold">preview</text>
+  </g>
+</svg>

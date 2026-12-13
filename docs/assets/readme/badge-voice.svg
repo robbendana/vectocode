@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="107" height="24" viewBox="0 0 107 24" role="img" aria-label="voice EN + ES">
+  <path fill="#28364a" d="M0 0h46v24H0z"/>
+  <path fill="#bba6ff" d="M46 0h61v24H46z"/>
+  <g text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11.5">
+    <text x="23" y="16" fill="#f3f8ff">voice</text>
+    <text x="76.5" y="16" fill="#0b101b" font-weight="bold">EN + ES</text>
+  </g>
+</svg>

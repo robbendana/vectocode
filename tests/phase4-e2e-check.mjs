@@ -137,7 +137,7 @@ function walkFiles(dir, out = []) {
 function runRepoPublicSafetyAndBrandingScan() {
   logStep("6/6 Running repo-wide public-safety and brand-hygiene scan...");
   const files = [];
-  for (const rel of ["README.md", "LICENSE", "Cargo.toml", "AGENTS.md"]) {
+  for (const rel of ["README.md", "BRAND.md", "LICENSE", "Cargo.toml", "AGENTS.md"]) {
     const p = path.join(ROOT, rel);
     if (fs.existsSync(p)) files.push(p);
   }
@@ -174,7 +174,12 @@ function runRepoPublicSafetyAndBrandingScan() {
     }
     // Check brand copy hygiene in public product code, docs, and README/LICENSE
     if (!rel.startsWith("tests/phase4-e2e-check.mjs") && rel !== "AGENTS.md") {
-      const bm = text.match(brandLeakRe);
+      // The suite table credits one sibling project. Keep checking all other copy,
+      // including duplicate mentions, other URLs and the rest of the same row.
+      const copy = rel === "README.md" || rel === "BRAND.md"
+        ? text.replace(/^\| \[VectoBots\]\(https:\/\/github\.com\/robbendana\/vectobots\) \|/m, "| |")
+        : text;
+      const bm = copy.match(brandLeakRe);
       if (bm) violations.push(`${rel}: leftover brand token (${bm[0]})`);
     }
   }

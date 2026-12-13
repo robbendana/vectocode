@@ -46,6 +46,10 @@ Use [internal links](THREAD-DISPLAY.md#links-inside-vectocode) in a conversation
 
 See [the full guide](DESKTOP-REVIEWS.md) for scan limits, VectoCheck rules, model access and the optional tool guard. Use the separate Review board to comment on a design or screenshot.
 
+### Mark a detail on an image
+
+In Review, open a saved image on the board and choose **Place pin**. Select a point or drag over an area. The dark number beside the point matches the number in the comment list. Its white rim stays visible when the workspace accent matches the image. Save a private draft and send the selected notes when you’re ready. [Example](assets/readme/review-board.png)
+
 ## Browser and computer access
 
 - Open Browser. Use **+ New tab** inside the browser for another page. Select a tab to return to its history and page state. Stop ends the session. Switching to a separate window restarts the browser after confirmation and loses unsaved page input. The page image and Windows monitor capture are different operations. Inspect what is visible before sharing.
