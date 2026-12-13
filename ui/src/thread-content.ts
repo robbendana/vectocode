@@ -3,11 +3,15 @@ import { q } from "./api";
 import { esc, icon } from "./dom";
 import { getLang } from "./i18n";
 import { showPanel } from "./panels";
-import { missingWorktree, state, toast } from "./state";
+import { artifactAvailability, loadArtifacts } from "./data";
+import { revealReviewCopy } from "./review-board";
+import { revealStarter } from "./schedules-view";
+import { activeThread, inProject, missingWorktree, state, toast } from "./state";
 import "./thread-content.css";
 
 const say = (en:string, es:string) => getLang()==="es" ? es : en;
 const owner = () => JSON.stringify([state.projectId,state.threadId,state.worktree]);
+const threadButton = () => document.createElement("button");
 const mediaKind = (path:string) => /\.(png|jpe?g|gif|webp)$/i.test(path) ? "img"
   : /\.(mp3|wav|m4a|flac|ogg)$/i.test(path) ? "audio"
   : /\.(mp4|webm|mov|mkv|avi)$/i.test(path) ? "video" : "";
@@ -25,7 +29,7 @@ function fileLink(el:HTMLElement) {
   path=path.replace(/^\.\//,"");
   if(!path || path.length>512 || /[?#:%\\\x00-\x1f]/.test(path) ||
       path.split("/").some(s=>!s || s==="." || s==="..")) return;
-  const b=document.createElement("button");
+  const b=threadButton();
   b.type="button";
   b.className="thread-file";
   b.dataset.act="thread-file";
@@ -43,7 +47,119 @@ function fileLink(el:HTMLElement) {
   el.replaceWith(b);
 }
 
+// Never dispatch model-supplied action names. Each destination below opens
+// existing UI, without running, sending, applying or approving anything.
+const destinations = new Map([
+  ["review",["layers","Review","Revisión"]], ["template",["clock","Template","Plantilla"]],
+  ["message",["reply","Message","Mensaje"]], ["transcript",["transcript","Transcript","Transcripción"]],
+  ["work",["layers","Work","Trabajo"]], ["changes",["branch","Changes","Cambios"]],
+  ["files",["folder","Files","Archivos"]], ["context",["book","Context","Contexto"]],
+  ["fleet",["layers","Fleet","Fleet"]], ["plan",["layers","Plan","Plan"]],
+  ["checks",["layers","Checks","Comprobaciones"]], ["modes",["layers","Modes","Modos"]],
+  ["browser",["globe","Browser","Navegador"]], ["schedules",["clock","Schedules","Horarios"]],
+  ["settings",["gear","Settings","Configuración"]], ["extensions",["layers","Extensions","Extensiones"]],
+  ["code-review",["branch","Code Review","Revisión de código"]], ["security",["shield","Security","Seguridad"]]
+]);
+const settings = new Set(["general","appearance","voice","providers","connectors","github","workspace","git","browser","shield"]);
+
+function destination(raw:string) {
+  const match=/^([a-z-]+)(?:\/([^/?#]+))?$/i.exec(raw);
+  if (!match || raw.length>600) return;
+  const key=match[1].toLowerCase(), info=destinations.get(key);
+  if (!info) return;
+  let id="";
+  try { id=decodeURIComponent(match[2] ?? ""); } catch {return;}
+  if (/[\x00-\x1f\\]/.test(id)) return;
+  if (id && !["template","message","transcript","review","settings"].includes(key)) return;
+  if (!id && ["template","message","transcript"].includes(key)) return;
+  if (key==="settings" && id && !settings.has(id)) return;
+  const [glyph,en,es]=info;
+  return {key,id,glyph,title:say(en,es)};
+}
+
+function workbenchLink(el:HTMLElement) {
+  const raw=el.dataset.workbenchLink!;
+  const to=destination(raw);
+  if (!to) return;
+  const b=threadButton();
+  b.type="button";
+  b.className="thread-file thread-destination";
+  b.dataset.act="thread-navigate";
+  b.dataset.target=raw;
+  b.dataset.owner=owner();
+  b.title="VectoCode · "+to.title+(to.id?" · "+to.id:"");
+  b.innerHTML=icon(to.glyph,14);
+  const label=document.createElement("span");
+  if (el.textContent?.toLowerCase().startsWith("vectocode://")) label.textContent=to.title;
+  else label.append(...el.childNodes);
+  b.append(label);
+  b.setAttribute("aria-label",label.textContent+" · "+b.title);
+  el.replaceWith(b);
+}
+
+function scopedReview(key:string) {
+  const thread=activeThread();
+  if (!thread || thread.archived || !inProject(thread.projectId) ||
+      (thread.worktree || "main")!==state.worktree || missingWorktree() || !artifactAvailability()) return;
+  const items=state.artifacts.filter(a=>a.threadId===thread.id && inProject(a.projectId)
+    && (a.worktree ? a.worktree===state.worktree : !a.reviewCopy)
+    && !a.id.startsWith("tmp-") && !a.previewUrl);
+  const found=items.filter(a=>a.id===key || a.title===key);
+  return found.length===1 ? found[0] : undefined;
+}
+
+let navigation=0;
+async function navigate(b:HTMLElement,event:Event) {
+  const request=++navigation;
+  const to=destination(b.dataset.target ?? "");
+  const current=()=>b.isConnected && state.view==="chat" && b.dataset.owner===owner() && request===navigation;
+  const missing=()=>toast(say("This destination isn’t available in this chat. Check the link or working copy.",
+    "Este destino no está disponible en este chat. Revisa el enlace o la copia de trabajo."),true);
+  if (!to || !current()) return;
+  const {key,id}=to;
+  switch (key) {
+    case "review": {
+      if (!id) return showPanel("outputs");
+      await loadArtifacts();
+      if (!current()) return;
+      const item=scopedReview(id);
+      if (!item || !revealReviewCopy(item)) missing();
+      return;
+    }
+    case "template":
+      if (!revealStarter(id)) missing();
+      return;
+    case "message": {
+      const target=document.querySelector<HTMLElement>(`#thread-col [data-reply-source="${CSS.escape(id)}"]`);
+      if (!target) return missing();
+      target.scrollIntoView({block:"center"});
+      target.focus({preventScroll:true});
+      return;
+    }
+    case "transcript": {
+      const button=document.querySelector<HTMLButtonElement>(`#thread-col [data-act="open-transcript"][data-session-id="${CSS.escape(id)}"]`);
+      if (!button) return missing();
+      button.click();
+      return;
+    }
+    case "settings":
+      b.dataset.sec=id||"general";
+      return acts["open-set-sec"](b,event);
+    case "schedules": case "extensions":
+      b.dataset.view=key;
+      return acts["nav"](b,event);
+    case "security": case "code-review":
+      b.dataset.check=key==="security"?"security":"review";
+      return acts["project-checks"](b,event);
+    case "fleet": case "modes": case "plan": case "checks":
+      return showPanel("work",key);
+    case "files": case "changes": case "work": case "context": case "browser":
+      return showPanel(key);
+  }
+}
+
 export function organizeAnswer(row:HTMLElement) {
+  for (const el of row.querySelectorAll<HTMLElement>("[data-workbench-link]")) workbenchLink(el);
   for(const el of row.querySelectorAll<HTMLElement>("[data-project-path], .md-inline-code")) {
     if(!el.closest("a,button,[data-project-path] .md-inline-code")) fileLink(el);
   }
@@ -93,6 +209,15 @@ function safePreview(source:string) {
 }
 
 export function initThreadContent() {
+  acts["thread-navigate"]=navigate;
+  acts["copy-review-link"]=async b=>{
+    const item=scopedReview(b.dataset.id ?? "");
+    if (!item) return toast(say("Open the original chat first.","Abre el chat original primero."),true);
+    try {
+      await navigator.clipboard.writeText("vectocode://review/"+encodeURIComponent(item.id));
+      toast(say("Review link copied","Enlace de revisión copiado"));
+    } catch { toast(say("Clipboard unavailable","Portapapeles no disponible"),true); }
+  };
   acts["thread-copy"]=async b=>{
     const frame=b.closest(".thread-block")!;
     const table=frame.querySelector("table");

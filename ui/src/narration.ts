@@ -7,7 +7,7 @@ export function narration(text:string, spanish=false):string[] {
   const clean=text
     .replace(/^(?: {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\s*$|(?![\s\S]))/gm," ")
     .replace(/!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g,"$1")
-    .replace(/(?:https?:\/\/|www\.)[^\s<>]+/gi, m=>/[.?!]$/.test(m)?m.slice(-1):" ")
+    .replace(/(?:(?:https?|vectocode):\/\/|www\.)[^\s<>]+/gi, m=>/[.?!]$/.test(m)?m.slice(-1):" ")
     .replace(/<[^>\n]{1,200}>/g," ")
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g,m=>Number.isFinite(Date.parse(m))?date.format(new Date(m)):m)
     .replace(/\b(?:[a-f\d]{16,}|\d{8,})\b/gi," ")

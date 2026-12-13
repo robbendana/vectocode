@@ -1,5 +1,5 @@
 import { esc, icon, $ } from "./dom";
-import { state, on, toast, activeProject, inProject, missingWorktree } from "./state";
+import { state, on, emit, toast, activeProject, inProject, missingWorktree } from "./state";
 import { get, post, patch, del, q, ApiError } from "./api";
 import { acts } from "./actions";
 import { effectiveByKey } from "./settings-store";
@@ -477,6 +477,19 @@ async function launch(task: SavedTask, timer: boolean): Promise<void> {
     pending.delete(task.id);
     if (state.view === "schedules") await load();
   }
+}
+
+// Navigation only. Applying a template would overwrite a schedule draft.
+export function revealStarter(id:string):boolean {
+  const card = STARTERS.find(t=>t.id===id || t.name===id);
+  if (!card) return false;
+  state.view="schedules";
+  emit("nav");
+  const selector=`[data-act="sch-tpl"][data-tpl="${card.id}"]`;
+  const target=document.querySelector<HTMLElement>(selector);
+  target?.scrollIntoView({block:"center"});
+  target?.focus({preventScroll:true});
+  return true;
 }
 
 export function openScheduleSection(section?: string, data?: SavedTask): void {

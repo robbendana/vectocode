@@ -116,7 +116,7 @@ function show(button:HTMLElement, html:string, label:string) {
     }
     const keys = ["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"];
     if (!keys.includes(e.key)) return;
-    const buttons = $$("button[data-glyph], button[data-jump], button[data-act=message-delete]",box);
+    const buttons = $$("button[data-glyph], button[data-jump], button[data-act=message-link], button[data-act=message-delete]",box);
     const index = buttons.indexOf(document.activeElement as HTMLElement);
     if (index < 0 && e.key !== "ArrowDown") return;
     e.preventDefault();
@@ -201,10 +201,19 @@ export function initMessageActions() {
     $(`#emoji-${b.dataset.index}`)?.scrollIntoView({block:"start"});
   };
   const list = (items:Message[]) => items.map(m => `<button data-act="message-jump" data-jump="${esc(m.id)}" class="ell">${esc(m.content.slice(0,100))}</button>`).join("");
+  acts["message-link"] = async b => {
+    const m=source(b);
+    close();
+    if (!m) return;
+    try {
+      await navigator.clipboard.writeText("vectocode://message/"+encodeURIComponent(m.id));
+      toast(say("Message link copied","Enlace del mensaje copiado"));
+    } catch { toast(say("Clipboard unavailable","Portapapeles no disponible"),true); }
+  };
   acts["message-more"] = b => {
     const pins = state.messages.filter(m => m.meta?.pinned && (!m.threadId || m.threadId===state.threadId));
     const title = say("Pinned in this chat","Fijados en este chat");
-    show(b,`<div class="message-list">${pins.length ? `<h4>${title}</h4>${list(pins)}` : ""}
+    show(b,`<div class="message-list"><button data-act="message-link">${say("Copy message link","Copiar enlace del mensaje")}</button>${pins.length ? `<h4>${title}</h4>${list(pins)}` : ""}
       ${archived() ? `<p>${say("Read only","Solo lectura")}</p>` : `<button data-act="message-delete">${icon("trash",16)}${say("Delete message","Eliminar mensaje")}</button>`}</div>`,b.title);
   };
   acts["message-replies"] = b => {

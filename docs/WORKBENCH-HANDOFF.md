@@ -1,6 +1,6 @@
 # VectoCode desktop handoff
 
-**Pre-100 desktop scope** — Include [D01–D18 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D19 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
 
 **Start here when continuing this branch in Antigravity, Codex or another editor.** December 13, 2026 UTC. This is a development checkpoint. Changes belong on the checkpoint branch or a branch based on it. Preserve the default branch. No release, deployment or external account test is part of recovery.
@@ -9,7 +9,7 @@
 
 ## Current desktop checkpoint
 
-The D01–D17 implementation is preserved at `1f833a1`. Use the latest backup head for the [D18 conversation audit](THREAD-DISPLAY.md). Read the [desktop field guide](DESKTOP-FIELD-GUIDE.md) for the browser, speech packs, archives, local checks, scope and permission boundaries. The latest [verification record](DESKTOP-VERIFICATION.md) separates Linux runs from remaining device and account checks. Keep the sidebar compact. The latest layout reserves separate space for conversations and workspace tools.
+The D01–D17 implementation is preserved at `1f833a1`. The [D18 conversation audit](THREAD-DISPLAY.md) is preserved at `8ac1438`. Continue from the latest backup head for [D19 internal links](THREAD-DISPLAY.md#links-inside-vectocode). Read the [desktop field guide](DESKTOP-FIELD-GUIDE.md) for the browser, speech packs, archives, local checks, scope and permission boundaries. The latest [verification record](DESKTOP-VERIFICATION.md) separates Linux runs from remaining device and account checks. Keep the sidebar compact. The latest layout reserves separate space for conversations and workspace tools.
 
 
 - Continue from the latest remote backup branch. Verify the presence of [the interruption test](../tests/voice-interruptions.mjs) and [the desktop menu study](proposals/desktop-menus/VectoCode-Desktop-Menus.md). Inspect the working tree before editing. Preserve all unrelated edits.

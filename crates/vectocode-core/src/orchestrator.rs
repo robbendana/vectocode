@@ -1607,6 +1607,19 @@ async fn execute_thread_run_bg(
         if session_id.is_some() || p.handoff.is_some() {
             return prompt;
         }
+        // Teach a fresh interactive session the thread's optional navigation
+        // syntax. Never append private inventories or rewrite saved messages,
+        // approved plans, handoffs or the echo adapter's displayed input.
+        let prompt = if p.user_message.is_some()
+            && !require_plan_approval
+            && !crate::adapters::is_test_adapter_mode()
+        {
+            format!(
+                "VectoCode display hint: When useful, link known destinations with Markdown, e.g. [Review](vectocode://review), [Screenshot](vectocode://review/ID), [Weekly template](vectocode://template/weekly). Review targets use an exact ID or URL-encoded unique title in this chat. Templates: morning, health, weekly, hourly. Other destinations: files, changes, context, work, fleet, browser, code-review, security, settings/voice, message/ID. Use relative links for project files. Never invent IDs. Respect the requested output format.\n\n{prompt}"
+            )
+        } else {
+            prompt
+        };
         context::fresh_prompt(
             &p.db,
             &p.thread_id,

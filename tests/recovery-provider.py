@@ -32,8 +32,9 @@ if not any(item.startswith("--print=") for item in sys.argv): sys.exit(0)
 root = Path(__file__).parent.parent
 home = Path.home()
 servers = json.loads((home/".gemini/config/mcp_config.json").read_text())["mcpServers"]
+guided=any("vectocode://review/ID" in a and "vectocode://template/weekly" in a and "Read the fixture" in a for a in sys.argv if a.startswith("--print="))
 with (root/"agy.jsonl").open("a") as out:
-    print(json.dumps({"home":str(home),"servers":sorted(servers.keys()),"isolated":home!=root and os.environ["USERPROFILE"]==str(home)}),file=out)
+    print(json.dumps({"linkHint":guided,"home":str(home),"servers":sorted(servers.keys()),"isolated":home!=root and os.environ["USERPROFILE"]==str(home)}),file=out)
 print("private fixture diagnostic", file=sys.stderr)
 sys.exit(9)
 """)
@@ -63,6 +64,11 @@ sys.exit(9)
     assert "Blender and its MCP bridge" in attempt()
     first=f.calls("agy")[-1]
     assert first["servers"]==["Blender"],first
+    assert first["linkHint"]
+    saved=f.api(f"threads/{tid}/messages")["messages"]
+    assert any(m["role"]=="user" and m["content"]=="Read the fixture" for m in saved)
+    assert all("vectocode://template/weekly" not in m["content"] for m in saved)
+    print("PASS  Link guidance reached the isolated CLI and stayed out of saved user messages")
     wait_for(lambda: not Path(first["home"]).exists())
     allow("off")
     assert "Blender" not in attempt()

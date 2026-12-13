@@ -1,6 +1,6 @@
 # Desktop verification record
 
-**Pre-100 desktop scope** — Include [D01–D18 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D19 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
 
 ## Main conversation · December 13, 2026 UTC

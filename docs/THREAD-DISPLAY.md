@@ -36,6 +36,30 @@ This comparison uses published product documentation and the supplied examples. 
 | Review, feedback and replies | Preserve checkpoints, approval state, versioned pins and grouped replies. Keep the selected quote tied to the original saved message. Copy message and Read aloud use the stored response so controls do not become part of the answer. |
 | Other content | Preserve system notices, compaction dividers and the Restore action for removed messages. Treat unsupported formats such as specialist diagram languages as source. Do not infer a file attachment from ordinary prose. |
 
+## Links inside VectoCode
+
+[Example answer](continuity/pre-100/internal-links.png) · [Linked Review board](continuity/pre-100/linked-review.png)
+
+Click a labeled link or press Enter on it. An answer can say `Compare the [saved screenshot](vectocode://review/Recovery%20screen) with [Changes](vectocode://changes).` The screenshot opens in the board. Close it to return to the draft. For a precise reference, use **Copy review link** on a saved item in the Review panel or **More → Copy message link** on a saved message. Paste the address into this chat. Links inside code blocks are literal text.
+
+| Link destination | Result |
+| --- | --- |
+| `vectocode://review` | Open the Review panel. |
+| `vectocode://review/ID` | Refresh the project list and open the matching saved item directly on the board. A unique, exact, URL-encoded title also works. This shows the current version, including for images, documents, audio and video. It does not capture the screen. |
+| `vectocode://message/ID` | Scroll to the original visible message in this chat and focus it. |
+| `vectocode://transcript/ID` | Open the voice transcript through an existing call card in this chat. Use the session ID. |
+| `vectocode://template/weekly` | Reveal a schedule card without applying it. Other identifiers are `morning`, `health` and `hourly`. An exact, URL-encoded starter title also works. |
+| `vectocode://work`, `vectocode://files`, `vectocode://changes`, `vectocode://context`, `vectocode://browser` | Open the corresponding workbench panel. Use ordinary relative Markdown links to open a specific project file. |
+| `vectocode://fleet`, `vectocode://plan`, `vectocode://checks`, `vectocode://modes` | Open the corresponding Work section. Existing visibility and permission rules still apply. |
+| `vectocode://code-review` and `vectocode://security` | Open the project check view without requesting a new scan. |
+| `vectocode://schedules`, `vectocode://extensions`, `vectocode://settings` | Open the corresponding view. A Settings link may add `/general`, `/appearance`, `/voice`, `/providers`, `/connectors`, `/github`, `/workspace`, `/git`, `/browser` or `/shield`. |
+
+Use percent encoding for target names. Review links require the same active chat, project and working copy. Missing, ambiguous, temporary and external preview targets cannot launch the board. The ID refers to the item, so an updated version can be shown. A newer link or a change of chat invalidates a pending lookup. No OS protocol is registered. Links do not grant permission, execute arbitrary commands, switch projects, publish work or send data to a provider. Ordinary web links retain their existing behavior.
+
+Fresh interactive model sessions receive a short display hint. It includes the link syntax and static examples only. No inventory of private files, chats or screenshots is appended. Resumed CLI sessions, handoffs, approval-bound plans and the echo fixture skip the hint. The model can choose which links to offer. VectoCode does not infer destinations from arbitrary prose. Read aloud speaks the label and skips the internal address.
+
+For further work, consider version-specific Review pins, exact changes and pull requests, previous runs and saved schedule entries only with validated identifiers and scope. Avoid inferred actions or cross-project jumps. Recheck `python3 -B tests/thread-links.py -v` and `python3 -B tests/recovery-provider.py "$VECTOCODE_SERVER_BIN"` using disposable data.
+
 ## Recheck after changes
 
 Run `python3 -B tests/thread-content.py -v` against the built UI with Playwright Chromium and FFmpeg. Set `VECTOCODE_MENU_SHOTS` to a private folder for new captures. The test creates media locally, uses a private clipboard substitute and exercises keyboard copy, source and preview, refresh during a running task, spreadsheet safety, inaccessible paths, file handoff, long code, narrow windows and unsent drafts. To exercise Copy followed by Ctrl+V with Chromium’s own clipboard, run the suite in a disposable, isolated display with `VECTOCODE_ISOLATED_CLIPBOARD=1`. This additional case writes sample text to that display’s clipboard. Use the [desktop verification commands](DESKTOP-VERIFICATION.md#reproduction) for the wider regression suite.

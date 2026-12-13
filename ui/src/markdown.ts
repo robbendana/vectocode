@@ -9,6 +9,9 @@ function renderInline(escaped: string, literal=false): string {
     const raw=url.replace(/&amp;/g,"&");
     const title=label ? formatEmphasis(label) : url;
     if (/[\\\s"'<>\0]|&(?:quot|#39|lt|gt);/i.test(raw)) return title;
+    if (/^vectocode:\/\//i.test(raw)) {
+      return `<span data-workbench-link="${esc(raw.slice(12))}">${title}</span>`;
+    }
     if (/^https?:\/\//i.test(raw)) {
       try {
         const u=new URL(raw);
@@ -25,7 +28,9 @@ function renderInline(escaped: string, literal=false): string {
   let s=literal ? escaped : escaped.replace(/`([^`\n]+)`/g,(_,code)=>token(`<code class="md-inline-code">${code}</code>`));
   if(!literal) s=s.replace(/(!?)\[([^\]\n]{0,2048})\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g,
     (_,mark,label,url)=>token(link(url,label || (mark?"Image":"File"),!!mark)));
-  s=s.replace(/https?:\/\/[^\s<>\0]+/gi,match=>{
+  if (literal) s=s.replace(/\[([^\]\n]{1,2048})\]\((vectocode:\/\/[^\s()]+)\)/gi,
+    (_,label,url)=>token(link(url,label)));
+  s=s.replace(/(?:https?|vectocode):\/\/[^\s<>\0]+/gi,match=>{
     let url=match.split(/&(?:quot|gt|lt|#39);/i)[0].replace(/[.,;:!?\]}]+$/,"");
     if(url.endsWith(")") && !url.includes("(")) url=url.slice(0,-1);
     return token(link(url))+match.slice(url.length);

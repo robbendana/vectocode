@@ -3329,8 +3329,8 @@
   "thread-content": {
     "title": "Read, copy and preview an answer",
     "check": "Keep clipboard content exact, protect spreadsheet cells, restrict previews to inert content and local media, wrap long links and fold noisy logs.",
-    "actions": ["thread-copy", "thread-preview", "thread-file"],
-    "controls": ["thread-content.ts sets \"thread-file\"", "thread-content.ts thread-preview", "thread-content.ts thread-copy"],
+    "actions": ["thread-navigate", "copy-review-link", "thread-copy", "thread-preview", "thread-file"],
+    "controls": ["review-board.ts copy-review-link", "thread-content.ts sets \"thread-navigate\"", "thread-content.ts sets \"thread-file\"", "thread-content.ts thread-preview", "thread-content.ts thread-copy"],
     "callbacks": ["thread-content.ts media.onerror"],
     "fields": ["thread-content.ts creates button"]
   },
@@ -3350,6 +3350,7 @@
       "message-category",
       "message-more",
       "message-replies",
+      "message-link",
       "message-jump"
     ],
     "controls": [
@@ -3358,6 +3359,7 @@
       "message-actions.ts message-replies",
       "message-actions.ts message-emoji",
       "message-actions.ts message-category",
+      "message-actions.ts message-link",
       "message-actions.ts message-jump",
       "message-actions.ts message-delete"
     ],

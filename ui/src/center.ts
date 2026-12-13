@@ -300,7 +300,7 @@ export function renderThread(): void {
       continue;
     }
     const parts = htmlNodes(msgHtml(m));
-    if (m.role === "assistant" && (m.kind === "chat" || m.kind === "plan")) {
+    if ((m.role === "assistant" || m.role === "user") && (m.kind === "chat" || m.kind === "plan")) {
       for (const part of parts) if (part instanceof HTMLElement) organizeAnswer(part);
     }
     // Bind only saved author messages, never a live delta, tool trace, voice

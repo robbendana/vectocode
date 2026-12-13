@@ -20,6 +20,8 @@ Use **Copy text** for a ready-to-send note, **Copy code** for one snippet, or **
 
 Open a relative project file in Files or choose a local recording to display a player. A web link opens only when selected. The [conversation audit](THREAD-DISPLAY.md) includes examples, limits and the comparison with ChatGPT, Codex, Claude Code and Antigravity.
 
+Use [internal links](THREAD-DISPLAY.md#links-inside-vectocode) in a conversation to open a screenshot on the Review board, jump to a saved message or find a schedule template. To share a reference in the same chat, choose **Copy message link** under More or **Copy review link** beside Open review board. Paste the link into the chat. Template links focus the card and leave the schedule untouched.
+
 ## Review a change
 
 1. Select the project and working copy. Open **Code Review** in Workspace. Check the name shown above the run button. GitHub connections can show the repository’s returned open pull requests. Search by title, author, number or link. A matching account name enables the authored group. Opening a request goes to GitHub. No review or approval is published.

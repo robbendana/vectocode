@@ -83,7 +83,7 @@ async function perform(b:Board,work:()=>Promise<void>) {
 export function boardLauncher(a:Artifact):string {
   if (a.id.startsWith("tmp-") || a.previewUrl) return `<div class="rb-launch"><button class="btn-sec" data-act="board-snapshot">${icon("monitor",14)} Capture a review frame</button></div>`;
   if (a.threadId && a.threadId !== state.threadId) return "";
-  return `<div class="rb-launch"><button class="btn-sec" data-act="board-open" data-id="${esc(a.id)}">${icon("comment",14)} Open review board</button><span>${editable(a)?"Edit a copy":"View only"}</span></div>`;
+  return `<div class="rb-launch"><button class="btn-sec" data-act="board-open" data-id="${esc(a.id)}">${icon("comment",14)} Open review board</button>${a.threadId===state.threadId?`<button type="button" class="wb-btn" data-act="copy-review-link" data-id="${esc(a.id)}" title="Copy review link" aria-label="Copy review link">${icon("copy",14)}</button>`:""}<span>${editable(a)?"Edit a copy":"View only"}</span></div>`;
 }
 
 function heading(b:Board) {
@@ -689,6 +689,11 @@ function bind(b:Board) {
     hit.addEventListener("pointerup",done);
     hit.addEventListener("pointercancel",done);
   });
+}
+// Go directly to the scoped board. Do not mount an unrelated preview,
+ // replace an active edit session or switch the selected working copy.
+export function revealReviewCopy(a:Artifact):boolean {
+  return !session && !!start(a);
 }
 function start(a?:Artifact) {
   const thread=activeThread();

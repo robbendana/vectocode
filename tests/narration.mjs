@@ -15,6 +15,8 @@ assert.match(text, /Name, Time\. Start, 35 milliseconds\. All done\.$/);
 assert.doesNotMatch(text, /invalid|hidden|12345678|~~~|\|/);
 assert.deepEqual(narration("https://example.invalid\n1234567890\n~~~txt\nunfinished"), []);
 assert.match(narration("10% en 30 ms", true)[0], /10 por ciento en 30 milisegundos/);
+assert.deepEqual(narration("Open [the board](vectocode://review/item)."), ["Open the board."]);
+assert.deepEqual(narration("vectocode://message/hidden-id"), []);
 const prose = Array.from({length:150}, (_,i) => "Line "+i+" remains in order.").join(" ");
 const pieces = narration(prose);
 assert.equal(pieces.join(" "),prose);
