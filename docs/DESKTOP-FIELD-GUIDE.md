@@ -2,7 +2,7 @@
 
 Use [the roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) for scope and [the verification record](DESKTOP-VERIFICATION.md) for evidence and unresolved checks. These features belong to the development branch.
 
-The [compact sidebar and browser tabs](continuity/pre-100/tabs.png) and [Security pane](continuity/pre-100/security.png) show the new interface with synthetic data. Reproduce them with `VECTOCODE_MENU_SHOTS=private/desktop python3 -B tests/desktop-additions.py` after building the UI. Keep these captures separate from the approved Platinum gallery.
+The [compact sidebar and browser tabs](continuity/pre-100/tabs.png) and [Security workspace](continuity/pre-100/workspace-security-setup.png) show the new interface with synthetic data. Reproduce them with `VECTOCODE_MENU_SHOTS=private/desktop python3 -B tests/desktop-additions.py` after building the UI. Keep these captures separate from the approved Platinum gallery.
 
 ## Send or retrieve a file
 
@@ -40,13 +40,11 @@ Use [internal links](THREAD-DISPLAY.md#links-inside-vectocode) in a conversation
 
 ## Review a change
 
-1. Select the project and working copy. Open **Code Review** in Workspace. Check the name shown above the run button. GitHub connections can show the repository’s returned open pull requests. Search by title, author, number or link. A matching account name enables the authored group. Opening a request goes to GitHub. No review or approval is published.
-2. Use **Check changes** to flag common review issues such as conflict markers, filtered tests, debugging statements and unfinished paths. Open a finding to focus the corresponding added line in the current changes, or the file if the line is absent. Inspect the surrounding code. Select a line for feedback. Use the existing Review board for artifacts.
-3. Choose **Security → Scan changes** for a separate local check of private key markers, certificate verification settings, all-interface bindings and broad workflow permissions. Read the suggested remedy and verify the context yourself. After an edit, rerun the check and relevant tests. A finding can be a false positive. A clean result cannot establish that the project is secure.
+1. Open the chat that should handle repairs. Choose **Code Review → Review changes** to look for mistakes or **Security → Start scan** to check project files for risky settings. Verify the project and working copy. The default check is local.
+2. Read what was checked, skipped and flagged. Open the file or choose **Fix in chat**. The named original chat receives the request and your draft stays intact. If the files or chat have changed, check again. Rerun the tests before calling it fixed.
+3. Open **History** or **Scans** to revisit local checks. Optional model advice can use your plan. Code Review can also show GitHub pull requests. Nothing is posted automatically.
 
-Both checks read the same masked Git changes as the Changes pane. They inspect additions in staged and unstaged tracked text. Untracked, protected and binary files have no analyzed content. No project scripts run, model calls occur or source lines get stored in reports. The latest ten reports per project, working copy and check type contain counts and at most 100 findings each. File paths remain local. Reports refer to the time of the check. Historical line numbers may have moved. These local patterns have no dependency database, whole-project analysis, exploit validation or independent model judgment.
-
-The [check handler](../crates/vectocode-server/src/project_checks.rs), additive database table, [pane](../ui/src/project-checks.ts) and [restart harness](../tests/desktop-continuity.py) work together. The [API contract](API-CONTRACT.md#desktop-checks-messages-and-tab-selection) defines the routes. Test review scope with a disposable repository containing both staged and unstaged edits. Confirm that a different working copy cannot retrieve the same history.
+See [the full guide](DESKTOP-REVIEWS.md) for scan limits, VectoCheck rules, model access and the optional tool guard. Use the separate Review board to comment on a design or screenshot.
 
 ## Browser and computer access
 
@@ -56,6 +54,8 @@ The [check handler](../crates/vectocode-server/src/project_checks.rs), additive 
 - [Tab management](../crates/vectocode-core/src/browser/tabs.rs) uses the selected browser target. [Browser tests](../tests/browser-tabs.py) cover state, navigation, stale close and revocation. Revalidate real provider tool assignment, native prompts and Windows input before trusting a live session.
 
 ## Speech
+
+For hands-free coordination choose a live provider in **Settings → Voice** and turn on **Coordinate the workspace**. Ask for a progress report, open a chat or prepare work for several threads. Confirm the destinations before starting work. See [what the voice model can do and what it receives](DESKTOP-REVIEWS.md#one-live-conversation).
 
 The first desktop launch checks supported local command-line tools and displays their reported sign-in state. A missing provider stays unavailable. Existing sign-ins are reused locally. Choose Kokoro for US English, Kitten for a smaller English download or Piper for Mexican Spanish. The first-run confirmation includes Whisper for dictation. The notice shows the upper download size, time estimate at 10 Mbps, license information and free-space requirement. Set up later skips download. [Local tools](LOCAL-TOOLS.md) covers changes, verification and removal.
 

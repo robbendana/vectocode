@@ -53,18 +53,6 @@ tile() {
     xdotool getwindowgeometry "$id"
     return 1
 }
-tile "$right" super+KP_Right 735x886
-tile "$win" super+KP_Left 735x886
-xpos() { xdotool getwindowgeometry --shell "$1" | sed -n 's/^X=//p'; }
-test $(( $(xpos "$win") + 735 )) -le "$(xpos "$right")"
-tile "$win" alt+F10 1490x896
-xdotool key alt+F10
-sleep 1
-xdotool windowminimize "$win"
-sleep .5
-xdotool windowactivate --sync "$win"
-sleep 1
-xdotool search --onlyvisible --name '^VectoCode' | grep -Fx "$win"
 # A successful snap alone can hide stale media rules in WebKitGTK. With the
 # fresh dark theme the lower-right area contains a solid silver Send circle
 # (over 800 bright pixels). No dot or label alone can satisfy this bound.
@@ -75,18 +63,29 @@ width, height = map(int, sys.argv[1:])
 pixels = sys.stdin.buffer.read()
 if len(pixels) != width * height * 3:
     sys.exit("Unexpected client size")
-bright = sum(min(pixels[i:i+3]) > 170
-             for y in range(180, height - 8)
-             for i in range((y*width + width-80)*3, (y*width + width-8)*3, 3))
-if bright < 650:
-    sys.exit("Send control missing or cut off at %s x %s" % (width, height))' "$1" "$2"
+def lit(y, start, end, threshold):
+    return sum(min(pixels[i:i+3]) > threshold
+               for i in range((y*width + start)*3, (y*width + end)*3, 3))
+rows = [(y, lit(y, width-80, width-8, 170)) for y in range(180, height-8)]
+if sum(n for _, n in rows) < 650:
+    sys.exit("Send control missing or cut off at %s x %s" % (width, height))
+# A 44px Send could pass the area check even when WebKit placed the left
+# group on a different row. Locate the solid circle and check both leading
+# glyphs at its center line in this fixed-scale, empty profile.
+band = [y for y, n in rows if n >= 17]
+if not 24 <= len(band) <= 35:
+    sys.exit("Expected the compact Send control at %s x %s" % (width, height))
+mid = (band[0] + band[-1]) // 2
+for x in (20, 58):
+    if sum(lit(y, x, x+36, 115) for y in range(mid-8, mid+9)) < 10:
+        sys.exit("Composer controls do not share a row at %s x %s" % (width, height))' "$1" "$2"
 }
 # Window geometry changes before WebKit has painted. Wait for a matching
 # frame without resizing again or changing the pixel threshold.
 check_composer() {
     for attempt in 1 2 3 4 5 6; do
         if measure_composer "$@" 2>frame.log; then
-            echo "Send visible at $1 x $2 on sample $attempt"
+            echo "Composer aligned at $1 x $2 on sample $attempt"
             return 0
         fi
         sleep .25
@@ -94,6 +93,19 @@ check_composer() {
     cat frame.log >&2
     return 1
 }
+tile "$right" super+KP_Right 735x886
+tile "$win" super+KP_Left 735x886
+xpos() { xdotool getwindowgeometry --shell "$1" | sed -n 's/^X=//p'; }
+test $(( $(xpos "$win") + 735 )) -le "$(xpos "$right")"
+check_composer 735 886
+tile "$win" alt+F10 1490x896
+xdotool key alt+F10
+sleep 1
+xdotool windowminimize "$win"
+sleep .5
+xdotool windowactivate --sync "$win"
+sleep 1
+xdotool search --onlyvisible --name '^VectoCode' | grep -Fx "$win"
 tile "$win" super+KP_Home 735x426
 check_composer 735 426
 xdotool windowsize "$win" 480 360

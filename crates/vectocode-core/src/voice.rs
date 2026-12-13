@@ -1,3 +1,5 @@
+mod coordinator;
+pub use coordinator::WorkspaceCall;
 mod local;
 pub mod packs;
 mod wireframe;
@@ -102,6 +104,7 @@ pub struct PersistedVoiceConfig {
     pub enabled: bool,
     pub provider: String,
     pub duplex: bool,
+    pub workspace_coordinator: bool,
     pub speaker: String,
     pub speed: f64,
     pub local_whisper_url: String,
@@ -122,6 +125,7 @@ impl Default for PersistedVoiceConfig {
             enabled: false,
             provider: "local_whisper_piper".to_string(),
             duplex: true,
+            workspace_coordinator: false,
             speaker: "af_heart".to_string(),
             speed: 1.0,
             local_whisper_url: "http://127.0.0.1:8178".to_string(),
@@ -144,6 +148,7 @@ pub struct VoiceConfigView {
     pub enabled: bool,
     pub provider: String,
     pub duplex: bool,
+    pub workspace_coordinator: bool,
     pub speaker: String,
     pub speed: f64,
     pub local_whisper_url: String,
@@ -426,6 +431,7 @@ pub struct PatchVoiceConfig {
     pub enabled: Option<bool>,
     pub provider: Option<String>,
     pub duplex: Option<bool>,
+    pub workspace_coordinator: Option<bool>,
     pub speaker: Option<String>,
     pub speed: Option<f64>,
     pub local_whisper_url: Option<String>,
@@ -910,7 +916,7 @@ impl VoiceEngine {
                     .collect();
                 VoiceCatalogResponse {
                     provider,
-                    model: "gpt-4o-realtime-preview".into(),
+                    model: "gpt-realtime".into(),
                     source: "builtin".into(),
                     voices,
                     languages: vec!["en-US".into()],
@@ -1033,6 +1039,19 @@ impl VoiceEngine {
                 )));
             }
             cfg.select_provider(norm);
+        }
+        if let Some(allow) = patch.workspace_coordinator {
+            if st.active
+                || allow
+                    && (cfg.provider == "local_whisper_piper"
+                        || patch.expected_provider.as_ref() != Some(&cfg.provider)
+                        || !same_provider)
+            {
+                return Err(VoiceError::Invalid(
+                    "End the call and confirm the selected live provider first.".into(),
+                ));
+            }
+            cfg.workspace_coordinator = allow;
         }
         if let Some(duplex) = patch.duplex {
             cfg.duplex = duplex;
@@ -3382,6 +3401,7 @@ async fn piper_http_voice(piper_url: &str, text: &str, speaker: &str) -> Option<
 
 #[derive(Debug, Clone)]
 pub enum UpstreamVoiceOut {
+    Tools(Vec<WorkspaceCall>),
     AudioPcm(Vec<u8>),
     Transcript(String),
     ReplyText(String),
@@ -3390,6 +3410,7 @@ pub enum UpstreamVoiceOut {
 }
 
 pub enum UpstreamVoiceCmd {
+    Results(Vec<(WorkspaceCall, Value)>),
     AppendPcm { pcm: Vec<u8>, sample_rate: u32 },
     Commit,
     BargeIn,
@@ -3449,15 +3470,18 @@ fn push_transcript_chunk(buf: &mut String, chunk: &str) {
 fn parse_upstream_json_frame(v: &Value, masker: &SecretMasker) -> Vec<UpstreamVoiceOut> {
     let mut events = Vec::new();
     match v["type"].as_str().unwrap_or("") {
-        "response.audio.delta" => {
+        "response.audio.delta" | "response.output_audio.delta" => {
             if let Some(b64) = v["delta"].as_str()
                 && let Ok(bytes) = B64.decode(b64)
             {
                 events.push(UpstreamVoiceOut::AudioPcm(bytes));
             }
         }
-        "response.audio_transcript.delta" | "response.text.delta" | "response.text.done" => {
-            if let Some(t) = v["delta"].as_str().or(v["text"].as_str()) {
+        "response.output_audio_transcript.done"
+        | "response.audio_transcript.done"
+        | "response.output_text.done"
+        | "response.text.done" => {
+            if let Some(t) = v["transcript"].as_str().or(v["text"].as_str()) {
                 events.push(UpstreamVoiceOut::ReplyText(masker.mask(t)));
             }
         }
@@ -3525,6 +3549,7 @@ fn decode_upstream_binary_or_text(raw: &[u8], masker: &SecretMasker) -> Vec<Upst
 
 /// Real `tokio-tungstenite` outbound WebSocket Realtime client for `gemini_live`, `openai_realtime`,
 /// `xai_realtime`, and localhost `VECTOCODE_VOICE_UPSTREAM_URL` (under `VECTOCODE_TEST_ADAPTER=1`).
+#[derive(Clone)]
 pub struct RealtimeUpstreamBridge {
     cmd_tx: mpsc::Sender<UpstreamVoiceCmd>,
 }
@@ -3569,8 +3594,7 @@ impl RealtimeUpstreamBridge {
                         "OPENAI_API_KEY is not set in Keychain Vault.".to_string()
                     })?;
                     (
-                        "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview"
-                            .to_string(),
+                        "wss://api.openai.com/v1/realtime?model=gpt-realtime".to_string(),
                         Some(key),
                     )
                 }
@@ -3586,15 +3610,10 @@ impl RealtimeUpstreamBridge {
         let mut req = ws_url
             .into_client_request()
             .map_err(|e| format!("Invalid realtime WebSocket URL: {e}"))?;
-        if let Some(ref key) = bearer_key {
-            if let Ok(val) = format!("Bearer {key}").parse() {
-                req.headers_mut().insert("Authorization", val);
-            }
-            if provider == "openai_realtime"
-                && let Ok(val) = "realtime=v1".parse()
-            {
-                req.headers_mut().insert("OpenAI-Beta", val);
-            }
+        if let Some(ref key) = bearer_key
+            && let Ok(val) = format!("Bearer {key}").parse()
+        {
+            req.headers_mut().insert("Authorization", val);
         }
 
         let (ws_stream, _) = tokio::time::timeout(
@@ -3608,8 +3627,8 @@ impl RealtimeUpstreamBridge {
         let (mut ws_sink, mut ws_source) = ws_stream.split();
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<UpstreamVoiceCmd>(64);
 
-        // Send initial setup handshake frame
-        if provider == "gemini_live" {
+        let coordinate = cfg.workspace_coordinator;
+        let setup = if provider == "gemini_live" {
             let gemini_model = gemini_live_model();
             let thinking_cfg = gemini_thinking_config(&gemini_model);
             let setup = json!({
@@ -3633,28 +3652,34 @@ impl RealtimeUpstreamBridge {
                     "realtimeInputConfig": { "automaticActivityDetection": { "silenceDurationMs": 700 } }
                 }
             });
-            let _ = ws_sink.send(TungMsg::Text(setup.to_string().into())).await;
+            setup
         } else {
-            let setup = json!({
-                "type": "session.update",
-                "session": {
-                    "modalities": ["audio", "text"],
-                    "voice": cfg.speaker.to_lowercase(),
-                    "input_audio_format": "pcm16",
-                    "output_audio_format": "pcm16"
-                }
-            });
-            let _ = ws_sink.send(TungMsg::Text(setup.to_string().into())).await;
-        }
+            Value::Null
+        };
+        let setup = coordinator::setup(&provider, cfg, setup);
+        ws_sink
+            .send(TungMsg::Text(setup.to_string().into()))
+            .await
+            .map_err(|_| "Voice setup failed.".to_string())?;
 
         let prov_clone = provider.clone();
         let out_tx_cmd = out_tx.clone();
         tokio::spawn(async move {
+            let mut batch = Vec::new();
+            let mut flush_at = tokio::time::Instant::now();
             let mut gemini_in_buf = String::new();
             let mut gemini_out_buf = String::new();
             loop {
                 tokio::select! {
+                    _ = tokio::time::sleep_until(flush_at), if !batch.is_empty() => {
+                        if out_tx.send(UpstreamVoiceOut::Tools(std::mem::take(&mut batch))).await.is_err(){break;}
+                    }
                     cmd = cmd_rx.recv() => match cmd {
+                        Some(UpstreamVoiceCmd::Results(results))=>{
+                            for frame in coordinator::replies(prov_clone=="gemini_live",results){
+                                if ws_sink.send(TungMsg::Text(frame.to_string().into())).await.is_err(){return;}
+                            }
+                        }
                         Some(UpstreamVoiceCmd::AppendPcm { pcm, sample_rate }) => {
                             let frame = if prov_clone == "gemini_live" {
                                 gemini_audio_frame(&pcm, sample_rate)
@@ -3708,6 +3733,9 @@ impl RealtimeUpstreamBridge {
                             if is_json_object_bytes(&bin)
                                 && let Ok(v) = serde_json::from_slice::<Value>(&bin)
                             {
+                                if coordinate {
+                                    coordinator::collect(&v,prov_clone=="gemini_live",&mut batch,&mut flush_at);
+                                }
                                 if prov_clone == "gemini_live" {
                                     dispatch_gemini_value(
                                         &v,
@@ -3728,6 +3756,9 @@ impl RealtimeUpstreamBridge {
                         }
                         Some(Ok(TungMsg::Text(txt))) => {
                             if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                                if coordinate {
+                                    coordinator::collect(&v,prov_clone=="gemini_live",&mut batch,&mut flush_at);
+                                }
                                 if prov_clone == "gemini_live" {
                                     dispatch_gemini_value(
                                         &v,
@@ -3780,6 +3811,10 @@ impl RealtimeUpstreamBridge {
         });
 
         Ok(Self { cmd_tx })
+    }
+
+    pub async fn tool_results(&self, results: Vec<(WorkspaceCall, Value)>) {
+        let _ = self.cmd_tx.send(UpstreamVoiceCmd::Results(results)).await;
     }
 
     pub async fn append_pcm(&self, pcm: Vec<u8>, sample_rate: u32) {

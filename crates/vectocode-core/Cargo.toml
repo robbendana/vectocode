@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+vectocheck-validator = { git = "https://github.com/robbendana/vectocheck", rev = "b46d4d12b445827b31bd74e8b164c30ffec1185c" }
 base64.workspace = true
 chacha20poly1305.workspace = true
 chrono.workspace = true

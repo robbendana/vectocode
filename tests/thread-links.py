@@ -113,8 +113,14 @@ class Links(Thread):
                     [dict(id="link",role="user",kind="chat",content="vectocode://settings/voice")])
         for key in panels:
             self.link_to(key).click()
-            expected="work" if key=="fleet" else "changes" if key in ("code-review","security") else key
-            expect(self.page.locator(".rp-tab.on")).to_have_attribute("data-tab",expected)
+            if key in ("code-review","security"):
+                expect(self.page.locator("#project-checks h1")).to_have_text(
+                    "Code Review" if key=="code-review" else "Security")
+                self.page.locator(".ck-detail [data-view=chat]").click()
+                expect(self.page.locator("#project-checks")).to_have_count(0)
+            else:
+                expected="work" if key=="fleet" else key
+                expect(self.page.locator(".rp-tab.on")).to_have_attribute("data-tab",expected)
             expect(self.prompt).to_have_value("Keep my draft.")
         self.link_to("settings/voice").click()
         expect(self.page.get_by_role("region",name="Voice",exact=True)).to_be_visible()

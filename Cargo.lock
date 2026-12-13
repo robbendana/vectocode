@@ -4950,6 +4950,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
+name = "vectocheck-validator"
+version = "0.3.0"
+source = "git+https://github.com/robbendana/vectocheck?rev=b46d4d12b445827b31bd74e8b164c30ffec1185c#b46d4d12b445827b31bd74e8b164c30ffec1185c"
+
+[[package]]
 name = "vectocode-core"
 version = "0.1.0"
 dependencies = [
@@ -4977,6 +4982,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "vectocheck-validator",
 ]
 
 [[package]]
@@ -5009,6 +5015,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tower-http",
  "tracing",

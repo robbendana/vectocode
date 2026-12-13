@@ -86,6 +86,8 @@ See the [reference gallery](platinum/README.md) and [rebuild steps](WORKBENCH-HA
 
 ## Component review
 
+Use one accent cue for a selection. Tabs, including Week and 5h, get a thin underline. Rows get a short edge mark and clearer type. Menus use a checkmark for a saved choice. Keep actual switches and radio choices recognizable. Never add a second fill, border or shadow behind the selected item or its enclosing strip. Do not move content on selection. Actions can still look like buttons. Preserve a separate keyboard focus outline with breathing room. Exercise [rendered selection lint](../tests/selection-lint.js) via `tests/desktop-additions.py` alongside Impeccable. Inspect both themes and the user’s chosen accent.
+
 Use [Impeccable](https://github.com/pbakaus/impeccable) in refinement mode alongside the local review guide. The existing Platinum references set the visual direction. Start from an existing control, text style and spacing pattern. Keep the conversation readable and place secondary actions where they are used.
 
 - Use a small icon and plain label for file references, quotes and secondary details. Group long lists behind one descriptive row. Keep the title and each action separate. Avoid nested interactive elements, including buttons inside a clickable row.

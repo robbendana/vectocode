@@ -1339,9 +1339,12 @@ class Workbench(unittest.TestCase):
           });
         """)
 
-    def start_simulated_call(self, requests):
+    def start_simulated_call(self, requests, *, coordinator=False):
         self.simulated_audio()
-        self.command_fixture(requests)
+        self.command_fixture(requests, voice_config=dict(provider="openai_realtime",workspaceCoordinator=True,
+            speaker="coral",keychainConfigured=dict(openai_realtime=True)) if coordinator else None)
+        if coordinator:
+            self.voice_status["bridge"]["transport"]="openai_realtime_ws"
         with self.page.expect_request("**/voice/session/start"):
             self.page.locator("#mic-btn").click()
         self.voice_status["state"] = dict(active=True, sessionState="listening", sessionId="fixture")
@@ -1350,6 +1353,46 @@ class Workbench(unittest.TestCase):
         self.page.wait_for_function("grants.length === 1")
         self.page.evaluate("grants.shift()()")
         self.page.wait_for_function("!!window.processor && !!window.voiceSocket?.onmessage")
+
+    def test_live_coordinator_navigation_preserves_draft_and_rejects_stale_controls(self):
+        requests=[]
+        self.start_simulated_call(requests, coordinator=True)
+        p=self.page
+        p.evaluate("""() => {
+          window.receipts = [];
+          voiceSocket.send = data => {
+            if (typeof data === "string" && JSON.parse(data).type === "workspace_result")
+              receipts.push(JSON.parse(data));
+          };
+        }""")
+        def tool(name,**args):
+            rid=str(p.evaluate("receipts.length"))
+            p.evaluate("m=>voiceSocket.onmessage({data:JSON.stringify(m)})",dict(
+                type="voice.control",sessionId="fixture",requestId=rid,tool="workspace_"+name,args=args))
+            p.wait_for_function("id=>receipts.at(-1)?.requestId===id",arg=rid,timeout=7000)
+            return p.evaluate("receipts.at(-1).result")
+        self.prompt.evaluate("""e=>{e.value='Private draft'; e.dispatchEvent(new Event('input',{bubbles:true}));}""")
+        status=tool("controls")
+        self.assertNotIn("Private draft",str(status))
+        self.assertTrue(status["controls"])
+        stale=status["controls"][0]["handle"]
+        self.assertEqual("requested",tool("view",view="security")["status"])
+        expect(p.locator("#project-checks h1")).to_have_text("Security")
+        self.assertEqual("unavailable",tool("use",handle=stale)["status"])
+        tabs=tool("controls",query="findings")["controls"]
+        self.assertEqual(len(tabs),1)
+        self.assertEqual("requested",tool("use",handle=tabs[0]["handle"])["status"])
+        self.assertEqual("unavailable",tool("use",handle=tabs[0]["handle"])["status"])
+        expect(p.locator('.ck-tabs [aria-pressed=true]')).to_have_text("Findings")
+        self.assertEqual([],tool("controls",query="approve")["controls"])
+        self.assertEqual("requested",tool("view",view="settings")["status"])
+        expect(p.locator("#settings-layer")).to_be_visible()
+        self.assertEqual("requested",tool("view",view="chat")["status"])
+        self.assertEqual("unavailable",tool("open_thread",threadId="missing")["status"])
+        self.assertEqual("opened",tool("open_thread",threadId="second")["status"])
+        self.assertEqual("opened",tool("open_thread",threadId="first")["status"])
+        expect(self.prompt).to_have_value("Private draft")
+        self.assertFalse(any(path.endswith("/runs") for path,_ in requests))
 
     def test_voice_playback_applies_actual_rate_without_touching_capture(self):
         p = self.page

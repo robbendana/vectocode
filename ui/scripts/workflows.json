@@ -2086,14 +2086,16 @@
       "voice-inline-key-save",
       "voice-open-url",
       "voice-provider",
-      "voice-settings"
+      "voice-settings",
+      "voice-coordinator-setting"
     ],
     "controls": [
       "voice.ts voice-duplex-setting",
       "voice.ts voice-inline-key-save",
       "voice.ts voice-open-url",
       "voice.ts voice-provider",
-      "voice.ts voice-settings"
+      "voice.ts voice-settings",
+      "voice.ts voice-coordinator-setting"
     ],
     "events": [
       "voice.ts document change",
@@ -3474,36 +3476,95 @@
   },
   "project-checks": {
     "title": "Review changes and security",
-    "check": "Open each sidebar destination, check the active copy and review the coverage and findings of a local scan.",
+    "check": "Check local files and revisions in the dedicated workspaces. Switch projects, filter history, inspect PR coverage and triage warnings. Send a fix only to a verified origin thread. Check VectoCheck rules and the optional desktop guard.",
     "actions": [
       "project-checks",
+      "check-models",
+      "check-fix",
+      "check-new",
+      "check-index",
+      "check-tab",
+      "check-reload",
+      "check-project",
+      "check-options",
+      "check-pref",
+      "check-report",
+      "check-rule",
+      "check-guard",
+      "check-toggle",
+      "check-pull",
+      "check-section",
+      "check-this-pull",
       "scan-changes",
       "check-file"
     ],
     "controls": [
-      "github.ts gh-open-settings",
-      "github.ts gh-open-external",
-      "project-checks.ts check-file",
-      "project-checks.ts project-checks",
-      "project-checks.ts scan-changes",
+      "check-views.ts ${action}",
+      "check-views.ts check-new",
+      "check-views.ts check-reload",
+      "check-views.ts check-options",
+      "check-views.ts project-checks",
+      "check-views.ts nav",
+      "check-views.ts check-index",
+      "check-views.ts nav",
+      "check-views.ts gh-open-settings",
+      "check-views.ts check-pull",
+      "check-views.ts check-pull",
+      "check-views.ts check-rule",
+      "check-views.ts check-project",
+      "check-views.ts check-report",
+      "check-views.ts check-report",
+      "check-views.ts check-guard",
+      "check-views.ts check-models",
+      "check-views.ts scan-changes",
+      "check-views.ts check-fix",
+      "check-views.ts check-file",
+      "check-views.ts check-new",
+      "check-views.ts check-this-pull",
+      "check-views.ts check-toggle",
+      "check-views.ts check-pref",
       "sidebar.ts project-checks",
       "sidebar.ts project-checks"
     ],
     "events": [
+      "project-checks.ts document submit",
       "project-checks.ts document input",
-      "project-checks.ts on event",
-      "project-checks.ts on rp"
+      "project-checks.ts document change",
+      "project-checks.ts on event"
     ],
     "fields": [
-      "github.ts input id=\"review-filter\""
+      "check-views.ts select",
+      "check-views.ts input id=\"review-filter\"",
+      "check-views.ts form id=\"ck-form\"",
+      "check-views.ts input",
+      "check-views.ts textarea",
+      "check-views.ts button type=\"submit\"",
+      "check-views.ts select data-n=\"${i}\""
     ],
     "requests": [
+      "project-checks.ts GET /api/projects/{}/checks",
+      "project-checks.ts GET /api/projects/{}/worktrees",
+      "project-checks.ts GET /api/project-checks/guard",
+      "project-checks.ts GET /api/project-checks/repositories",
+      "project-checks.ts GET /api/projects/{}/github/reviews",
+      "project-checks.ts GET /api/projects/{}/rules",
       "project-checks.ts POST /api/projects/{}/checks",
-      "project-checks.ts GET /api/projects/{}/checks"
+      "project-checks.ts GET /api/projects/{}/github/reviews",
+      "project-checks.ts PATCH /api/projects/{}/checks",
+      "project-checks.ts POST /api/providers/detect-local",
+      "project-checks.ts POST /api/projects/{}/checks/fix",
+      "project-checks.ts POST /api/project-checks/guard"
     ],
     "endpoints": [
+      "GET /api/projects/{id}/github/reviews -> lib.rs:project_checks::inbox",
       "GET /api/projects/{id}/checks -> lib.rs:project_checks::list",
-      "POST /api/projects/{id}/checks -> lib.rs:project_checks::run"
+      "POST /api/projects/{id}/checks -> lib.rs:project_checks::run",
+      "PATCH /api/projects/{id}/checks -> lib.rs:project_checks::decide",
+      "GET /api/project-checks/repositories -> lib.rs:project_checks::repositories",
+      "POST /api/projects/{id}/checks/fix -> lib.rs:project_checks::fix::start",
+      "GET /api/projects/{id}/rules -> lib.rs:project_checks::rules",
+      "GET /api/project-checks/guard -> lib.rs:project_checks::guard::show",
+      "POST /api/project-checks/guard -> lib.rs:project_checks::guard::configure"
     ]
   },
   "attachments": {

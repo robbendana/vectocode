@@ -200,8 +200,8 @@ export function renderSidebar(): void {
       </button>
       <div class="sb-nav" aria-label="Workspace views">
         <div class="sb-checks">
-        <button class="sb-link" data-act="project-checks" data-check="review">${icon("branch",15)}<span>Code Review</span></button>
-        <button class="sb-link" data-act="project-checks" data-check="security">${icon("shield",15)}<span>Security</span></button>
+        <button class="sb-link ${state.view === 'review' ? "on" : ""}" data-act="project-checks" data-check="review">${icon("branch",15)}<span>Code Review</span></button>
+        <button class="sb-link ${state.view === 'security' ? "on" : ""}" data-act="project-checks" data-check="security">${icon("shield",15)}<span>Security</span></button>
         </div>
         <div class="sb-utilities">
         ${nav("schedules", "Schedules", "clock")}
@@ -220,7 +220,7 @@ export function renderSidebar(): void {
           <button type="button" class="sb-fold-btn" data-act="toggle-sb-quota" aria-expanded="${!quotaCollapsed}" title="${quotaCollapsed ? "Show plan usage bars" : "Collapse plan usage bars"}">
             ${icon("chev", 11, "sb-fold-chev")}<span>${win === "week" ? "Weekly left" : "5-hour left"}</span>
           </button>
-          <span class="quota-switch" role="group" aria-label="Usage window"><button type="button" class="quota-tab ${win === "week" ? "on" : ""}" data-act="quota-win" data-win="week" title="Show how much of your weekly allowance is left">Week</button><button type="button" class="quota-tab ${win === "5h" ? "on" : ""}" data-act="quota-win" data-win="5h" title="Show how much of your 5-hour allowance is left">5h</button></span>
+          <span class="quota-switch" role="group" aria-label="Usage window"><button type="button" class="quota-tab ${win === "week" ? "on" : ""}" data-act="quota-win" aria-pressed="${win === "week"}" data-win="week" title="Show how much of your weekly allowance is left">Week</button><button type="button" class="quota-tab ${win === "5h" ? "on" : ""}" data-act="quota-win" aria-pressed="${win === "5h"}" data-win="5h" title="Show how much of your 5-hour allowance is left">5h</button></span>
         </div>
         ${quotaRow(find("claude"), "Claude", win, "claude")}${quotaRow(find("antigravity"), "Antigravity", win, "antigravity")}${find("antigravity_claude") ? quotaRow(find("antigravity_claude"), "AGY Claude", win, "antigravity_claude") : ""}${quotaRow(find("codex"), "Codex", win, "codex")}
         ${paceSummary ? `<div class="quota-pace ell" title="${esc(paceSummary)}">${esc(paceSummary)}</div>` : ""}

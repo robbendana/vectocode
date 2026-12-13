@@ -1,5 +1,5 @@
 import {fileActions} from "./output-files";
-import { checksSection, initProjectChecks } from "./project-checks";
+import { initProjectChecks } from "./project-checks";
 import { esc, icon, $ } from "./dom";
 import { state, emit, on, persist, toast, activeProject, projectTriage, needsAttention, selectedWorktree, missingWorktree, type RpTab } from "./state";
 import { compactNow, connectorHtml, currentContext, initChatContext, memoryHtml, refreshChatContext } from "./chat-context";
@@ -548,7 +548,6 @@ function paneChanges(b: HTMLElement): void {
   const count = files.length;
   const label = count === 1 ? translated("1 changed file") : `${count} ${translated("changed files")}`;
   b.innerHTML = `<div class="rp-scroll chdiff" data-folder="${esc(key)}">
-    ${checksSection()}
     ${changesToolbar(count)}
     ${state.projectId ? `<div class="ch-row ch-count">
       <b>${diffError ? translated("Changes unavailable") : diff ? label : translated("Checking...")}</b><span class="sp"></span>

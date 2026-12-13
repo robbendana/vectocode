@@ -1,6 +1,19 @@
 # Desktop continuity queue
 
-**Pre-100 desktop scope** — Include [D01–D26 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate. For D21–D24 see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery). D25 applies the [Platinum UI checks](PLATINUM-UI.md#component-review) before shipping any new control. D26 covers the [conversation timeline](THREAD-DISPLAY.md#conversation-timeline). The scope ends there.
+**Pre-100 desktop scope** — Include [D01–D30 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate. For D21–D24 see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery). D25 applies the [Platinum UI checks](PLATINUM-UI.md#component-review) before shipping any new control. D26 covers the [conversation timeline](THREAD-DISPLAY.md#conversation-timeline). The reopened work ends at D30.
+
+## Reopened desktop milestone
+
+Use [the guide](DESKTOP-REVIEWS.md) and [dated results](DESKTOP-VERIFICATION.md). Preserve all five workstreams together.
+
+- **D14** Dedicated Code Review. Check local changes or a commit and inspect GitHub pull requests with comments and checks. Keep visual feedback separate.
+- **D15** Dedicated Security. Select a project, inspect coverage, triage findings and reopen history. Distinguish local evidence from optional model advice.
+- **D27** Live Voice. Check multiple projects without pausing work, route assignments to the intended threads, open a new project, switch idle modes and models, navigate and report confirmed results. Physical and signed-in checks remain separate.
+- **D28** VectoCheck. Keep the local verifier and optional built-in tool policy independent of model calls.
+- **D29** Flat selections throughout the workbench. Check both the selected element and its parent. Keep the smallest window usable.
+- **D30** Fix in chat from either workspace. Retain the draft. Reject stale, ambiguous, repeated and mismatched targets.
+
+Defer additional visual themes and VectoSpec integration. Neither belongs to this milestone.
 
 
 [Handoff](WORKBENCH-HANDOFF.md) · [Visual standard](PLATINUM-UI.md) · [Reference gallery](platinum/README.md)

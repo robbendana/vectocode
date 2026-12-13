@@ -1,0 +1,59 @@
+/* Mark location without adding a control inside a control. Keep hover and
+   keyboard focus independent of selection. Leave toggles and status colors intact. */
+#app .sidebar .sb-checks { gap:clamp(6px,1vw,14px); padding-inline:6px 0; }
+#app .sidebar .sb-checks .sb-link {
+  flex:0 0 auto; min-height:30px; height:auto; padding:5px 2px; gap:6px;
+  font-size:clamp(13px,calc(var(--workspace-size) - 1px),15px);
+}
+#app .sidebar .sb-checks .sb-link svg { width:15px; height:15px; }
+#app .sidebar :is(.sb-link.on,.sb-utilities [aria-expanded=true],.sb-row.active,.proj-child.active,.set-btn.on),
+#settings-layer .sr-btn.on, #app :is(.tree-row.on,.review-artifact.sel,.mi.sel,.cmdk-item.sel,.cmp-thread.on) {
+  position:relative; background:transparent; color:var(--text); box-shadow:none;
+}
+#app .sidebar :is(.sb-link.on,.sb-utilities [aria-expanded=true],.set-btn.on) > svg.i,
+#app .sidebar :is(.sb-row.active,.proj-child.active) .sb-pin,
+#settings-layer .sr-btn.on svg, #app .wb-btn.on {
+  color:var(--vc-accent-ink); background:transparent; stroke-width:1.9;
+}
+#app .sidebar :is(.sb-link.on,.sb-row.active .proj-stack,.proj-child.active .proj-stack,.set-btn.on),
+#settings-layer .sr-btn.on, #app .tree-row.on { font-weight:570; }
+#app .sidebar :is(.sb-row.active,.proj-child.active)::before,
+#app :is(.tree-row.on,.review-artifact.sel,.mi.sel,.cmdk-item.sel,.cmp-thread.on)::before,
+#settings-layer .sr-btn.on::before, #project-checks .ck-entry[aria-pressed=true]::before {
+  content:""; position:absolute; left:0; top:50%; transform:translateY(-50%);
+  height:1.05em; width:2px; border-radius:1px; background:var(--vc-accent-ink); pointer-events:none;
+}
+#app .sidebar .sb-checks .sb-link:hover { background:transparent; color:var(--vc-accent-ink); }
+#app :is(.brw-tab.current,.filter-bar button.on,.seg button.on,.vc-segments button[aria-pressed=true],
+  .chip-toggle.on:is([data-act=sch-freq],[data-act=loop-preset]),.plugin-manager .plugin-scopes button[aria-pressed=true]),
+#settings-layer .set-pane :is(.seg button.on,.chip-toggle.on[data-act=scope]),
+#settings-layer #sec-vault.set-pane .vp-vault-tabs button.on,
+#settings-layer #sec-connectors.set-pane .conn-filters button.on,
+#settings-layer .plugin-manager .plugin-scopes button[aria-pressed=true] {
+  background:transparent; color:var(--text); border-radius:0; border-color:transparent;
+  box-shadow:inset 0 -1.5px var(--vc-accent-ink);
+}
+#app .filter-bar button, #settings-layer .set-pane .filter-bar button { border-color:transparent; }
+#app .clip-segment button[aria-pressed], #settings-layer .set-pane .sv-providers button[aria-checked=true] {
+  color:var(--text); background:transparent; border-color:transparent; box-shadow:none;
+}
+#app .clip-segment button[aria-pressed=true] svg { color:var(--vc-accent-ink); }
+#app .seg, #settings-layer .set-pane .seg, #app .vc-segments,
+#settings-layer #sec-vault .vp-vault-tabs, #settings-layer #sec-voice .sv-providers,
+#app .plugin-manager .plugin-scopes, #settings-layer .plugin-manager .plugin-scopes {
+  box-shadow:none; background:transparent; border-color:transparent; border-radius:0;
+}
+#app .chip-toggle, #settings-layer .set-pane .chip-toggle {
+  border-color:transparent; border-radius:0; background:transparent; transform:none;
+}
+#app .chip-toggle[data-act=rule-chip-toggle].on { color:var(--vc-accent-ink); }
+#settings-layer .set-pane .chip-toggle.on:not([data-act=scope]) { color:var(--text); box-shadow:none; background:transparent; }
+#app :is(.message-tools,.reply-pop,.voice-controls,.voice-mini,.fleet-rows) button[aria-pressed=true],
+#review-board button[aria-pressed=true]:not([data-act=board-region]) {
+  background:transparent; color:var(--vc-accent-ink); box-shadow:none;
+}
+#app .sidebar .sb-utilities .sb-link.on, #app .sidebar .sb-utilities [aria-expanded=true] { background:transparent; }
+#app .sidebar .sb-utilities :is(.sb-link.on,[aria-expanded=true]) > svg { stroke-width:2.2; }
+@media (forced-colors:active) {
+  #app :is(.sb-row.active,.proj-child.active,.sb-link.on,.sr-btn.on,.tree-row.on,.brw-tab.current,.ck-entry[aria-pressed=true]) { text-decoration:underline; }
+}

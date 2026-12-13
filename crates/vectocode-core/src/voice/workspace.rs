@@ -1021,6 +1021,155 @@ impl VoiceEngine {
         if exists { Ok(()) } else { Err(stale()) }
     }
 
+    /// Return only the minimum data needed to coordinate work. Never export
+    /// code, paths, messages, approvals, tool arguments or instructions.
+    pub fn coordinator_status(
+        &self,
+        db: &Db,
+        sid: &str,
+        vault: &SecretVault,
+        args: &Value,
+    ) -> VoiceResult<Value> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.active || state.note_request.is_some() || state.session_id.as_deref() != Some(sid)
+        {
+            return Err(stale());
+        }
+        self.workspace_session(db, sid)?;
+        let home = session_request(db, sid, "")?.ok_or_else(stale)?;
+        let mask = vault.masker();
+        let label = |s: &str| mask.mask(s).chars().take(100).collect::<String>();
+        let filter = args["projectId"].as_str().filter(|s| !s.is_empty());
+        let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+        let mut entries = db
+            .with(|c| {
+                let mut q =
+                    c.prepare("SELECT id,name FROM projects WHERE archived=0 ORDER BY name,id")?;
+                let rows =
+                    q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            })?
+            .into_iter()
+            .filter(|(id, _)| filter.is_none_or(|f| f == id))
+            .map(|(id, name)| json!({"projectId":id,"project":label(&name)}))
+            .collect::<Vec<_>>();
+        for t in tasks(db)?
+            .into_iter()
+            .filter(|t| filter.is_none_or(|f| f == t.project_id))
+        {
+            let mut status = t.describe();
+            if t.runs
+                .iter()
+                .any(|r| !self.run_registry.owns_active(&r.id, r.owner.as_deref()))
+            {
+                status = "Run recorded but activity cannot be verified".into();
+            }
+            let (model, provider) = t
+                .runs
+                .first()
+                .map(|r| (&r.model, &r.provider))
+                .unwrap_or((&t.model, &t.provider));
+            entries.push(json!({"projectId":t.project_id,"project":label(&t.project),"threadId":t.id,"thread":label(&t.title),
+              "mode":match t.gear.as_str(){"VectoHive"=>"VectoFleet","Quick"=>"VectoSpark",_=>"VectoConduct"},"status":label(&status),"approvals":t.decisions,"model":label(model),"provider":label(provider)}));
+        }
+        let desk = self.workspace.lock().unwrap_or_else(|e| e.into_inner());
+        let pending = desk.current.as_ref().is_some_and(|p| p.valid(sid).is_ok());
+        let next = offset.saturating_add(40);
+        Ok(
+            json!({"homeProjectId":home.project_id,"homeThreadId":home.thread_id,"pendingReview":pending,
+         "checkedAt":now_ms(),"nextOffset":(next<entries.len()).then_some(next),"entries":entries.into_iter().skip(offset).take(40).collect::<Vec<_>>()}),
+        )
+    }
+
+    /// Model proposals and spoken commands share the same reviewed revision,
+    /// task ownership checks and approval path. No provider tool can apply it.
+    pub fn coordinator_plan(
+        &self,
+        db: &Db,
+        settings: &SettingsStore,
+        vault: &SecretVault,
+        sid: &str,
+        args: &Value,
+    ) -> VoiceResult<Value> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Assignment {
+            thread_id: String,
+            instruction: String,
+            action: Option<String>,
+            mode: Option<String>,
+            independent_review: Option<bool>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Batch {
+            steps: Vec<Assignment>,
+        }
+        let batch: Batch =
+            serde_json::from_value(args.clone()).map_err(|_| invalid("Invalid assignments."))?;
+        if !(1..=8).contains(&batch.steps.len()) {
+            return Err(invalid("Choose one to eight tasks."));
+        }
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.active || state.session_id.as_deref() != Some(sid) || state.note_request.is_some()
+        {
+            return Err(stale());
+        }
+        self.workspace_session(db, sid)?;
+        let mut desk = self.workspace.lock().unwrap_or_else(|e| e.into_inner());
+        let all = tasks(db)?;
+        let mask = vault.masker();
+        let mut steps = Vec::new();
+        for a in batch.steps {
+            let target = all.iter().find(|t| t.id == a.thread_id).ok_or_else(stale)?;
+            let action = a.action.unwrap_or_else(|| "direct".into());
+            let prompt = a.instruction.trim();
+            if !matches!(action.as_str(), "direct" | "resume" | "stop")
+                || prompt.is_empty()
+                || prompt.len() > 4000
+                || mask.mask(prompt) != prompt
+                || prompt.chars().any(|c| c.is_control() && c != '\n')
+            {
+                return Err(invalid(
+                    "Choose a supported action and a short instruction without secrets.",
+                ));
+            }
+            let requested_gear = match a.mode.as_deref() {
+                Some("VectoFleet") => Some("VectoHive".into()),
+                Some("VectoSpark") => Some("Quick".into()),
+                Some("VectoConduct") => Some("Orchestrator".into()),
+                None if action == "direct"
+                    && target.runs.is_empty()
+                    && target.gear == "VectoHive" =>
+                {
+                    Some("VectoHive".into())
+                }
+                None => None,
+                _ => return Err(invalid("Unknown mode.")),
+            };
+            let mut step = Step {
+                action,
+                requested_gear,
+                independent_review: a.independent_review.unwrap_or(false),
+                prompt: prompt.into(),
+                previous: None,
+                agent: None,
+                targets: vec![target.clone()],
+                status: String::new(),
+                run: None,
+                steer: None,
+                review: None,
+            };
+            step.prepare(self, db, settings)?;
+            steps.push(step);
+        }
+        let mut plan = Plan::new(sid, &new_id(), steps);
+        plan.review()?;
+        let result = plan_action(&plan, &mask);
+        desk.current = Some(plan);
+        Ok(result)
+    }
+
     pub(super) fn workspace_turn(
         &self,
         db: &Db,

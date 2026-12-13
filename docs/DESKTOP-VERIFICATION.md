@@ -1,7 +1,30 @@
 # Desktop verification record
 
-**Pre-100 desktop scope** — Include [D01–D26 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D30 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
+
+## Dedicated reviews and voice coordination · December 13, 2026 UTC
+
+The [desktop guide](DESKTOP-REVIEWS.md) covers D14–D15 and D27–D30. The prior skill checkpoint is `7f524be`. The source, tests and build evidence for this milestone are together on the backup branch. The Linux package is an unsigned development build. No phone changes, release or 100-improvement pass are included.
+
+### Results
+
+| Area | Evidence from disposable profiles |
+| --- | --- |
+| Review and Security | Checked local changes, a commit, project files and a selected folder. Exercised stored history across restart, separate working copies, scope rejection, decisions and a simulated second opinion. The inbox used synthetic pull requests, files, comments and checks. A second reviewer caught duplicate entries, repeated back navigation, date wrapping, an ambiguous count and a clipped action. The revised view shows one entry per request, one back route, a remainder count and the action in the smallest tile. |
+| Fix in chat | Two chats had the same title, project and checkout. Both kinds of report started a simulated run only in the originating thread. Tests refused another thread, stale content, dismissed items, invalid indices and repeat requests. The UI preserved a typed draft through both handoffs. These runs prove routing. They do not certify a model’s repair. |
+| VectoCheck | The pinned native validator evaluated a local project rule. The policy rehearsal exercised allow, ask and block. A fresh profile had the guard off. A server with no desktop confirmation could not grant access. No model was called for rule evaluation. |
+| Live Voice | The real server exchanged messages with three local WebSocket doubles for Gemini, OpenAI and xAI. The tests exercised all ten tool names, opted-in setup, same-title threads across three projects, pending decisions, rejection of duplicate and missing targets, routing and teardown. The first call applied a reviewed batch. Two simulated jobs launched and Fleet waited for team review. The other calls tested cancellation. Separate Rust checks covered folder choice, existing-folder refusal, thread creation, mode changes and expired calls. Browser tests covered stale navigation handles and returning to a draft. |
+| Voice and files | The older audio check looked for the speaker on the previous Realtime message format. The revised check requires the output voice, audio formats, duplex detection and opt-in behavior. An older recovery test expected all file drops to fail. It now verifies exact text from a supported drop, refusal of unsupported content and bare file names, and distinct native paths with identical names. Both corrected suites passed. |
+| Visual design | Impeccable source lint and 64 rendered checks returned no findings. The set covers 48 baseline states plus eight review states in each of the two Glacier variants. Tested selected elements and surrounding groups separately. Fixed the spare Vault selection fill and clarified the smallest Security heading. Verified 49 reference files, 139 source and asset checksums and two offline replays. No approved screenshots were replaced. |
+| Native tiling | XFCE placed two real applications in separate 735 × 886 halves. VectoCode maximized, restored, minimized, returned, tiled to 735 × 426 and resized to 480 × 360. A width equality missed the WebKit compact rule even when both reported widths were 735. A one-pixel tolerance restored one row. The stricter test rejected both old captures and passed all three native sizes. It measures the two leading icons against the Send control. |
+| Combined checks | 190 Rust tests, formatting and Clippy with warnings denied passed. Production UI build, TypeScript, workflow inventory and mutation checks passed. 95 main workflow cases and 55 focused desktop, menu, summary, attachment and reading cases passed. Additional local runs covered the five pack tests, narration, interruptions, document delivery, browser tabs, media, visual review, plugin and Fleet workflows, recovery, parity, the visual walkthrough and the local phase checks. |
+
+### Package and remaining acceptance
+
+`vectocode_0.1.0~dev1_amd64.deb` SHA-256 `10758df15236e3682484518ca468e4e020129b6de86d660c10639e7956954543`. The extracted server, desktop and UI files matched the compiled output. The standalone launch loaded its embedded UI, the packaged server passed recovery and coordination checks and the desktop quit cleanly. The Vite build still reports a bundle-size advisory. This is independent of Impeccable.
+
+Verify Windows Snap Layouts, installed CLI sign-ins, a real GitHub account with team access, physical audio and long provider calls separately. Listen for latency, gaps, interruptions and unexpected responses to side conversations. A local test double cannot check call quality or a provider’s current service behavior. Workspace coordination covers the [listed actions](DESKTOP-REVIEWS.md#one-live-conversation). It cannot operate arbitrary controls or make its own approval decisions.
 
 ## Conversation timeline · December 13, 2026 UTC
 
@@ -118,7 +141,7 @@ bash scripts/package-linux.sh
 export VECTOCODE_SERVER_BIN="$PWD/target/release/vectocode-server"
 export VECTOCODE_DESKTOP_BIN="$PWD/target/release/vectocode-desktop"
 python3 -B tests/platinum-references.py --source --capture private/replay
-for suite in ui-workflows desktop-menu desktop-additions desktop-continuity browser-tabs voice-packs recovery-browser workspace-summary plugin-workflow media-ui
+for suite in ui-workflows desktop-continuity browser-tabs voice-packs voice-coordinator recovery-browser plugin-workflow media-ui
 do
   python3 -B "tests/$suite.py" || exit 1
 done
@@ -127,9 +150,13 @@ do
   python3 -B "tests/$suite.py" "$VECTOCODE_SERVER_BIN" || exit 1
 done
 python3 -B tests/review-board.py --documents
-VECTOCODE_MENU_SHOTS=private/thread python3 -B tests/thread-content.py -v
-python3 -B tests/thread-links.py -v
-python3 -B tests/thread-reading.py -v
+python3 -B tests/attachment-delivery.py "$VECTOCODE_SERVER_BIN"
+mkdir -p private/rendered
+for suite in desktop-additions desktop-menu workspace-summary attachments thread-reading thread-links
+do
+  VECTOCODE_MENU_SHOTS="$PWD/private/rendered" VECTOCODE_LINT_SHOTS=1 python3 -B "tests/$suite.py" -v || exit 1
+done
+python3 -B tests/thread-content.py -v
 # Optional clipboard round trip in an isolated disposable display only
 # VECTOCODE_ISOLATED_CLIPBOARD=1 python3 -B tests/thread-content.py -v
 node --experimental-strip-types tests/narration.mjs
@@ -138,7 +165,7 @@ do
   node "tests/$suite.mjs" || exit 1
 done
 node tests/phase5-hardening-check.mjs --local-only
-EDGE_PATH=$(command -v chromium) SCREENSHOT_DIR="$PWD/private/visual" node tests/visual-check.mjs
+EDGE_PATH=$(command -v chromium) node tests/visual-check.mjs --out-dir "$PWD/private/visual"
 # Use the XFCE default shortcuts and theme with xvfb, dbus-run-session, xfwm4, xmessage, ImageMagick and xdotool.
 bash tests/linux-tiling.sh
 ```
@@ -146,7 +173,7 @@ bash tests/linux-tiling.sh
 ### Open acceptance
 
 - **Owner hardware and accounts** — Windows native Snap Layouts, close and quit behavior, installed CLI discovery and sign-in reuse, provider-specific connectors, real capacity and quotas, hearing each voice, microphone and speaker switching, latency on slower hardware, and individual computer action grants. Check that denied and expired requests do nothing. Native macOS menus also need a platform test.
-- **Coverage limits** — No project-wide security guarantee or hosted analysis. PR filtering only sees the repository list returned by GitHub. The connector exercise used local tool requests. Existing HTML, viewport and cookie options in other apps are design references. The browser adds no arbitrary local file access or cookie deletion. Live provider reviews, screen sharing and publish operations were not run.
+- **Coverage limits** — Local rule coverage is limited. No security guarantee or hosted model validation. PR filtering uses the pages returned by GitHub. The connector exercise used local tool requests. Existing HTML, viewport and cookie options in other apps are design references. The browser adds no arbitrary local file access or cookie deletion. Live provider reviews, screen sharing and publish operations were not run.
 - **Queue boundaries** — F06 extra Fleet controls and M03 helper routing remain proposals. F07 uses separate approved project assignments. Unsupported direct editing stays unavailable. Phone work and the 100-improvement pass are parked.
 
 ## Earlier development checkpoint · December 12, 2026

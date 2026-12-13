@@ -626,7 +626,16 @@ async function testLocalAndUpstreamVoicePcm(baseUrl, mockHttp, mockWs, secretApi
   assert.ok(!mockWs.receivedFrames.some(frame =>
     JSON.stringify(frame).includes(dispatches[0].clientAction.workspace.summary)),
     "A workspace briefing must not be forwarded to the upstream voice service");
-  assert.equal(mockWs.receivedFrames.find(f => f.type === "session.update")?.session.voice, "alloy");
+  // Realtime binds the voice to audio.output at session start. The changed
+  // preference is deferred to the next call, even if the socket connects later.
+  const setup = mockWs.receivedFrames.find(f => f.type === "session.update")?.session;
+  assert.equal(setup?.type, "realtime");
+  assert.deepEqual(setup.output_modalities, ["audio"]);
+  assert.equal(setup.audio.output.voice, "alloy");
+  assert.deepEqual(setup.audio.input.format, { type: "audio/pcm", rate: 24000 });
+  assert.deepEqual(setup.audio.output.format, setup.audio.input.format);
+  assert.equal(setup.audio.input.turn_detection.type, "server_vad");
+  assert.ok(!setup.tools?.length, "Workspace tools must remain opt-in");
   await apiJson(baseUrl, "POST", "/api/voice/session/stop", { sessionId: realtimeCall.json.state.sessionId });
   const nextCall = await apiJson(baseUrl, "POST", "/api/voice/session/start", { provider: "openai_realtime" });
   assert.equal(nextCall.status, 200, nextCall.text);

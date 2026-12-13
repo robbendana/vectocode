@@ -1,0 +1,25 @@
+module vectocode.desktop version "1.0.0"
+
+// Additional restrictions only. Allow always defers to VectoCode's own checks.
+type Verdict = Union { Allow, Ask, Block }
+fn decide(tool: String) -> Result[Verdict, String]
+  effects []
+{
+  match tool {
+    "browser_snapshot" => { return Ok(Allow) },
+    "browser_screenshot" => { return Ok(Allow) },
+    "browser_scroll" => { return Ok(Allow) },
+    "browser_stop" => { return Ok(Allow) },
+    "browser_start" => { return Ok(Ask) },
+    "browser_navigate" => { return Ok(Ask) },
+    "browser_type" => { return Ok(Ask) },
+    "browser_click" => { return Ok(Ask) },
+    "browser_press" => { return Ok(Ask) },
+    "computer_screenshot" => { return Ok(Ask) },
+    "computer_windows" => { return Ok(Ask) },
+    "computer_click" => { return Ok(Ask) },
+    "computer_type" => { return Ok(Ask) },
+    "computer_press" => { return Ok(Ask) },
+    _ => { return Ok(Block) }
+  }
+}

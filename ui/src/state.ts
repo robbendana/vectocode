@@ -5,7 +5,7 @@ import type {
 import type { SettingDef } from "./generated/parity";
 import { PARITY_SETTINGS } from "./generated/parity";
 
-export type View = "chat" | "settings" | "extensions" | "schedules";
+export type View = "chat" | "settings" | "extensions" | "schedules" | "security" | "review";
 export type RpTab = "work" | "files" | "changes" | "browser" | "context" | "outputs" | "voice";
 export type SbGroup = "Project" | "Repo" | "Environment" | "Status" | "None";
 export type SbSort = "Last updated" | "Last prompt" | "Manual";

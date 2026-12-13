@@ -33,3 +33,15 @@
 #center .thread-travel [role=slider]:focus-visible::after {
   outline:1px solid var(--vc-accent-ink); outline-offset:2px;
 }
+
+/* Leave the timeline and the scrollbar clear. The first and last lines are
+   fully opaque whenever the reader has reached that edge. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) {
+  .thread-stage:has(.thread-travel:not([hidden]) #thread-first[aria-disabled="false"])::before,
+  .thread-stage:has(.thread-travel:not([hidden]) #thread-latest[aria-disabled="false"])::after {
+    content:""; position:absolute; inset-inline:32px 12px; height:min(16px,8%); pointer-events:none;
+    z-index:1; background:linear-gradient(to bottom,var(--canvas),transparent);
+  }
+  .thread-stage::before { top:0; }
+  .thread-stage::after { bottom:0; transform:rotate(180deg); }
+}

@@ -1,89 +1,257 @@
+import { loadThreads, openThread, refreshMessages, registerRun } from "./data";
 import { acts } from "./actions";
-import { get, post, q } from "./api";
-import { $, $$, esc, icon } from "./dom";
-import { activeProject, missingWorktree, on, state } from "./state";
+import { get,post,patch,q } from "./api";
+import { $, $$, esc, lsSet } from "./dom";
+import { state, emit, on, toast } from "./state";
 import { loadDiff, showPanel } from "./panels";
-import { reviewInbox } from "./github";
+import { body, list, frame, current, projects, preferences } from "./check-views";
+import type { CheckState, Detail, Guard, Inbox, Kind, Report, Rule } from "./check-views";
+import type { Worktree, LocalEndpoint } from "./types";
 import "./project-checks.css";
 
-type Kind="security"|"review";
-type Finding={path:string;line:number;level:string;title:string;fix:string;staged:boolean};
-type Report={at:number;checked:number;lines:number;total:number;skipped:number;findings:Finding[]};
-type History={reports:Report[]};
-let mode:Kind|undefined;
-let request=0;
-let snapshot:{key:string;reports:Report[];busy:boolean;error?:string}|undefined;
-const scope=()=>JSON.stringify([state.projectId,state.worktree,mode]);
-const active=()=>state.rpTab==="changes" && mode;
-const valid=()=>!!state.projectId && !missingWorktree() && !state.demo;
-function refresh(){
-  const host=$("#project-checks");
-  if(host && active()) host.innerHTML=checksHtml();
+type History={reports:Report[];advice?:string};
+let view:CheckState|undefined;
+const shown=(s:CheckState)=>s===view&&state.view===s.kind&&!!$("#project-checks");
+const initial=(kind:Kind)=>kind==="security"?"Scans":"Pull requests";
+
+function rows(s:CheckState){
+  const el=$("#ck-list");
+  if(el&&shown(s))el.innerHTML=list(s);
 }
-async function load(scan:boolean) {
-  const pid=state.projectId,worktree=state.worktree,kind=mode;
-  if(!pid || !kind || !valid()) return;
-  const key=scope();
-  const id=++request;
-  const current=snapshot={key,reports:snapshot?.key===key?snapshot.reports:[],busy:true} as NonNullable<typeof snapshot>;
-  refresh();
-  try {
-    const response=scan ?
-      await post<History>(`/api/projects/${encodeURIComponent(pid)}/checks`,{kind,worktree}) :
-      await get<History>(`/api/projects/${encodeURIComponent(pid)}/checks${q({worktree,kind})}`);
-    if(!Array.isArray(response.reports)) throw new Error();
-    current.reports=response.reports;
-    if (scan && id===request && key===scope() && active()) await loadDiff();
-  } catch {current.error="Check unavailable. Verify the active working copy and retry.";}
-  current.busy=false;
-  if(id===request && key===scope()) refresh();
+function show(s:CheckState,focus=false){
+  const el=$("#ck-body");
+  if(!el||!shown(s))return;
+  rows(s);
+  el.innerHTML=`${body(s)}<div role="status">${s.busy?"":esc(s.message)}</div>`;
+  const root=$("#project-checks")!;
+  root.classList.toggle("ck-show",!!s.standalone);
+  if(focus){
+    el.parentElement!.scrollTop=0;
+    el.tabIndex=-1;el.focus({preventScroll:true});
+  }
 }
-function reportHtml(r:Report,index:number) {
-  return `<details ${index===0?"open":""} class="check-report">
-    <summary>${esc(new Date(r.at).toLocaleString())} · ${r.total} to review</summary>
-    <p>${r.checked} files · ${r.lines} added lines · ${r.skipped} skipped</p>
-    ${r.findings.map(f=>`<div class="check-result"><strong>${esc(f.level)} · ${esc(f.title)}</strong>
-      <button data-act="check-file" data-staged="${f.staged}" data-gutter="${f.line}" data-path="${esc(f.path)}">${esc(f.path)} · line ${f.line}${f.staged?" · staged":""}</button>
-      <p>${esc(f.fix)}</p></div>`).join("")}
-    ${!r.lines?"No added text to check.":!r.total?"No patterns matched in these lines.":r.total>r.findings.length?"Showing the first 100 findings.":""}
-  </details>`;
+function draw(s:CheckState){
+  if(!shown(s))return;
+  $("#project-checks")!.innerHTML=frame(s);
+  show(s);
 }
-function checksHtml(){
-  const security=mode==="security", data=snapshot?.key===scope()?snapshot:null;
-  return `<div class="check-switch">${(["review","security"] as const).map(kind=>`<button data-act="project-checks" data-check="${kind}" aria-pressed="${kind===mode}">${icon(kind==="review"?"branch":"shield",15)}${kind==="review"?"Code Review":"Security"}</button>`).join("")}</div>
-    <h3>${esc(activeProject()?.name || "Choose a project")} · ${esc(state.worktree)}</h3>
-    <p>${security?"Check for private key markers, disabled certificate verification, network bindings and broad workflow permissions.":"Check for merge markers, filtered tests, forgotten debugging and unfinished paths. Select a line in the diff to leave feedback."}</p>
-    <p>Local checks cover added lines in tracked text changes only. Findings need human review. Rerun after edits.</p>
-    <button class="btn-sec btn-sm" data-act="scan-changes" ${!valid() || data?.busy?"disabled":""}>${data?.busy?"Checking…":security?"Scan changes":"Check changes"}</button>
-    <div role="status">${!valid()?"Choose a working copy in the running engine.":data?.error || ""}</div>
-    ${data?.reports.length?`<h3>Recent checks</h3>${data.reports.map(reportHtml).join("")}`:""}
-    ${security?"":reviewInbox()}`;
+function select(s:CheckState,pane:string,n=-1,f=-1){
+  s.pending=undefined;s.pane=pane;s.selected=n;s.finding=f;s.standalone=true;s.message="";
+  if(pane!=="pull"&&pane!=="new")s.pull=undefined;
+  show(s,true);
 }
-export const checksSection=()=>active()?`<section id="project-checks">${checksHtml()}</section>`:"";
+
+function open(kind:Kind,pid:string,wt:string,tab=initial(kind)){
+  const s:CheckState={kind,pid,wt,tab,query:"",filter:"All findings",pane:tab==="Rules"?"rules":"new",selected:-1,finding:-1,
+    reports:[],repositories:[],copies:pid===state.projectId?state.worktrees:[],models:[],area:kind==="security"?"tree":"changes",
+    section:"Overview",message:"",loading:true,busy:false,historyError:false,inboxError:false};
+  view=s;
+  draw(s);
+  if(!current(s)||state.demo)return;
+  void get<History>(`/api/projects/${encodeURIComponent(s.pid)}/checks${q({kind,worktree:wt})}`).then(data=>{
+    if(!s.busy&&s.loading)s.reports=data.reports||[];
+  }).catch(()=>{s.historyError=true;}).finally(()=>{s.loading=false;rows(s);});
+  if(pid!==state.projectId)void get<{worktrees:Worktree[]}>(`/api/projects/${encodeURIComponent(s.pid)}/worktrees`).then(data=>{
+    s.copies=data.worktrees||[];
+    if(shown(s)&&s.pane==="new"){
+      const control=$<HTMLSelectElement>('[name="copy"]',$("#ck-form")!);
+      for(const w of s.copies)if(control&&!w.isMain&&w.name!==wt)control.add(new Option(w.branch||w.name,w.name));
+    }
+  }).catch(()=>{});
+  if(kind==="security"){
+    void get<Guard>("/api/project-checks/guard").then(g=>{s.guard=g;rows(s);if(s.pane==="guard")show(s);}).catch(()=>{});
+    void get<{repositories:CheckState["repositories"]}>("/api/project-checks/repositories").then(r=>{s.repositories=r.repositories||[];rows(s);}).catch(()=>{});
+  }else{
+    void get<Inbox>(`/api/projects/${encodeURIComponent(s.pid)}/github/reviews${q({worktree:wt})}`).then(data=>{
+      if(!Array.isArray(data.pulls))throw Error();
+      s.inbox=data;
+    }).catch(()=>{s.inboxError=true;}).finally(()=>rows(s));
+    void get<{rules:Rule[]}>(`/api/projects/${encodeURIComponent(s.pid)}/rules${q({worktree:wt})}`).then(r=>{s.rules=r.rules;rows(s);}).catch(()=>{});
+  }
+}
+
+export function renderProjectChecks(kind:Kind){
+  const pid=state.projectId||projects()[0]?.id||"";
+  if(view?.kind===kind&&view.busy){draw(view);return;}
+  open(kind,pid,pid===state.projectId?state.worktree:"main");
+}
+
+async function run(s:CheckState,form?:HTMLFormElement){
+  if(!shown(s)||!current(s)||s.busy||state.demo)return;
+  const data=form?new FormData(form):null;
+  const request:Record<string,unknown>={kind:s.kind,worktree:s.wt};
+  const origin=state.threads.find(t=>t.id===state.threadId&&!t.archived&&t.projectId===s.pid&&(t.worktree||"main")===s.wt);
+  if(origin)request.threadId=origin.id;
+  if(data){
+    request.area=s.area==="folder"?"tree":s.area;
+    if(s.area==="folder"||s.area==="commit"){
+      const path=String(data.get("scope")||"").trim();
+      if(!path){toast("Choose a folder or commit.",true);return;}
+      request[s.area]=path;
+    }
+    if(s.area==="pull"){
+      if(!s.pull||!s.inbox?.repo){toast("Choose a pull request first.",true);return;}
+      const {number,head,baseSha}=s.pull.pull;
+      Object.assign(request,{number,head,base:baseSha,repo:s.inbox.repo});
+    }
+    if(data.get("depth")==="deep")request.deep=true;
+    if(data.get("reviewer")){
+      request.reviewer=JSON.parse(String(data.get("reviewer")));
+      request.effort=data.get("effort");
+      request.context=data.get("context");
+    }
+  }
+  s.busy=true;s.loading=false;s.standalone=true;
+  s.message=request.reviewer?"Preparing evidence for the chosen model.":"Local checks only. No model tokens used.";
+  show(s,true);
+  try{
+    const result=await post<History>(`/api/projects/${encodeURIComponent(s.pid)}/checks`,request);
+    if(!result?.reports?.length)throw Error();
+    s.reports=result.reports;s.advice=result.advice;s.adviceId=s.reports[0].id;
+    s.pane="report";s.selected=0;s.finding=-1;s.tab=s.kind==="security"?"Scans":"History";s.query="";s.message="";
+    s.repositories=s.repositories.filter(r=>r.project!==s.pid||r.worktree!==s.wt);
+    const r=s.reports[0];
+    s.repositories.unshift({project:s.pid,worktree:s.wt,at:r.at,open:r.findings.length,total:r.total});
+  }catch{
+    s.message="Couldn’t finish this check. Verify the folder, working copy or revision and try again.";
+  }finally{s.busy=false;draw(s);}
+}
+
+async function request(s:CheckState,n:number){
+  const repo=s.inbox?.repo;
+  if(!repo||!Number.isSafeInteger(n)||n<1)return;
+  s.pull=undefined;s.section="Overview";select(s,"pull");s.pending=n;
+  try{
+    const head=s.inbox?.pulls.find(p=>p.number===n)?.head;
+    const d=await get<Detail>(`/api/projects/${encodeURIComponent(s.pid)}/github/reviews${q({worktree:s.wt,repo,number:n,head})}`);
+    if(!shown(s)||s.pending!==n)return;
+    if(d.pull?.number!==n||(head&&d.pull.head!==head))throw Error();
+    s.pull=d;
+  }catch{
+    if(s.pending!==n)return;
+    s.pane="new";s.message="This request changed or is unavailable. Refresh and try again.";
+  }
+  show(s,true);
+}
+
+async function jump(s:CheckState,i:number){
+  const f=s.reports[s.selected]?.findings[i];
+  if(!f||s.pid!==state.projectId||s.wt!==state.worktree)return;
+  showPanel("changes");await loadDiff();
+  if(state.projectId!==s.pid||state.worktree!==s.wt||state.rpTab!=="changes"||state.view!=="chat")return;
+  const file=$$<HTMLDetailsElement>(".diff-file").find(el=>el.dataset.file===f.path);
+  const hit=file&&$$(".dl.add",file).find(el=>el.dataset.gutter===String(f.line)&&el.closest<HTMLElement>(".hunk")?.dataset.staged===String(f.staged));
+  if(!file||!hit){toast("This line is no longer in the current changes.",true);return;}
+  file.open=true;hit.tabIndex=-1;hit.focus({preventScroll:true});hit.scrollIntoView({block:"center",inline:"nearest"});
+}
+
+async function change(s:CheckState,input:HTMLSelectElement){
+ if(s.busy)return;
+ const value=input.value;
+ switch(input.name){
+  case "filter":s.filter=value;rows(s);break;
+  case "project":open(s.kind,value,"main");break;
+  case "copy":open(s.kind,s.pid,value);break;
+  case "area":s.area=value;show(s);$("#ck-form [name=area]")?.focus();break;
+  case "reviewer":$("#ck-model")!.hidden=!value;break;
+  case "decision":{
+   const r=s.reports[s.selected],i=Number(input.dataset.n);
+   const f=r?.findings[i];if(!f||!r.id)return;
+   input.disabled=true;
+   try{
+    await patch(`/api/projects/${encodeURIComponent(s.pid)}/checks`,{kind:s.kind,worktree:s.wt,report:r.id,index:i,status:value});
+    f.status=value;
+    const repo=s.repositories.find(a=>a.project===s.pid&&a.worktree===s.wt&&a.at===r.at);
+    if(repo)repo.open=r.findings.filter(item=>!item.status||item.status==="open").length;
+    if(s.reports[s.selected]===r){show(s);$(`[name=decision][data-n="${i}"]`)?.focus();}
+   }catch{toast("Couldn’t save the decision.",true);input.value=f.status||"open";input.disabled=false;}
+   break;
+  }
+ }
+}
 export function initProjectChecks(){
   acts["project-checks"]=b=>{
-    mode=b.dataset.check==="security"?"security":"review";
-    showPanel("changes");
-    void load(false);
+    state.view=b.dataset.check==="security"?"security":"review";
+    document.body.classList.remove("m-sb","m-rp");emit("nav");
   };
-  acts["scan-changes"]=()=>{if(active()&&!snapshot?.busy) void load(true);};
-  acts["check-file"]=b=>{
-    const file=$$(".diff-file").find(el=>el.dataset.file===b.dataset.path) as HTMLDetailsElement|undefined;
-    if (!file) {b.textContent="File no longer in current changes"; return;}
-    const line=Array.from(file.querySelectorAll<HTMLElement>(".dl.add")).find(row=>
-      row.dataset.gutter===b.dataset.gutter &&
-      row.closest<HTMLElement>(".hunk")?.dataset.staged===b.dataset.staged);
-    file.open=true;
-    const target=line ?? file.querySelector("summary");
-    if(line) line.tabIndex=-1;
-    target?.focus({preventScroll:true});
-    target?.scrollIntoView({block:"center",inline:"nearest"});
-  };
-  document.addEventListener("input",event=>{
-    const input=event.target as HTMLInputElement;
-    if(input.id!=="review-filter")return;
-    for(const row of $$(".review-pr")) row.hidden=!row.dataset.key?.includes(input.value.toLowerCase().trim());
+  const act=(fn:(s:CheckState,b:HTMLElement)=>void)=>(b:HTMLElement)=>{if(view&&shown(view)&&!view.busy)fn(view,b);};
+  acts["check-models"]=act(async(s,b)=>{
+    b.setAttribute("disabled","");
+    try {
+      const data=await post<{endpoints:LocalEndpoint[]}>("/api/providers/detect-local");
+      if(!shown(s)||!b.isConnected)return;
+      const menu=$<HTMLSelectElement>("#ck-form [name=reviewer]")!;
+      const found=Array.from(new Set(data.endpoints.filter(e=>e.reachable).flatMap(e=>e.models)));
+      for(const model of found)if(!s.models.includes(model)){
+        menu.add(new Option(model+" · Local",JSON.stringify({provider:"local",model})));s.models.push(model);
+      }
+      if(found.length){b.textContent="Local models available";menu.focus();}
+      else toast("No local models found.");
+    }catch{toast("Couldn’t check local models.",true);}
+    finally{b.removeAttribute("disabled");}
   });
-  for(const event of ["project-reset","worktree-reset"])on(event,()=>{snapshot=undefined;mode=undefined;++request;});
-  on("rp",()=>{if(state.rpTab!=="changes")mode=undefined;});
+  acts["check-fix"]=act(async(s,b)=>{
+    const r=s.reports[s.selected],threadId=r?.origin?.threadId,index=Number(b.dataset.n);
+    if(!r?.id||!threadId||r.fixRequested||!r.seal||state.demo)return;
+    s.busy=true;b.setAttribute("disabled","");
+    try{
+      const result=await post(`/api/projects/${encodeURIComponent(s.pid)}/checks/fix`,{report:r.id,kind:s.kind,worktree:s.wt,threadId,...(index>=0?{index}:{})});
+      if(!result?.run?.id||result.run.threadId!==threadId)throw Error("Check the original chat before trying again.");
+      r.fixRequested=true;
+      await loadThreads();
+      if(!shown(s))return;
+      if(state.threadId!==threadId)await openThread(threadId);
+      else{state.view="chat";emit("nav");}
+      if(state.threadId===threadId){registerRun(result.run);await refreshMessages();}
+    }catch(error){toast((error as Error).message,true);}
+    finally{s.busy=false;b.removeAttribute("disabled");}
+  });
+  acts["check-new"]=act(s=>{s.area=s.kind==="security"?"tree":"changes";s.pull=undefined;select(s,"new");});
+  acts["check-index"]=act(s=>{s.standalone=false;$("#project-checks")?.classList.remove("ck-show");$("#review-filter")?.focus();});
+  acts["check-tab"]=act((s,b)=>{
+    s.tab=b.dataset.key!;s.query="";s.standalone=false;s.filter="All findings";s.pending=undefined;
+    if(s.pane==="pull"||s.pane==="preferences"||s.pane==="rules"){
+      s.pane="new";s.area=s.kind==="security"?"tree":"changes";s.pull=undefined;
+    }
+    if(s.tab==="Rules"){s.pane="rules";s.selected=-1;}
+    draw(s);$('.ck-index [aria-pressed="true"]')?.focus();
+  });
+  acts["check-reload"]=act(s=>open(s.kind,s.pid,s.wt,s.tab));
+  acts["check-project"]=act((s,b)=>open(s.kind,b.dataset.pid!,b.dataset.wt!));
+  acts["check-options"]=act(s=>select(s,"preferences"));
+  acts["check-pref"]=act((s,b)=>{
+    const key=b.dataset.key!,prefs=preferences();
+    if(key==="Compact"||key==="Detailed")prefs.compact=key==="Compact";
+    else prefs.shown=prefs.shown.includes(key)?prefs.shown.filter(v=>v!==key):[...prefs.shown,key];
+    if(!prefs.shown.length)return;
+    lsSet("vc.review.groups",prefs);show(s);$$("[data-act=check-pref]").find(el=>el.dataset.key===key)?.focus();
+  });
+  acts["check-report"]=act((s,b)=>select(s,"report",Number(b.dataset.n),Number(b.dataset.f??-1)));
+  acts["check-rule"]=act((s,b)=>select(s,"rules",Number(b.dataset.n)));
+  acts["check-guard"]=act(s=>select(s,"guard"));
+  acts["check-toggle"]=act(async(s,b)=>{
+    if(!s.guard?.desktop)return;
+    b.setAttribute("disabled","");
+    try{s.guard=await post<Guard>("/api/project-checks/guard",{enabled:!s.guard.enabled});}
+    catch{toast("The policy was not changed.",true);}
+    if(s.pane==="guard")show(s);
+  });
+  acts["check-pull"]=act((s,b)=>void request(s,Number(b.dataset.n)));
+  acts["check-section"]=act((s,b)=>{s.section=b.dataset.key!;show(s);$('.ck-detail [aria-pressed="true"]')?.focus();});
+  acts["check-this-pull"]=act(s=>{s.area="pull";select(s,"new");});
+  acts["scan-changes"]=act(s=>void run(s));
+  acts["check-file"]=act((s,b)=>void jump(s,Number(b.dataset.n)));
+  document.addEventListener("submit",e=>{
+    const form=e.target as HTMLFormElement;
+    if(form.id==="ck-form"&&view){e.preventDefault();void run(view,form);}
+  });
+  document.addEventListener("input",e=>{
+    const input=e.target as HTMLInputElement;
+    if(input.id==="review-filter"&&view){view.query=input.value;rows(view);}
+  });
+  document.addEventListener("change",e=>{
+    const el=e.target;
+    if(view&&el instanceof HTMLSelectElement&&el.closest("#project-checks"))void change(view,el);
+  });
+  for(const event of ["project-reset","worktree-reset"])on(event,()=>{view=undefined;});
 }

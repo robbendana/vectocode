@@ -9,6 +9,7 @@ mod reply;
 mod review_board;
 mod schedule_sessions;
 mod verification;
+mod voice_coordinator;
 mod voice_packs;
 
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
@@ -410,8 +411,27 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/projects/{id}/files", get(list_project_files))
         .route("/api/projects/{id}/file-content", get(read_project_file))
         .route(
+            "/api/projects/{id}/github/reviews",
+            get(project_checks::inbox),
+        )
+        .route(
             "/api/projects/{id}/checks",
-            get(project_checks::list).post(project_checks::run),
+            get(project_checks::list)
+                .post(project_checks::run)
+                .patch(project_checks::decide),
+        )
+        .route(
+            "/api/project-checks/repositories",
+            get(project_checks::repositories),
+        )
+        .route(
+            "/api/projects/{id}/checks/fix",
+            post(project_checks::fix::start),
+        )
+        .route("/api/projects/{id}/rules", get(project_checks::rules))
+        .route(
+            "/api/project-checks/guard",
+            get(project_checks::guard::show).post(project_checks::guard::configure),
         )
         .route("/api/projects/{id}/diff", get(project_diff))
         .route(
@@ -2030,11 +2050,21 @@ async fn preview_thread_route(
 async fn start_streaming_thread_run(
     state: Arc<AppState>,
     id: String,
-    mut req: PostRunReq,
+    req: PostRunReq,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let Some(thread) = load_thread_json(&state.db, &id)? else {
         return Err(ApiError::not_found("thread_not_found", "Thread not found."));
     };
+    run_in_thread(state, id, thread, req).await
+}
+
+// Review handoffs pass the exact thread snapshot checked against the saved report.
+async fn run_in_thread(
+    state: Arc<AppState>,
+    id: String,
+    thread: Value,
+    mut req: PostRunReq,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     if !req.documents.is_empty()
         && (req.handoff.is_some() || req.media_frames.is_some() || req.media_approval.is_some())
     {
@@ -4240,6 +4270,19 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
             None
         };
 
+    let desktop = voice_coordinator::Desktop::default();
+    let (tool_tx, tool_rx) = tokio::sync::mpsc::channel(8);
+    let coordinator = cfg_now.workspace_coordinator;
+    let tool_task = upstream.clone().filter(|_| coordinator).map(|bridge| {
+        tokio::spawn(voice_coordinator::serve(
+            state.clone(),
+            session.clone(),
+            bridge,
+            direct_tx.clone(),
+            desktop.clone(),
+            tool_rx,
+        ))
+    });
     let state_up = state.clone();
     let upstream_session = session.clone();
     let direct_up_tx = direct_tx.clone();
@@ -4249,15 +4292,24 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
                 break;
             }
             match ev {
+                UpstreamVoiceOut::Tools(calls) => {
+                    if coordinator && tool_tx.try_send(calls).is_err() {
+                        let _=direct_up_tx.send(WsMessage::Text(json!({"type":"voice.error","message":"Too many workspace requests. Check progress before retrying."}).to_string().into())).await;
+                    }
+                }
                 UpstreamVoiceOut::AudioPcm(pcm) => {
                     let _ = direct_up_tx.send(WsMessage::Binary(pcm.into())).await;
                 }
                 UpstreamVoiceOut::Transcript(text) => {
-                    let action = vectocode_core::voice::realtime_request(
-                        &state_up.db,
-                        &upstream_session,
-                        &text,
-                    );
+                    let action = if coordinator {
+                        Ok(None)
+                    } else {
+                        vectocode_core::voice::realtime_request(
+                            &state_up.db,
+                            &upstream_session,
+                            &text,
+                        )
+                    };
                     let mut payload = match action {
                         Ok(Some(req)) => match state_up
                             .voice
@@ -4439,6 +4491,9 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
                             tts_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                             // A provider can deliver a delayed transcript after interruption.
                             // End the old bridge and create a fresh one only on reconnection.
+                            if let Some(handle) = &tool_task {
+                                handle.abort();
+                            }
                             up_forward_task.abort();
                             if let Some(up) = upstream.take() {
                                 up.close().await;
@@ -4449,6 +4504,11 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
                             .to_string().into())).await;
                     }
                     _ if !state.voice.accepts_audio(&session) => continue,
+                    Some("workspace_result") if coordinator && v["sessionId"] == session => {
+                        if let Some(id) = v["requestId"].as_str() {
+                            desktop.deliver(id, v["result"].clone());
+                        }
+                    }
                     Some("ping") => {
                         let _ = direct_tx
                             .send(WsMessage::Text(
@@ -4695,6 +4755,9 @@ async fn handle_voice_ws(socket: WebSocket, state: Arc<AppState>) {
     tts_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if let Some(up) = upstream {
         up.close().await;
+    }
+    if let Some(handle) = tool_task {
+        handle.abort();
     }
     up_forward_task.abort();
     send_task.abort();
@@ -6209,6 +6272,12 @@ async fn post_mcp_builtin(
         let policy = state.settings.resolve(None, None);
         if policy.effective["shieldMode"] == "Plan" {
             return denied("Plan mode blocks interactive tools.");
+        }
+        if !project_checks::guard::permits(&state, &name, &req["params"]["arguments"]).await
+            || !registered()
+            || state.settings.resolve(None, None).effective["shieldMode"] == "Plan"
+        {
+            return denied("VectoCheck or your current permissions prevented this action.");
         }
         if computer {
             let Some(prompt) = state.computer_consent.get() else {

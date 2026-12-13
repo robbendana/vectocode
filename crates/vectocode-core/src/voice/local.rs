@@ -136,6 +136,7 @@ impl PersistedVoiceConfig {
                 _ => self.local_speaker(),
             }
             .into();
+            self.workspace_coordinator = false;
             self.provider = provider;
         }
     }
@@ -259,6 +260,7 @@ impl PersistedVoiceConfig {
             enabled: self.enabled,
             provider: self.provider,
             duplex: self.duplex,
+            workspace_coordinator: self.workspace_coordinator,
             speaker: self.speaker,
             speed: self.speed,
             local_whisper_url: self.local_whisper_url,

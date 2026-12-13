@@ -18,6 +18,28 @@ class Additions(Menu):
         self.page.set_default_timeout(18000)
         expect.set_options(timeout=18000)
 
+    def lint_selection(self):
+        self.page.mouse.move(1,1)
+        self.page.wait_for_timeout(160)
+        self.assertEqual([],self.page.evaluate(Path(__file__).with_name("selection-lint.js").read_text()))
+
+    def test_selected_period_and_settings_have_one_indicator(self):
+        p=self.page
+        self.settings_fixture({"/api/voice/status":dict(config=dict(
+            provider="openai_realtime",enabled=True,duplex=True,speaker="coral",speed=1,
+            keychainConfigured={"openai_realtime": True}),state=dict(active=False))})
+        for value in ("5h","week"):
+            self.action("quota-win",f'[data-win="{value}"]').click()
+            expect(p.locator('.quota-tab[aria-pressed=true]')).to_have_attribute("data-win",value)
+            self.lint_selection()
+        self.settings_open("general")
+        self.lint_selection()
+        for key,selector in [("vault",".vp-vault-tabs"),("voice",".sv-providers")]:
+            self.action("sec-jump",f'[data-sec="{key}"]').click()
+            expect(p.locator(selector)).to_be_visible()
+            self.lint_selection()
+        self.capture("voice-preferences")
+
     def test_tab_strip_snap_and_unsent_address(self):
         p=self.page
         p.add_init_script('window.__TAURI_INTERNALS__={invoke:async()=>null}')
@@ -40,6 +62,7 @@ class Additions(Menu):
         self.action("brw-new-tab").click()
         expect(p.locator(".brw-tab")).to_have_count(2)
         expect(url).to_have_value("")
+        self.lint_selection()
         self.capture("tabs")
         self.action("brw-select-tab",'[data-tab-id="a"]').click()
         expect(url).to_have_value("http://localhost:3100/draft")
@@ -90,7 +113,7 @@ class Additions(Menu):
     def test_review_and_scan_scope(self):
         def scan(route):
             if route.request.method=="GET":return route.fulfill(json={"reports":[]})
-            self.assertEqual(route.request.post_data_json,dict(kind="security",worktree="recovery"))
+            self.assertEqual(route.request.post_data_json,dict(kind="security",worktree="recovery",threadId="recover"))
             route.fulfill(json=dict(reports=[dict(at=1780000000000,checked=2,lines=80,total=1,skipped=1,
                 findings=[dict(path="ui/src/data.ts",line=8,level="Review",title="All-interface binding",
                 fix="Check intended exposure.",staged=False)])]))
@@ -106,6 +129,113 @@ class Additions(Menu):
         self.capture("security")
         self.action("check-file").click()
         expect(self.page.locator('.dl.add[data-gutter="8"]')).to_be_focused()
+
+    def test_review_workspace(self):
+        self.review_workspace()
+
+    def test_review_glacier_dark(self):
+        self.review_workspace("dark")
+
+    def test_review_glacier_light(self):
+        self.review_workspace("light")
+
+    def review_workspace(self, theme=None):
+        p=self.page
+        if theme:
+            p.add_init_script("""localStorage.setItem('vc.appearance.v1',JSON.stringify({
+              mode:'MODE', dark:{background:'#0B0C0E',foreground:'#EEF2F6',accent:'#539CFD'},
+              light:{background:'#F7F9FB',foreground:'#181B21',accent:'#539CFD'},
+              font:'Inter',size:14,contrast:'default',steps:'default',reduced:true,seasonal:false
+            }))""".replace("MODE",theme))
+
+        def capture(name):
+            self.capture(f"{theme}-{name}" if theme else name)
+
+        p.add_init_script("window.__TAURI_INTERNALS__={invoke:async()=>null}")
+        p.set_viewport_size(dict(width=1440,height=900))
+        pr=dict(number=21,title="Keep drafts when a call reconnects",author="Riley",updated="2026-12-10T13:25:00Z",branch="fix/drafts",base="main",draft=False,head="a"*40,baseSha="b"*40,requested=False,team=False)
+        def inbox(route):
+            if "number=" in route.request.url:
+                return route.fulfill(json=dict(pull=pr,body="Restore the last saved draft when the connection returns.",total=1,
+                  files=[dict(path="ui/src/drafts.ts",added=2,removed=1,patch="@@ -1 +1,2 @@\n+restoreDraft();")],
+                  notes=[dict(author="Sam",body="Please check empty drafts too.",path="")],checks=[dict(name="Desktop",state="success")]))
+            route.fulfill(json=dict(connected=True,repo="sample/desktop",login="Riley",pulls=[pr,dict(pr,title="Recover queued edits after a restart",author="Sam",number=23,requested=True)]))
+        report=dict(id="rep",at=1797000000000,checked=12,lines=188,total=1,skipped=2,area="tree",seal="test",
+           origin=dict(threadId="recover",model="gpt-5",gear="Quick"),findings=[dict(path="src/preview.ts",line=26,level="High",title="Preview available outside this computer",
+             fix="Limit the preview to this computer unless the team needs to share it.",staged=False)])
+        fixes=[]
+        def fix(route):
+            fixes.append(route.request.post_data_json)
+            route.fulfill(status=202,json=dict(run=dict(threadId="recover",id="fix",status="completed")))
+        def history(route):
+            if route.request.method=="POST":
+                data=route.request.post_data_json
+                self.assertEqual("recover",data["threadId"])
+                self.assertEqual("tree",data["area"])
+            review=dict(report,id="review",area="changes",findings=[dict(report["findings"][0],
+                        level="Review",title="A test is disabled",fix="Restore this test before merging.",path="tests/recovery.py")])
+            route.fulfill(json=dict(reports=[report] if "review" not in route.request.url else [review]))
+        self.start({"/api/projects/one/github/reviews":inbox,"/api/projects/one/checks":history,
+                    "/api/projects/one/checks/fix":fix,
+                    "/api/projects/one/rules":{"rules":[]},
+                    "/api/project-checks/repositories":{"repositories":[]},
+                    "/api/project-checks/guard":dict(enabled=False,desktop=True,preview=["allow","ask","block"],log=[]),
+                    "/api/providers/detect-local":{"endpoints":[dict(reachable=True,models=["small"])]}})
+        self.prompt.fill("Keep this draft.")
+        self.action("project-checks",'[data-check="review"]').first.click()
+        self.action("check-pull",'[data-n="21"]').first.click()
+        expect(p.locator("#ck-body")).to_contain_text("last saved draft")
+        expect(self.action("check-pull",'[data-n="21"]')).to_have_count(1)
+        expect(p.locator("#project-checks [data-view=chat]:visible")).to_have_count(1)
+        # Already grouped requests must not count again in the remainder.
+        expect(p.locator(".ck-group summary").filter(has_text="Other open requests")).to_have_text("Other open requests 0")
+        self.lint_selection()
+        capture("review-inbox")
+        self.action("check-section",'[data-key="Comments"]').click()
+        expect(p.locator("#ck-body")).to_contain_text("empty drafts")
+        self.action("check-section",'[data-key="Files"]').click()
+        expect(p.locator("#ck-body")).to_contain_text("drafts.ts")
+        self.action("check-section",'[data-key="Checks"]').click()
+        expect(p.locator("#ck-body")).to_contain_text("success")
+        self.action("check-options").click()
+        expect(p.locator('.ck-line[aria-pressed=true] svg').first).to_be_visible()
+        self.lint_selection()
+        capture("view-options")
+        self.action("check-tab",'[data-key="History"]').click()
+        self.action("check-report").first.click()
+        expect(self.action("check-fix")).to_be_visible()
+        capture("review-finding")
+        self.action("check-new").click()
+        self.action("check-models").click()
+        expect(p.locator("select[name=reviewer]")).to_contain_text("small")
+        capture("review-setup")
+        p.locator('#project-checks [data-check=security]').click()
+        capture("security-setup")
+        p.locator("#ck-form button[type=submit]").click()
+        expect(self.action("check-fix")).to_be_visible()
+        capture("security-report")
+        self.action("check-tab",'[data-key="Findings"]').click()
+        self.action("check-report").first.click()
+        self.lint_selection()
+        capture("security-findings")
+        for w,h in [(960,620),(683,690),(480,360),(1440,900)]:
+            p.set_viewport_size(dict(width=w,height=h))
+            p.wait_for_timeout(220)
+            expect(self.action("check-fix")).to_be_visible()
+            self.assertTrue(p.locator("#project-checks").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+            expect(self.action("check-fix")).to_be_in_viewport(ratio=.99)
+            if w==480:capture("security-tile")
+        for kind,report_id in [("security","rep"),("review","review")]:
+            if kind=="review":
+                self.action("project-checks",'[data-check="review"]').first.click()
+                self.action("check-tab",'[data-key="History"]').click()
+                self.action("check-report").first.click()
+            with p.expect_response("**/checks/fix"):
+                self.action("check-fix").click()
+            expect(p.locator("#project-checks")).to_have_count(0)
+            self.assertEqual(dict(threadId="recover",index=0,report=report_id,kind=kind,worktree="recovery"),fixes[-1])
+            expect(self.prompt).to_have_value("Keep this draft.")
+        self.assertEqual(2,len(fixes))
 
     def test_new_chat_short_tiles(self):
         p=self.page

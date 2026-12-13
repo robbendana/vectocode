@@ -932,32 +932,26 @@ body.no-rp #btn-rp {
 .quota-switch {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 1px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--line);
+  gap: 6px;
   flex-shrink: 0;
 }
 
 .quota-tab {
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1;
+  position: relative;
+  min-width: 26px;
+  padding: 4px 3px 6px;
+  font: inherit;
   color: var(--text-3);
-  padding: 2px 5px;
-  border-radius: 3px;
-  transition: background 120ms var(--ease), color 120ms var(--ease);
+  line-height: 1.2;
 }
 
-.quota-tab:hover {
-  color: var(--text-2);
-}
-
-.quota-tab.on {
-  background: var(--elevated);
-  color: var(--text);
-  font-weight: 500;
+.quota-tab:hover, .quota-tab.on { color: var(--text); }
+.quota-tab.on::after {
+  content: "";
+  position: absolute;
+  height: 2px;
+  inset: auto 3px 1px;
+  background: var(--vc-accent-ink);
 }
 
 .quota-link {
@@ -6442,11 +6436,10 @@ section[data-section] {
     width: min(300px, 86vw);
     transform: translateX(-102%);
     transition: transform 180ms var(--ease);
-    box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
     display: flex !important;
   }
 
-  body.m-sb .sidebar { transform: none; }
+  body.m-sb .sidebar { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, 0.6); }
 
   .right-panel {
     position: absolute;
@@ -6457,11 +6450,10 @@ section[data-section] {
     width: min(420px, 94vw) !important;
     transform: translateX(102%);
     transition: transform 180ms var(--ease);
-    box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
     display: flex !important;
   }
 
-  body.m-rp .right-panel { transform: none; }
+  body.m-rp .right-panel { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, 0.6); }
   body.rp-closed .right-panel { display: flex !important; }
   .rp-resizer { display: none; }
 

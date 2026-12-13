@@ -1,3 +1,4 @@
+import { renderProjectChecks } from "./project-checks";
 import { atLatest, mountThreadTravel } from "./thread-travel";
 import { initThreadContent, organizeAnswer } from "./thread-content";
 import { initMessageActions, messageRow, deletedRow } from "./message-actions";
@@ -462,6 +463,7 @@ function quickPillsHtml(): string {
 
 let disposeTravel: (() => void) | undefined;
 
+let reviewScroll: { thread: string | null; top: number } | undefined;
 export function renderCenter(): void {
   const r = root();
   const comp = composerEl();
@@ -491,6 +493,13 @@ export function renderCenter(): void {
   document.body.classList.toggle("no-rp", state.view !== "chat");
   if (state.view !== "chat") {
     comp.remove();
+    if (state.view === "review" || state.view === "security") {
+      const scroll = document.getElementById("thread-scroll");
+      if (scroll) reviewScroll = { thread: state.threadId, top: scroll.scrollTop };
+      r.innerHTML = '<div id="project-checks"></div>';
+      renderProjectChecks(state.view);
+      return;
+    }
     r.innerHTML = `<div class="page-scroll" id="page"></div>`;
     const page = document.getElementById("page")!;
     renderSchedules(page);
@@ -526,7 +535,8 @@ export function renderCenter(): void {
       <div class="thread-dock" id="comp-host"></div>`;
     document.getElementById("comp-host")!.appendChild(comp);
     renderThread();
-    const sc = document.getElementById("thread-scroll")!; sc.scrollTop = restoreScroll ?? sc.scrollHeight;
+    const sc = document.getElementById("thread-scroll")!; sc.scrollTop = restoreScroll ?? (reviewScroll?.thread === t.id ? reviewScroll.top : sc.scrollHeight);
+    reviewScroll = undefined;
     disposeTravel = mountThreadTravel(sc);
   }
   renderComposer();

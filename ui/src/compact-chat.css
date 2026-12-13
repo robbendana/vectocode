@@ -32,8 +32,9 @@
 #center .env-local:focus-visible { outline: 1px solid var(--vc-accent-ink); outline-offset: 3px; }
 
 /* A snapped window uses the same single row as a narrow chat column.
-   Keep full labels in wider columns beside the desktop panels. */
-@container chat (width < 700px) or ((width <= 860px) and (width = 100vw)) {
+   WebKit can round 100vw differently from the measured column. Allow a
+   pixel of slack, keeping full labels in wider multi-pane layouts. */
+@container chat (width < 700px) or ((width <= 860px) and (width >= calc(100vw - 1px))) {
   .thread-head { padding-inline: 10px 13px; gap: 6px; }
   .thread-head .th-title { min-width: 0; }
   .thread-head :is(.th-title .th-sub, .th-title .th-slash, .thread-branch .ell) { display: none; }

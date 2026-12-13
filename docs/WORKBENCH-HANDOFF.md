@@ -1,6 +1,6 @@
 # VectoCode desktop handoff
 
-**Pre-100 desktop scope** — Include [D01–D26 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate. For D21–D24 see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery). D25 applies the [Platinum UI checks](PLATINUM-UI.md#component-review) before shipping any new control.
+**Pre-100 desktop scope** — Include [D01–D30 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate. For D21–D24 see [attachments and delivery](THREAD-DISPLAY.md#attachments-and-delivery). D25 applies the [Platinum UI checks](PLATINUM-UI.md#component-review) before shipping any new control.
 
 
 **Start here when continuing this branch in Antigravity, Codex or another editor.** December 13, 2026 UTC. This is a development checkpoint. Changes belong on the checkpoint branch or a branch based on it. Preserve the default branch. No release, deployment or external account test is part of recovery.
@@ -11,12 +11,12 @@
 
 Use the [repository skill](../.agents/skills/vectocode-desktop/SKILL.md) and its [decision guide](../.agents/skills/vectocode-desktop/references/decisions.md) to resume. Start with the read-only inventory. Any agent can follow the [workflow guide](../.agents/skills/vectocode-desktop/references/workflows.md) and [milestone history and exact diffs](../.agents/skills/vectocode-desktop/references/history.md) without loading previous conversations. Compare the requested scope with the live branch and the verification record.
 
-The D01–D17 implementation is preserved at `1f833a1`. The [D18 conversation audit](THREAD-DISPLAY.md) is preserved at `8ac1438`. The [D19 internal links](THREAD-DISPLAY.md#links-inside-vectocode) landed at `c5926ff`. [D20 reading, text size and activity](THREAD-DISPLAY.md#reading-and-activity) landed at `9a960ca`. D21–D25 landed at `8135a2c` with attachments, in-chat delivery and Impeccable checks. D26 landed at `b64752a` with the [conversation timeline](THREAD-DISPLAY.md#conversation-timeline). Stop at this boundary before the 100-improvement pass. Keep the user’s place, unsent draft and pending decisions visible while work continues. Read the [desktop field guide](DESKTOP-FIELD-GUIDE.md) for the browser, speech packs, archives, local checks, scope and permission boundaries. The latest [verification record](DESKTOP-VERIFICATION.md) separates Linux runs from remaining device and account checks. Keep the sidebar compact. The latest layout reserves separate space for conversations and workspace tools.
+The D01–D17 implementation is preserved at `1f833a1`. The [D18 conversation audit](THREAD-DISPLAY.md) is preserved at `8ac1438`. The [D19 internal links](THREAD-DISPLAY.md#links-inside-vectocode) landed at `c5926ff`. [D20 reading, text size and activity](THREAD-DISPLAY.md#reading-and-activity) landed at `9a960ca`. D21–D25 landed at `8135a2c` with attachments, in-chat delivery and Impeccable checks. D26 landed at `b64752a` with the [conversation timeline](THREAD-DISPLAY.md#conversation-timeline). The reopened milestone expands D14 and D15 and adds D27–D30. See [dedicated reviews, VectoCheck and Live Voice](DESKTOP-REVIEWS.md). Stop after these desktop changes. Leave the phone and the 100-improvement pass for their own assignments. Keep the user’s place, unsent draft and pending decisions visible while work continues. Read the [desktop field guide](DESKTOP-FIELD-GUIDE.md) for the browser, speech packs, archives, local checks, scope and permission boundaries. The latest [verification record](DESKTOP-VERIFICATION.md) separates Linux runs from remaining device and account checks. Keep the sidebar compact. The latest layout reserves separate space for conversations and workspace tools.
 
 
 - Continue from the latest remote backup branch. Verify the presence of [the interruption test](../tests/voice-interruptions.mjs) and [the desktop menu study](proposals/desktop-menus/VectoCode-Desktop-Menus.md). Inspect the working tree before editing. Preserve all unrelated edits.
 - [File, Edit, View and Help](proposals/desktop-menus/VectoCode-Desktop-Menus.md) are approved. The four labels beside the title felt crowded. The workbench uses one button. Retain focus, keyboard, terminal and active-work protection when extending the menu. Preserve the cross-platform UI and the separate workspace summary.
-- The newest voice work covers returning to mute after one manual utterance, preserving hands-free capture, suppressing interrupted replies and naming the actual local speech engine. Verify the combined app against the same source revision. Use the [test record](DESKTOP-VERIFICATION.md) to separate earlier passes from remaining checks.
+- The live coordinator is opt-in per provider. Preserve the call while decisions are pending and verify destinations using IDs. Earlier voice work covers returning to mute after one manual utterance, preserving hands-free capture, suppressing interrupted replies and naming the actual local speech engine. Verify the combined app against the same source revision. Use the [test record](DESKTOP-VERIFICATION.md) to separate earlier passes from remaining checks.
 - Triage each active item in the [queue](DESKTOP-QUEUE.md) against current behavior. Fleet controls beyond the supported engine, checks for all work modes, direct editing of unsupported file types and real device coverage remain separate questions. Keep simulation labels and permissions intact.
 - Rebuild the Linux desktop with its matching server, rerun launch and recovery, and make a clean, verified handoff. Keep Windows hardware, real microphone and authenticated provider acceptance with the owner. Leave phone development and the 100-improvement pass paused.
 
@@ -50,7 +50,7 @@ For PowerShell use `python` and `npm.cmd` where applicable. Compare checksums be
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install playwright
+python -m pip install playwright websockets pillow reportlab openpyxl python-docx python-pptx
 python -m playwright install chromium
 python tests/platinum-references.py --capture private/replay
 python tests/ui-workflows.py -v

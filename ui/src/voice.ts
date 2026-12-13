@@ -3,7 +3,8 @@ import { getLang } from "./i18n";
 import { state, emit, persist, on, toast, activeThread, type RpTab } from "./state";
 import { get, put, post, tryGet, wsUrl, ApiError } from "./api";
 import { acts } from "./actions";
-import { openThread, loadWork, loadThreads, refreshMessages, setGear, registerRun, selectProject } from "./data";
+import { voiceControl } from "./voice-controls";
+import { openThread, loadProjects, loadWork, loadThreads, refreshMessages, setGear, registerRun, selectProject } from "./data";
 import { notifyBrowserResize } from "./browser-pane";
 import { openWorkItem, showPanel } from "./panels";
 import { openReviewWorkspace } from "./outputs";
@@ -26,7 +27,7 @@ import "./voice-surface.css";
 type Provider = "gemini_live" | "openai_realtime" | "xai_realtime" | "local_whisper_piper";
 type SState = "idle" | "listening" | "thinking" | "speaking" | "interrupted";
 export interface VoiceConfig {
-  enabled: boolean; provider: Provider; duplex: boolean; speaker: string; speed: number;
+  enabled: boolean; provider: Provider; duplex: boolean; workspaceCoordinator?: boolean; speaker: string; speed: number;
   localWhisperUrl: string; localPiperUrl: string; keychainConfigured: Record<string, boolean>;
   localVoiceSource?: "built_in" | "http"; localTtsEngine?: "piper" | "kokoro" | "kitten"; localKittenReady?: boolean;
   localKokoroUrl?: string; localKokoroSpeaker?: string; localPackSpeaker?: string; localPiperSpeaker?: string;
@@ -488,10 +489,30 @@ function handleWsJson(m: any): void {
     case "voice.transcript":
       voice.interim = "";
       push("you", m.text, m);
-      if (active() && isRealtimeTransport() && m.interim !== true && m.final !== false && typeof m.text === "string") openReviewFromVoice(m.text);
+      if (active() && !cfg()?.workspaceCoordinator && isRealtimeTransport() && m.interim !== true && m.final !== false && typeof m.text === "string") openReviewFromVoice(m.text);
       break;
     // Only the requesting socket receives this response. voice.reply is
     // also broadcast for HTTP requests and must never launch a second run.
+    case "voice.control": {
+      const socket=ws;
+      const live=()=>ownsCall() && !reviewPause && ws===socket && ownedSession===m.sessionId && !!cfg()?.workspaceCoordinator;
+      if(!live()) break;
+      void voiceControl(m.tool,m.args,m.sessionId,live).catch(()=>({status:"unconfirmed"})).then(result=>{
+        if(live())wsSend({type:"workspace_result",requestId:m.requestId,sessionId:m.sessionId,result});
+      });
+      break;
+    }
+    case "voice.workspace_changed":
+      if(ownsCall())void Promise.all([loadProjects(),loadThreads()]).then(()=>{
+        if(!ownsCall()||ownedSession!==m.sessionId)return;
+        const t=activeThread();
+        if(t&&m.threadId===t.id&&t.model){
+          state.model=t.model;state.gear=t.gear;persist();
+          if(t.id===voice.originThreadId&&originOptions)Object.assign(originOptions,{model:t.model,gear:t.gear});
+        }
+        emit("projects","threads","composer");
+      });
+      break;
     case "voice.dispatch":
       if (m.interim === true || m.final === false) break;
       if (ownsCall() && (m.clientAction ?? m.client_action)) {
@@ -2145,6 +2166,10 @@ export function voiceSettingsHtml(): string {
     <div class="sv-duplex"><div><strong>Hands-free conversation</strong><p id="sv-hands">Listen between turns and interrupt replies. Turn off to use the microphone one turn at a time.</p></div>
       <button type="button" class="switch" role="switch" aria-label="Hands-free duplex" aria-describedby="sv-hands" aria-checked="${c.duplex}" data-testid="voice-duplex-setting" data-act="voice-duplex-setting"></button>
     </div>
+    ${local?"":`<div class="sv-duplex"><div><strong>Coordinate the workspace</strong>
+      <p id="sv-workspace">${active()?"End this call to change access. ":""}Share project and chat names, model names, progress and available controls with ${esc(provider)} during live calls. Review assignments before work starts.</p></div>
+      <button type="button" class="switch" role="switch" aria-label="Coordinate the workspace" aria-describedby="sv-workspace" aria-checked="${!!c.workspaceCoordinator}" data-act="voice-coordinator-setting" ${active()?"disabled":""}></button>
+    </div>`}
     ${localVoiceHtml(c, active())}
     ${voiceReadinessHtml()}
     <div class="sv-start"><span>${icon(ownsCall() && !voice.micMuted ? "mic" : "micOff",16)} ${ownsCall() ? esc(stateLabel()) : "Microphone off. Choose Start when you’re ready."}</span>
@@ -2400,6 +2425,13 @@ export function initVoice(): void {
   document.addEventListener("click", (e) => {
     if (voice.speedPop && !(e.target as HTMLElement).closest(".vd-speed-host")) closePlaybackMenu(false);
   });
+  acts["voice-coordinator-setting"] = async b => {
+    const c=cfg();
+    if(!c||active()||c.provider==="local_whisper_piper")return;
+    b.setAttribute("disabled","");
+    try{await saveVoiceConfig({expectedProvider:c.provider,workspaceCoordinator:!c.workspaceCoordinator});}
+    finally{emit("settings");}
+  };
   acts["voice-duplex-setting"] = async (b) => {
     const d = b.getAttribute("aria-checked") !== "true";
     if (b.getAttribute("aria-busy") === "true") return;

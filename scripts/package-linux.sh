@@ -32,6 +32,7 @@ for size in 32x32 128x128; do
   install -Dm644 "crates/vectocode-desktop/icons/$size.png" "$stage/usr/share/icons/hicolor/$size/apps/vectocode.png"
 done
 install -Dm644 LICENSE "$stage/usr/share/doc/vectocode/copyright"
+install -m644 docs/licenses/VectoCheck-MIT.txt "$stage/usr/share/doc/vectocode/"
 install -m644 docs/platinum/licenses/{inter,geist-mono}.txt "$stage/usr/share/doc/vectocode/"
 mkdir -p "$stage/usr/share/applications"
 cat > "$stage/usr/share/applications/vectocode.desktop" <<'DESKTOP'

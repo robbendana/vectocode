@@ -101,16 +101,30 @@ class Recovery(Workbench):
         self.assertFalse(choosers)
         pick(200, {"canceled": True, "paths": ["/test/canceled.txt"]})
         expect(chips).to_have_count(0)
-        # A browser File exposes its name, which need not identify a file in
-        # this checkout. A failed drop cannot become an ambiguous @name chip.
-        p.locator(".composer-box").evaluate("""el => {
-          const dataTransfer = new DataTransfer()
-          dataTransfer.items.add(new File(['example'], 'notes.txt'))
-          el.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer }))
-        }""")
+        # Browser drops supply contents. A name alone must never resolve to a
+        # project reference, even when a native selection has the same name.
+        def drop(name):
+            p.locator(".composer-box").evaluate("""(el, name) => {
+              const dataTransfer = new DataTransfer()
+              dataTransfer.items.add(new File(['example'], name))
+              el.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer }))
+            }""", name)
+        uploads = p.locator(".uploads .upload-open")
+        drop("notes.unknown")
+        expect(p.locator("#toasts")).to_contain_text("notes.unknown · Export a text document")
+        expect(uploads).to_have_count(0)
+        expect(chips).to_have_count(0)
+        pick(200, {"paths": ["notes.txt"]})
         expect(p.locator("#toasts")).to_contain_text("No files attached")
         expect(chips).to_have_count(0)
+        drop("notes.txt")
+        expect(uploads).to_have_count(1)
+        expect(chips).to_have_count(0)
+        uploads.click()
+        expect(p.locator("dialog pre")).to_have_text("example")
+        p.keyboard.press("Escape")
         pick(200, {"paths": ["/test/notes.txt", "/test/notes.txt", r"C:\Other\notes.txt"]})
+        expect(uploads).to_have_count(1)
         expect(chips).to_have_count(2)
         expect(chips.nth(0)).to_have_attribute("data-chip", "@/test/notes.txt")
         expect(chips.nth(1)).to_have_attribute("data-chip", r"@C:\Other\notes.txt")

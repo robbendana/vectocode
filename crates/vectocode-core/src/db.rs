@@ -172,6 +172,12 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
             PRIMARY KEY (project_id, plugin_id)
         );
 
+        CREATE TABLE IF NOT EXISTS desktop_guard (
+            id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS desktop_guard_log (
+            id INTEGER PRIMARY KEY, at INTEGER NOT NULL, tool TEXT NOT NULL, decision TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS project_checks (
             id INTEGER PRIMARY KEY,
             project_id TEXT NOT NULL,

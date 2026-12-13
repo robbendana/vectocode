@@ -149,6 +149,7 @@ pub async fn evaluate(
         worktree.to_owned(),
         cwd.to_owned(),
     );
+    let masker = masker.clone();
     let result = tokio::task::spawn_blocking(move || {
         setup(&db)?;
         let key = worker.as_deref().unwrap_or_default();
@@ -163,7 +164,29 @@ pub async fn evaluate(
         })?;
         let revision = review_fingerprint(&dir);
         let unchanged = revision.is_some() && baseline == revision;
-        let checks = discover(&dir, unchanged, revision.is_some());
+        let mut checks = discover(&dir, unchanged, revision.is_some());
+        if !unchanged {
+            for rule in crate::vectocheck::rules(&dir, &masker) {
+                let outcome = rule["status"].as_str().unwrap_or("unavailable");
+                let path = rule["path"].as_str().unwrap_or("Project rule");
+                checks.push(Check {
+                    kind: "VectoCheck".into(),
+                    status: if outcome == "verified" {
+                        "passed"
+                    } else if outcome == "refuted" {
+                        "failed"
+                    } else {
+                        "blocked"
+                    }
+                    .into(),
+                    reason: format!(
+                        "{path} · {outcome}. Rule only. Open Code Review for the current evidence."
+                    ),
+                    command: None,
+                    exit_code: None,
+                });
+            }
+        }
         let report = Report {
             run_id: id.clone(),
             worker: worker.clone(),
@@ -324,6 +347,7 @@ use crate::orchestrator::HeavyBuildLimiter;
 use crate::settings::SettingsStore;
 use std::sync::{Arc, Mutex, OnceLock};
 mod review;
+pub use review::workspace_opinion;
 
 fn action_guard(key: &str) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
     // Keep at most one active decision per checkout, including double clicks.

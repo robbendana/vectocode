@@ -91,6 +91,60 @@ with TemporaryDirectory() as tmp:
         assert restored["projectId"]==pid and restored["worktree"]=="main"
         msg=call(chat+"/messages")["messages"][0]
         assert msg["content"]=="Keep me" and msg["meta"]["reaction"]=="👍" and msg["meta"]["pinned"]
+        # Two threads share the title, project and checkout. Only the exact
+        # origin can start a fix. Historical decisions never count as approval.
+        second=call("threads",dict(title="Continuity",projectId=pid,worktree="main"))["thread"]["id"]
+        for kind in ("review","security"):
+            params=dict(kind=kind,worktree="main",threadId=tid)
+            report=call(checks,params)["reports"][0]
+            assert report["seal"] and report["origin"]["threadId"]==tid,report
+            fix=dict(params,report=report["id"],index=0)
+            call(checks+"/fix",dict(fix,threadId=second),status=409)
+            call(checks+"/fix",dict(fix,worktree="other"),status=409)
+            call(checks+"/fix",dict(fix,index=999),status=409)
+            original=file.read_text()
+            file.write_text(original+"// changed\n")
+            call(checks+"/fix",fix,status=409)
+            file.write_text(original)
+            call(checks,dict(kind=kind,worktree="main",report=report["id"],index=0,status="dismissed"),"PATCH")
+            call(checks+"/fix",fix,status=409)
+            call(checks,dict(kind=kind,worktree="main",report=report["id"],index=0,status="open"),"PATCH")
+            started=call(checks+"/fix",fix)
+            assert started["run"]["threadId"]==tid,started
+            call(checks+"/fix",fix,status=409)
+            import time
+            for _ in range(100):
+                if not any(r["status"]=="running" for r in call(chat+"/runs")["runs"]):break
+                time.sleep(.1)
+            assert not call("threads/"+second+"/runs")["runs"]
+        (repo/"docs").mkdir()
+        (repo/"docs"/"example.js").write_text("const options = { rejectUnauthorized: false };")
+        opts=dict(kind="security",worktree="main",threadId=tid,area="tree")
+        folder=call(checks,dict(opts,folder="docs",deep=True))["reports"][0]
+        assert folder["checked"]==folder["total"]==1
+        call(checks,dict(opts,folder="../"),status=400)
+        report=call(checks,dict(opts,reviewer={"provider":"local","model":"example"}))["reports"][0]
+        assert report["opinion"]["status"]=="simulated",report
+        sha=subprocess.check_output(["git","rev-parse","HEAD"],cwd=repo,text=True).strip()
+        assert call(checks,dict(opts,area="commit",commit=sha))["reports"][0]["base"]==sha
+        assert not call("project-checks/guard")["enabled"]
+        call("project-checks/guard",{"enabled":True},status=409)
+        (repo/".vectocheck").mkdir()
+        (repo/".vectocheck"/"example.air").write_text("""module demo.tier version "1.0.0"
+type Tier = Union { Basic, Pro }
+fn price(tier: Tier) -> Result[Int32, String]
+  effects []
+  ensures tier != Basic or result == Ok(2)
+  ensures tier != Pro or result == Ok(4)
+{
+  match tier {
+    Basic => { return Ok(2) },
+    Pro => { return Ok(4) }
+  }
+}
+""")
+        rules=call(f"projects/{pid}/rules?worktree=main")["rules"]
+        assert rules and rules[0]["status"]=="verified",rules
         call(chat,method="DELETE")
         assert not call(chat+"/messages")["messages"]
         assert file.read_text().endswith("sample-only\n")

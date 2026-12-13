@@ -29,6 +29,7 @@ import "./platinum.css";
 import "./changes.css";
 import "./fleet.css";
 import "./compact-chat.css";
+import "./selection.css";
 import { initDesktopMenu } from "./desktop-menu";
 
 function startShell(): void {
