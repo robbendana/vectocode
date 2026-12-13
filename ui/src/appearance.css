@@ -8,7 +8,11 @@ html[data-vc-appearance] :is(.circle-send:not(.stop),.btn-cta:not(.btn-danger)){
   color:var(--vc-on-accent);background:var(--vc-accent);box-shadow:0 0 0 1px var(--vc-accent-edge) inset
 }
 html[data-vc-appearance] :is(.btn-cta,.circle-send):hover:not(:disabled){filter:brightness(1.08)}
-html[data-vc-appearance] :is(.lead-text,.user-bubble,.prompt-box textarea,.live-run-delta){font-size:calc(var(--vc-size) + 1px);color:var(--text)}
+html[data-vc-appearance] .prompt-box textarea{font-size:calc(var(--vc-size) + 1px);color:var(--text)}
+/* Scale the reading surface independently of the controls around it. */
+html[data-vc-appearance] #thread-col :is(.lead-text,.user-bubble,.live-run-delta){font-size:var(--vc-reading-size);color:var(--text)}
+html[data-vc-appearance] #thread-col :is(.md-table,.md-code,.md-code code,.thread-value .payload){font-size:var(--vc-reading-size);line-height:1.5}
+.vap-thread :is(.vap-bubble,p){font-size:var(--vc-reading-size);overflow-wrap:anywhere}
 html[data-vc-appearance] :is(.user-bubble,.viewer,.worker-line .detail,.btn-sec,.field,.pop,.set-list,.hline-card,.live-run-head,.modal){background:var(--elevated);color:var(--text)}
 html[data-vc-appearance] :is(.field,.btn-sec,.user-bubble,.composer-box){border-color:var(--line-2)}
 html[data-vc-appearance] :is(.sb-link,.sb-row,.proj-child,.th-title,.sr-btn,.hrow .txt .t,.hrow .txt .s,.rp-tab,.btn-sec,.btn-cta,.btn-ghost,.quiet-ctrl,.field,.pop-row){font-size:var(--vc-size)}

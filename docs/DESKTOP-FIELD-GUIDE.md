@@ -14,6 +14,12 @@ Use the chat’s options to archive. Open Settings → General → Archived chat
 
 Under a completed answer, use Copy, Reply, Pin, Read aloud, reactions or More. Search reactions or choose a recent one. Removing one message hides it in the chat and leaves a Restore action. Its original content remains in local storage. This does not retract anything already sent to a model. Context shows where token figures come from. Its free space and cleanup threshold use the displayed budget. Estimated rules and memory can overlap. The tools available to a model can exceed the tools actually loaded.
 
+## Make a conversation easier to read
+
+Under **Settings → Appearance**, choose **Chat text size** and select **Apply**. Try 20 or 24 px first. The largest choice is 32 px. This changes messages, code, tables and live output while leaving menus, the sidebar and typing area at their own size. **Automatic** follows the interface setting. Use **Text size** for the interface and **Contrast → Strong** for more contrast. These choices stay on this computer.
+
+Underlined words use your highlight color. Follow them to the named file, page or part of VectoCode. Select the arrow beside a long value or group of work steps to inspect it. To see details by default, set **Conversation steps → Verbose** in Appearance.
+
 ## Read a mixed answer
 
 Use **Copy text** for a ready-to-send note, **Copy code** for one snippet, or **Copy table** for spreadsheet columns. Use the small disclosure arrow to bring a long block back into view. **Copy message** still copies the original response. HTML starts as source. The optional preview shows structure with scripts and network requests disabled.

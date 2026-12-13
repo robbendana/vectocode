@@ -13,14 +13,40 @@
 }
 .thread-block:has([data-act=thread-preview]) summary { padding-right:190px; }
 .thread-block-tools { display:flex; align-items:center; gap:4px; position:absolute; top:5px; right:6px; }
-.thread-block-tools button,.thread-file {
+.thread-block-tools button {
   display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:4px 7px;
   min-height:28px; border-radius:6px; color:var(--text-2);
 }
-.thread-file { max-width:100%; font:500 .9em/1.45 var(--font); color:var(--vc-accent-ink); background:var(--rail-active); text-align:left; vertical-align:middle; }
-.thread-file span { min-width:0; overflow-wrap:anywhere; }
-.thread-file svg { flex:none; }
-.thread-block-tools button:hover,.thread-block summary:hover,.thread-file:hover { background:var(--rail-active); color:var(--text); }
+/* Keep links on the same baseline as the sentence, even across line breaks. */
+#thread-col :is(.thread-file,.md-link) {
+  display:inline; vertical-align:baseline; padding:0; margin:0; min-height:0;
+  background:none; border:none; border-radius:0; box-shadow:none;
+  white-space:normal; overflow-wrap:anywhere; font:inherit; font-weight:650;
+  color:var(--vc-accent-ink,var(--blue)); text-align:inherit; cursor:pointer;
+  text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:.18em;
+  text-decoration-color:color-mix(in srgb,currentColor 50%,transparent);
+}
+#thread-col :is(.thread-file,.md-link):is(:hover,:focus-visible) {
+  text-decoration-color:currentColor; text-decoration-thickness:2px;
+}
+#thread-col :is(.thread-file,.md-link) .md-inline-code { color:inherit; background:none; padding:0; }
+.thread-block-tools button:hover,.thread-block summary:hover { background:var(--rail-active); color:var(--text); }
+.thread-value { display:inline-block; max-width:100%; vertical-align:baseline; }
+.thread-value summary,.thread-activity > summary {
+  color:var(--text-2); font:500 .88em/1.55 var(--font); cursor:pointer;
+}
+.thread-value[open] { display:block; }
+.thread-value .payload { display:block; max-height:32vh; overflow:auto; padding:6px 0; font:13px/1.5 monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.thread-activity[open] { max-height:40vh; overflow:auto; }
+.thread-activity > summary { padding:5px 0; }
+.thread-value summary:hover,.thread-activity > summary:hover { color:var(--text); }
+#thread-col .live-run-card.open :is(.lt-detail,.wk-sum,.live-wk-name,.live-wk-meta,.lt-name) {
+  white-space:pre-wrap; overflow-wrap:anywhere; flex-shrink:1; min-width:0; text-overflow:clip; overflow:visible;
+}
+#thread-col .live-run-card.open .live-run-body { max-height:min(48vh,480px); overflow:auto; }
+#thread-col .live-run-card.open .live-run-delta { max-height:none; overflow:visible; }
+#thread-col .live-run-body > * { flex-shrink:0; }
+#thread-col .worker-line .detail { white-space:pre-wrap; overflow-wrap:anywhere; }
 .thread-payload { overflow:auto; max-height:min(50vh,460px); border-top:1px solid var(--line); }
 .thread-payload .md-code { padding:12px 14px; tab-size:4; }
 .thread-plain .md-code, .thread-plain .md-code code { font:400 15px/1.6 var(--font); white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -36,3 +62,24 @@
   .thread-block:has([data-act=thread-preview]) summary { padding:8px 10px 38px; }
   .thread-block:has([data-act=thread-preview]) .thread-block-tools { top:31px; left:8px; }
 }
+
+/* Keep a comfortable reading measure without narrowing tables, media or code. */
+#thread-col .lead-text .md-prose :is(.md-p,.md-list,.md-quote) {
+  max-inline-size:68ch; line-height:1.65; color:inherit; margin-block:0 .82em;
+}
+#thread-col .lead-text .md-p { white-space:pre-line; text-wrap:pretty; }
+#thread-col .lead-text .md-h {
+  max-inline-size:60ch; font-size:1em; line-height:1.32; font-weight:650;
+  text-wrap:balance; margin-block:1.15em .42em; padding:0; border:0;
+}
+#thread-col .lead-text .md-h1 { font-size:1.2em; }
+#thread-col .lead-text .md-h2 { font-size:1.12em; }
+#thread-col .lead-text .md-h:first-child { margin-block-start:0; }
+#thread-col .lead-text .md-list {
+  padding-inline:1.55em 0; gap:.35em;
+}
+#thread-col .lead-text .md-list .md-list { margin-block:.3em 0; }
+#thread-col .lead-text .md-quote { border:0; border-inline-start:2px solid var(--line-2); }
+#thread-col .lead-text .md-prose :is(.md-p,.md-list,.md-quote):last-child { margin-block-end:0; }
+.thread-passage { display:block; }
+.thread-passage + .thread-passage { margin-block-start:.78em; }

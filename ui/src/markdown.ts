@@ -247,7 +247,7 @@ function renderEscapedBlocks(lines: string[], depth=0): string {
       .map((l, idx) => {
         const hasHardBreak = / {2}$/.test(l) && idx < pLines.length - 1;
         const clean = l.trim();
-        return renderInline(clean) + (hasHardBreak ? "<br>" : idx < pLines.length - 1 ? " " : "");
+        return renderInline(clean) + (hasHardBreak ? "<br>" : idx < pLines.length - 1 ? "\n" : "");
       })
       .join("");
     if (para.trim()) out.push(`<p class="md-p">${para}</p>`);

@@ -754,7 +754,6 @@ async function sendChat(textIn: string, sent: { route: string; chips: typeof sta
       state.messages = state.messages.map((m) => (m.id === tempId ? r.userMessage : m));
     }
     if (r.run) {
-      state.runExpanded[r.run.id] = r.run.status === "running";
       registerRun({ ...r.run, toolEvents: r.run.toolEvents ?? [], workerEvents: r.run.workerEvents ?? [], outputText: r.run.outputText ?? "" });
       if (requirePlanApproval && r.run.status === "running") openRunPlan(r.run.id);
       if (r.run.status !== "running") {

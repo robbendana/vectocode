@@ -15,6 +15,10 @@ class Links(Thread):
 
     def test_review_and_copied_links(self):
         p=self.page
+        p.add_init_script("""localStorage.setItem('vc.appearance.v1',JSON.stringify({
+            mode:'dark',steps:'default',font:'Inter',size:15,contrast:'default',reduced:false,seasonal:false,
+            dark:{background:'#0B0C0E',foreground:'#EEF2F6',accent:'#84DBB5'},
+            light:{background:'#F7F9FB',foreground:'#181B21',accent:'#2563AC'}}))""")
         art=dict(id="saved",kind="picture",projectId="one",threadId="recover",reviewCopy=True,
                  worktree="recovery",version=2,title="Recovery screen")
         url="/api/artifacts/saved/versions"

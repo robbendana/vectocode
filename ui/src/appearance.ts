@@ -8,10 +8,12 @@ type Appearance = {
   contrast: "default" | "strong";
   font: string;
   size: number;
+  readingSize?: number;
   steps: "default" | "verbose";
   reduced: boolean;
   seasonal: boolean;
 };
+const readingSizes = [16,18,20,22,24,28,32];
 const storageKey = "vc.appearance.v1";
 const presets: Record<Mode, Record<string, Palette>> = {
   dark: {
@@ -82,6 +84,7 @@ function load(): Appearance | null {
       || !["default","verbose"].includes(raw.steps) || typeof raw.font !== "string" || !Object.hasOwn(fonts,raw.font)
       || !Number.isInteger(raw.size) || raw.size < 13 || raw.size > 19
       || typeof raw.reduced !== "boolean" || typeof raw.seasonal !== "boolean" || problem(raw,"dark") || problem(raw,"light")) return null;
+    if (!readingSizes.includes(raw.readingSize)) delete raw.readingSize;
     return raw;
   } catch { return null; }
 }
@@ -122,6 +125,7 @@ function paletteVars(value: Appearance, mode: Mode): Record<string,string> {
     "--green":readable(dark ? "#86CEA3" : "#16683F",maxSurface,4.5),
     "--red":readable(dark ? "#EA978E" : "#A23033",maxSurface,4.5),
     "--font":fonts[value.font], "--vc-size":value.size+"px",
+    "--vc-reading-size":(value.readingSize ?? value.size+1)+"px",
   };
 }
 function paint(target: HTMLElement, value: Appearance): void {
@@ -225,6 +229,7 @@ function editor(d:Draft): string {
     ${colorRow("accent",p,d)}${colorRow("background",p,d)}${colorRow("foreground",p,d)}
     ${select("font","Interface font",maps(Object.keys(fonts)),v.font)}
     ${select("size","Text size",Object.fromEntries([13,14,15,16,17,18,19].map(x=>[String(x),x+" px"])),String(v.size))}
+    ${select("readingSize","Chat text size",{"auto":"Automatic",...Object.fromEntries(readingSizes.map(x=>[String(x),x+" px"]))},String(v.readingSize ?? "auto"))}
     ${select("steps","Conversation steps",{default:"Default",verbose:"Verbose"},v.steps)}
     <details class="vap-advanced"><summary>Advanced</summary>${advanced("reduced","Reduce motion")}${advanced("seasonal","Seasonal touches")}
       <p>Seasonal touches add a small seasonal symbol beside the app name.</p></details>
@@ -310,6 +315,7 @@ function handleInput(e:Event) {
     root.querySelector<HTMLElement>("[data-vap-field=editing]")?.focus();
   } else if (field === "font") d.value.font = el.value;
   else if (field === "size") d.value.size = Number(el.value);
+  else if (field === "readingSize") d.value.readingSize = readingSizes.find(size=>String(size)===el.value);
   else if (field === "steps") d.value.steps = el.value as Appearance["steps"];
   else if (field === "contrast") d.value.contrast = el.value as Appearance["contrast"];
   sync(root,d);

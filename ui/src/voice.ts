@@ -1167,7 +1167,6 @@ export async function executeVoiceClientAction(action: VoiceClientAction | null 
         if (!res?.run?.id) throw new Error("The engine did not confirm a run. Check the chat before retrying.");
         if (epoch === callEpoch) setActionLabel(`Started in ${target.title}`);
         if (res?.run && tid === state.threadId) {
-          state.runExpanded[res.run.id] = res.run.status === "running";
           registerRun({
             ...res.run,
             toolEvents: res.run.toolEvents ?? [],

@@ -245,11 +245,7 @@ export async function refreshMessages(): Promise<void> {
     if (state.threadId !== id || request !== messagesRequest) return;
     state.messages = mr.messages; state.steers = mr.queuedSteers ?? [];
     const byId = new Map(state.runs.map((r) => [r.id, r]));
-    state.runs = rr.runs.map((sr) => {
-      const merged = mergeRun(byId.get(sr.id), sr);
-      if (state.runExpanded[merged.id] === undefined) state.runExpanded[merged.id] = merged.status === "running" || showDetailedSteps();
-      return merged;
-    });
+    state.runs = rr.runs.map(sr => mergeRun(byId.get(sr.id),sr));
     // keep any optimistic active run that hasn't hit /runs yet
     for (const lr of state.runs.length ? [] : byId.values()) {
       if (lr.status === "running") state.runs.push(lr);
@@ -361,7 +357,6 @@ export function registerRun(run: ThreadRun): void {
   const idx = state.runs.findIndex((r) => r.id === run.id);
   if (idx >= 0) state.runs[idx] = mergeRun(state.runs[idx], run);
   else state.runs.push(run);
-  if (state.runExpanded[run.id] === undefined) state.runExpanded[run.id] = run.status === "running" || showDetailedSteps();
   state.busy = state.runs.some((r) => r.status === "running");
   if (state.busy && run.threadId) ensureRunPoll(run.threadId);
 }
@@ -375,7 +370,6 @@ function getOrAddRun(m: any): ThreadRun {
     };
     state.runs.push(r);
   }
-  if (state.runExpanded[r.id] === undefined) state.runExpanded[r.id] = true;
   return r;
 }
 
@@ -402,7 +396,7 @@ function handleRunEvent(m: any): void {
   if (m.type === "run.started") {
     r.status = "running"; r.gear = m.gear ?? r.gear; r.provider = m.provider ?? r.provider; r.model = m.model ?? r.model;
     r.handoffSourceId = m.handoffSourceId ?? r.handoffSourceId;
-    state.runExpanded[r.id] = true; state.busy = true;
+    state.busy = true;
     ensureRunPoll(r.threadId);
     emit("thread", "composer");
   } else if (m.type === "run.plan_ready") {
@@ -411,6 +405,10 @@ function handleRunEvent(m: any): void {
     r.outputText = (r.outputText ?? "") + (m.text ?? "");
     const el = document.querySelector<HTMLElement>(`[data-run-delta="${CSS.escape(r.id)}"]`);
     if (el) {
+      if (el.closest(".live-run-card")?.classList.contains("open") !== runOpen(r)) {
+        emit("thread");
+        return;
+      }
       el.textContent = r.outputText || "";
       const sum = document.querySelector<HTMLElement>(`[data-run-summary="${CSS.escape(r.id)}"]`);
       if (sum) sum.textContent = runSummaryText(r);
@@ -456,17 +454,32 @@ export function latestWorkers(r: ThreadRun) {
   return Array.from(new Map(r.workerEvents?.map(w => [w.worker, w])).values());
 }
 
+// Only explicit user choices override automatic folding during a live run.
+export function runOpen(r: ThreadRun): boolean {
+  const choice=state.runExpanded[r.id];
+  if (choice!==undefined) return choice;
+  if (showDetailedSteps() || r.status==="error" || r.error) return true;
+  if (r.status!=="running") return false;
+  if (r.toolEvents?.some(t=>/error|fail|denied/i.test(t.status)) ||
+      r.workerEvents?.some(w=>/error|fail|denied/i.test(w.status))) return true;
+  const text=r.outputText ?? "";
+  return (r.toolEvents?.length ?? 0)<4 && latestWorkers(r).length<3 &&
+    text.length<=650 && !/\S{96}|\d{24}|```|~~~|(?:[^\n]*\n){7}/.test(text);
+}
+
 export function runSummaryText(r: ThreadRun): string {
   const tools = r.toolEvents?.length ?? 0;
   const workers = latestWorkers(r).length;
-  const chars = r.outputText?.length ?? 0;
-  const toolLabel = tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : workers ? `${workers} ${workers === 1 ? "helper" : "helpers"}` : "working";
-  const open = !!state.runExpanded[r.id];
-  if (r.status === "running") return `Working · ${toolLabel}${chars ? ` · ${chars} chars` : ""}${open ? "" : " · Show details"}`;
-  if (r.status === "canceled") return `Stopped · ${toolLabel} · ${open ? "Hide details" : "Show details"}`;
-  if (r.status === "error") return `Error · ${toolLabel} · ${open ? "Hide details" : "Show details"}`;
-  const dur = r.elapsedMs ? ` · ${(r.elapsedMs / 1000).toFixed(1)}s` : "";
-  return `Thought & ran ${tools} ${tools === 1 ? "tool" : "tools"}${dur} · ${open ? "Hide details" : "Show details"}`;
+  const steps = tools ? `${tools} ${tools === 1 ? "step" : "steps"}` : "";
+  const team = workers ? `${workers} ${workers === 1 ? "helper" : "helpers"}` : "";
+  const open = runOpen(r);
+  const status = r.status === "running" ? "Working" : r.status === "canceled" ? "Stopped" :
+    r.status === "error" ? "Error" : "Finished";
+  const attention = r.toolEvents?.some(t=>/error|fail|denied/i.test(t.status)) ||
+    latestWorkers(r).some(w=>/error|fail|denied/i.test(w.status));
+  const duration = r.status !== "running" && r.elapsedMs ? `${(r.elapsedMs / 1000).toFixed(1)}s` : "";
+  return [status,attention?"Check details":"",steps,team,duration,
+    open ? (r.status === "running" ? "" : "Hide details") : "Show details"].filter(Boolean).join(" · ");
 }
 
 let ws: WebSocket | null = null;

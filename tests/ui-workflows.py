@@ -2478,7 +2478,7 @@ class Workbench(unittest.TestCase):
         replies={"/api/threads/a/runs":dict(runs=[run])}
         self.fixture(replies)
         self.choose("a")
-        expect(p.locator("#thread-col")).to_contain_text("Thought")
+        expect(p.locator(".live-run-toggle")).to_contain_text("Finished")
         with p.expect_request("**/api/threads"):
             p.evaluate("postEvent({type:'run.completed',runId:'other',threadId:'b'})")
         p.evaluate("""() => {
@@ -2500,7 +2500,7 @@ class Workbench(unittest.TestCase):
         expect(p.locator("#thread-col")).to_contain_text("newest response")
         delayed[0].fulfill(json=message("stale response"))
         expect(p.locator("#thread-col")).not_to_contain_text("stale response")
-        expect(p.locator("#thread-col")).to_contain_text("Thought")
+        expect(p.locator(".live-run-toggle")).to_contain_text("Finished")
         expect(p.locator("#thread-col")).not_to_contain_text("Working ·")
 
     def test_protected_files_and_legacy_batch(self):
@@ -3831,6 +3831,10 @@ class Workbench(unittest.TestCase):
         self.choose("a")
         self.action("rp-tab",'[data-tab="browser"]').click()
         expect(p.locator("#brw-url")).to_be_visible()
+        if long_labels:
+            toggle=self.action("toggle-run",'[data-id="run-reconnect"]')
+            expect(toggle).to_have_attribute("aria-expanded","false")
+            toggle.click()
         expect(p.locator(".live-tool-row:visible")).to_have_count(3)
         self.prompt.fill("Keep the working copy unchanged while you check the retry.")
         p.mouse.move(40,1100)

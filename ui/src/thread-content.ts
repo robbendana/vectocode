@@ -1,3 +1,4 @@
+import { showDetailedSteps } from "./appearance";
 import { acts } from "./actions";
 import { q } from "./api";
 import { esc, icon } from "./dom";
@@ -40,7 +41,7 @@ function fileLink(el:HTMLElement) {
   b.title=description+" · "+path;
   b.setAttribute("aria-label",b.title+" · "+el.textContent);
   if(media) b.setAttribute("aria-expanded","false");
-  b.innerHTML=icon(media==="audio"?"speaker":media==="video"?"play":media?"image":"folder",14);
+  if (!media) b.setAttribute("role","link");
   const label=document.createElement("span");
   label.append(...el.childNodes);
   b.append(label);
@@ -50,15 +51,15 @@ function fileLink(el:HTMLElement) {
 // Never dispatch model-supplied action names. Each destination below opens
 // existing UI, without running, sending, applying or approving anything.
 const destinations = new Map([
-  ["review",["layers","Review","Revisión"]], ["template",["clock","Template","Plantilla"]],
-  ["message",["reply","Message","Mensaje"]], ["transcript",["transcript","Transcript","Transcripción"]],
-  ["work",["layers","Work","Trabajo"]], ["changes",["branch","Changes","Cambios"]],
-  ["files",["folder","Files","Archivos"]], ["context",["book","Context","Contexto"]],
-  ["fleet",["layers","Fleet","Fleet"]], ["plan",["layers","Plan","Plan"]],
-  ["checks",["layers","Checks","Comprobaciones"]], ["modes",["layers","Modes","Modos"]],
-  ["browser",["globe","Browser","Navegador"]], ["schedules",["clock","Schedules","Horarios"]],
-  ["settings",["gear","Settings","Configuración"]], ["extensions",["layers","Extensions","Extensiones"]],
-  ["code-review",["branch","Code Review","Revisión de código"]], ["security",["shield","Security","Seguridad"]]
+  ["review",["Review","Revisión"]], ["template",["Template","Plantilla"]],
+  ["message",["Message","Mensaje"]], ["transcript",["Transcript","Transcripción"]],
+  ["work",["Work","Trabajo"]], ["changes",["Changes","Cambios"]],
+  ["files",["Files","Archivos"]], ["context",["Context","Contexto"]],
+  ["fleet",["Fleet","Fleet"]], ["plan",["Plan","Plan"]],
+  ["checks",["Checks","Comprobaciones"]], ["modes",["Modes","Modos"]],
+  ["browser",["Browser","Navegador"]], ["schedules",["Schedules","Horarios"]],
+  ["settings",["Settings","Configuración"]], ["extensions",["Extensions","Extensiones"]],
+  ["code-review",["Code Review","Revisión de código"]], ["security",["Security","Seguridad"]]
 ]);
 const settings = new Set(["general","appearance","voice","providers","connectors","github","workspace","git","browser","shield"]);
 
@@ -73,8 +74,8 @@ function destination(raw:string) {
   if (id && !["template","message","transcript","review","settings"].includes(key)) return;
   if (!id && ["template","message","transcript"].includes(key)) return;
   if (key==="settings" && id && !settings.has(id)) return;
-  const [glyph,en,es]=info;
-  return {key,id,glyph,title:say(en,es)};
+  const [en,es]=info;
+  return {key,id,title:say(en,es)};
 }
 
 function workbenchLink(el:HTMLElement) {
@@ -88,7 +89,7 @@ function workbenchLink(el:HTMLElement) {
   b.dataset.target=raw;
   b.dataset.owner=owner();
   b.title="VectoCode · "+to.title+(to.id?" · "+to.id:"");
-  b.innerHTML=icon(to.glyph,14);
+  b.setAttribute("role","link");
   const label=document.createElement("span");
   if (el.textContent?.toLowerCase().startsWith("vectocode://")) label.textContent=to.title;
   else label.append(...el.childNodes);
@@ -158,10 +159,87 @@ async function navigate(b:HTMLElement,event:Event) {
   }
 }
 
+// Compact machine values inside prose without replacing the surrounding sentence.
+// Keep actual text available for selection, and leave clipboard data and tables alone.
+function foldValues(row:HTMLElement) {
+  if (showDetailedSteps()) return;
+  function fold(label:string,content:Node) {
+    const box=document.createElement("details");
+    box.className="thread-value";
+    const summary=document.createElement("summary");
+    summary.textContent=label;
+    const payload=document.createElement("span");
+    payload.className="payload";
+    payload.append(content);
+    box.append(summary,payload);
+    return box;
+  }
+  for (const a of row.querySelectorAll<HTMLAnchorElement>("a.md-link")) {
+    if (a.closest("table,pre") || a.href.length<110 || !a.textContent?.includes("/…")) continue;
+    const full=a.cloneNode(false) as HTMLAnchorElement;
+    full.textContent=a.href;
+    a.replaceWith(fold(a.hostname+say(" · Full address"," · Dirección completa"),full));
+  }
+  const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);
+  const nodes:Text[]=[];
+  while (walker.nextNode()) {
+    const text=walker.currentNode as Text;
+    if (text.length>=24 && !text.parentElement?.closest("pre,button,a,table,summary,details")) nodes.push(text);
+  }
+  for (const text of nodes) {
+    const value=text.data;
+    const parts=document.createDocumentFragment();
+    let end=0;
+    for (const m of value.matchAll(/(?:[a-f\d]{40,}|\d{24,}|[\x21-\x7e]{96,}|(?:[\d.-]{1,18}[,; ]+){24,}[\d.-]+)/gi)) {
+      const raw=m[0];
+      parts.append(value.slice(end,m.index));
+      const label=/^[\d\s.,;-]+$/.test(raw)?say("Number sequence","Secuencia numérica"):
+        /[\\/]/.test(raw)?say("Long path or value","Ruta o valor largo"):say("Long value","Valor largo");
+      parts.append(fold(label+" · "+raw.length+say(" characters"," caracteres"),document.createTextNode(raw)));
+      end=m.index+raw.length;
+    }
+    if (end) { parts.append(value.slice(end)); text.replaceWith(parts); }
+  }
+}
+
+// Preserve authored breaks. Only add visual breathing room to long, unmarked
+// paragraphs where a locale-aware sentence boundary is available.
+function formatProse(row:HTMLElement) {
+  for (const block of row.querySelectorAll<HTMLElement>(".md-p,.md-h,.md-quote,.md-list,li")) {
+    block.dir="auto";
+    if (!block.matches(".md-p") || block.childElementCount || typeof Intl.Segmenter!=="function") continue;
+    const text=block.textContent ?? "";
+    if (text.length<760 || text.includes("\n")) continue;
+    const sentences=new Intl.Segmenter(getLang(),{granularity:"sentence"}).segment(text);
+    const passages:string[]=[];
+    let start=0;
+    for (const sentence of sentences) {
+      const end=sentence.index+sentence.segment.length;
+      if (text.length-end<150) break;
+      if (end-start>=320) {
+        passages.push(text.slice(start,end));
+        start=end;
+      }
+    }
+    if (!start) continue;
+    passages.push(text.slice(start));
+    block.replaceChildren(...passages.map(part=>{
+      const span=document.createElement("span");
+      span.className="thread-passage";
+      span.textContent=part;
+      return span;
+    }));
+  }
+}
+
 export function organizeAnswer(row:HTMLElement) {
   for (const el of row.querySelectorAll<HTMLElement>("[data-workbench-link]")) workbenchLink(el);
   for(const el of row.querySelectorAll<HTMLElement>("[data-project-path], .md-inline-code")) {
     if(!el.closest("a,button,[data-project-path] .md-inline-code")) fileLink(el);
+  }
+  if (!row.matches(".user-turn")) {
+    formatProse(row);
+    foldValues(row);
   }
   const blocks=row.querySelectorAll<HTMLElement>(".md-code-wrap,.md-table-wrap");
   for(const box of blocks) {
@@ -176,8 +254,11 @@ export function organizeAnswer(row:HTMLElement) {
     const frame=document.createElement("section");
     frame.className="thread-block";
     if(plain) frame.classList.add("thread-plain");
-    const size=length>10 ? " · "+length+" "+(table?say("rows","filas"):say("lines","líneas")) : "";
-    frame.innerHTML=`<details ${length<=14?"open":""}>
+    const chars=body.textContent?.length ?? 0;
+    const dense=!table && (chars>1200 || (!plain && chars>140 && /\S{100}/.test(body.textContent ?? "")));
+    const folded=(length>14 || dense) && !showDetailedSteps();
+    const size=dense && length<=10 ? " · "+chars+" "+say("characters","caracteres") : length>10 ? " · "+length+" "+(table?say("rows","filas"):say("lines","líneas")) : "";
+    frame.innerHTML=`<details ${folded?"":"open"}>
       <summary>${esc(title+size)}</summary><div class="thread-payload" tabindex="0"></div></details>
       <div class="thread-block-tools">${html?`<button type="button" data-act="thread-preview" aria-pressed="false">${say("Preview","Vista previa")}</button>`:""}
         <button type="button" data-act="thread-copy" title="${copy}">${icon("copy",13)}${copy}</button></div>`;

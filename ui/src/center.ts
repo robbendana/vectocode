@@ -6,7 +6,7 @@ import { esc, icon, markSvg } from "./dom";
 import { state, emit, on, activeThread, activeProject, toast, needsAttention } from "./state";
 import { buildComposer, composerEl, renderComposer, setDraft, focusPrompt } from "./composer";
 import { acts } from "./actions";
-import { openThread, patchThread, deleteThread, refreshThread, loadWork, loadThreads, runSummaryText, latestWorkers } from "./data";
+import { openThread, patchThread, deleteThread, refreshThread, loadWork, loadThreads, runSummaryText, runOpen, latestWorkers } from "./data";
 import { post } from "./api";
 import { askText, confirmBox, openAddProject, openRegisteredFolder, openRunHandoff, handoffModels } from "./overlays";
 import { canBrowse, pickFolder } from "./native";
@@ -52,6 +52,11 @@ function voiceTranscriptCardHtml(m: Message): string {
   </div>`;
 }
 
+function needsNotice(m: Message) {
+  return !!m.meta?.error || Number(m.meta?.exitCode || 0)!==0 ||
+    /error|fail|denied|approval|warning|blocked|exception|permission|rechazado|advertencia|permiso/i.test(String(m.meta?.status||"")+" "+m.content);
+}
+
 function msgHtml(m: Message): string {
   const c = esc(m.content);
   switch (m.kind) {
@@ -73,13 +78,16 @@ function msgHtml(m: Message): string {
     }
     case "worker_trace": {
       const lines = (m.content ?? "").split("\n"); const who = m.meta?.worker && !(lines[0] ?? "").startsWith(m.meta.worker) ? `${esc(m.meta.worker)} ` : "";
-      return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false">${icon("chevr", 13, "arrow")}<span class="ell">${who}${esc(lines[0])}</span></button><div class="detail">${esc(lines.slice(1).join("\n") || lines[0])}</div></div>`;
+      return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false">${icon("chevr", 13, "arrow")}<span class="ell">${who}${esc(lines[0])}</span></button><div class="detail">${c}</div></div>`;
     }
-    case "shell":
-      if (m.content.length > 1200 || m.content.split("\n").length > 8) {
-        return `<details class="viewer thread-log"><summary>${icon("term",12)} ${esc(m.meta?.command || "Command output")} · ${m.content.split("\n").length} lines</summary><pre tabindex="0">${c}</pre></details>`;
+    case "shell": {
+      const command=String(m.meta?.command || "");
+      const output=command.length>68 ? esc(command)+"\n"+c : c;
+      if (!showDetailedSteps() && !needsNotice(m) && (command.length>68 || m.content.length > 640 || m.content.split("\n").length > 6 || /\S{96}|\d{24}/.test(m.content))) {
+        return `<details class="viewer thread-log"><summary>${icon("term",12)} ${esc(command.length>68 ? command.slice(0,67)+"…" : command || "Command output")} · ${m.content.split("\n").length} lines</summary><pre tabindex="0">${output}</pre></details>`;
       }
-      return `<div class="viewer" role="region" aria-label="Command output"><div class="viewer-h"><span class="rf-path">${icon("term", 12)}<span class="ell">${esc(m.meta?.command ?? "command")}</span></span></div><pre>${c}</pre></div>`;
+      return `<div class="viewer" role="region" aria-label="Command output"><div class="viewer-h"><span class="rf-path">${icon("term", 12)}<span class="ell">${esc(m.meta?.command ?? "command")}</span></span></div><pre>${output}</pre></div>`;
+    }
     case "review_checkpoint": return reviewCard(m);
     case "review_feedback": return `<div class="review-note"><div class="rn-h">${icon("pin", 12)}<span>Review notes sent</span></div><div class="rn-b">${c}</div></div>`;
     case "plan": {
@@ -147,8 +155,9 @@ function runBodyHtml(r: ThreadRun): string {
     `${r.status === "completed" && r.outputText?.trim() && handoffModels(r).length ? `<button class="compact-action btn-sec btn-sm run-handoff" type="button" data-act="run-handoff" data-id="${esc(r.id)}" title="Continue with another model" aria-label="Continue with another model">${icon("arrowr",16,"compact-glyph")}<span>Continue with another model</span></button>` : ""}`;
 }
 
+const bodyMarkup=new WeakMap<HTMLElement,string>();
 function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: boolean): HTMLElement {
-  const open = state.runExpanded[r.id] ?? (r.status === "running" || showDetailedSteps());
+  const open = runOpen(r);
   const card = existing ?? document.createElement("div");
   card.className = `live-run-card ${open ? "open" : ""}`;
   card.dataset.runId = r.id;
@@ -156,6 +165,7 @@ function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: b
   if (isPrimary) card.setAttribute("data-testid", "live-stream-card");
   else card.removeAttribute("data-testid");
 
+  const markup=runBodyHtml(r);
   if (!existing) {
     card.innerHTML = `<div class="live-run-head">
         <button class="live-run-toggle" data-act="toggle-run" data-id="${esc(r.id)}" aria-expanded="${open}">
@@ -164,15 +174,20 @@ function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: b
         </button>
         <div class="live-run-meta">${runMetaHtml(r)}</div>
       </div>
-      <div class="live-run-body">${runBodyHtml(r)}</div>`;
+      <div class="live-run-body">${markup}</div>`;
   } else {
     const sum = card.querySelector<HTMLElement>(`[data-run-summary="${CSS.escape(r.id)}"]`);
     if (sum) sum.textContent = runSummaryText(r);
     const meta = card.querySelector<HTMLElement>(".live-run-meta");
     if (meta) meta.innerHTML = runMetaHtml(r);
     const body = card.querySelector<HTMLElement>(".live-run-body");
-    if (body) body.innerHTML = runBodyHtml(r);
+    if (body && bodyMarkup.get(card)!==markup) {
+      const scroll = body.scrollTop;
+      body.innerHTML = markup;
+      body.scrollTop = scroll;
+    }
   }
+  bodyMarkup.set(card,markup);
   const tog = card.querySelector<HTMLElement>('[data-act="toggle-run"]');
   if (tog) {
     tog.title = runSummaryText(r);
@@ -242,11 +257,13 @@ export function renderThread(): void {
   if (!col) return;
   const sc = col.parentElement!;
   const nearBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
+  const groups = new Map(Array.from(col.querySelectorAll<HTMLDetailsElement>("details.thread-activity"),el=>[el.dataset.log,el.open]));
+  const openLogs = new Set(Array.from(col.querySelectorAll<HTMLElement>("details[data-log][open], .worker-line.open[data-log]"),el=>el.dataset.log));
   const previousAnswers = new Map<string,HTMLElement>();
   for (const row of col.querySelectorAll<HTMLElement>(":scope > .answer[data-message]")) {
     previousAnswers.set(row.dataset.message!,row);
   }
-  const owner = [state.projectId, state.worktree, state.threadId, activeThread()?.archived, state.demo, getLang()];
+  const owner = [state.projectId, state.worktree, state.threadId, activeThread()?.archived, state.demo, getLang(), showDetailedSteps()];
   const existingCards = new Map<string, HTMLElement>();
   col.querySelectorAll<HTMLElement>(".live-run-card[data-run-id]").forEach((el) => { existingCards.set(el.dataset.runId!, el); });
   const seenVt = new Set<string>();
@@ -300,6 +317,16 @@ export function renderThread(): void {
       continue;
     }
     const parts = htmlNodes(msgHtml(m));
+    if ((m.kind==="shell" || m.kind==="worker_trace") && parts[0] instanceof HTMLElement) {
+      const log=parts[0];
+      log.dataset.log=JSON.stringify([state.threadId,m.id]);
+      if (!needsNotice(m)) log.dataset.quiet="true";
+      if (log instanceof HTMLDetailsElement && openLogs.has(log.dataset.log)) log.open=true;
+      if (log.matches(".worker-line") && (showDetailedSteps() || needsNotice(m) || openLogs.has(log.dataset.log))) {
+        log.classList.add("open");
+        log.querySelector("button")?.setAttribute("aria-expanded","true");
+      }
+    }
     if ((m.role === "assistant" || m.role === "user") && (m.kind === "chat" || m.kind === "plan")) {
       for (const part of parts) if (part instanceof HTMLElement) organizeAnswer(part);
     }
@@ -325,6 +352,26 @@ export function renderThread(): void {
   const trailing = runs.filter((r) => !placed.has(r.id));
   for (const r of trailing) nodes.push(runCardEl(existingCards.get(r.id), r, r.id === primaryId));
   if (state.busy && !runs.some((r) => r.status === "running")) nodes.push(...htmlNodes('<div class="sys-line" aria-live="polite">Working...</div>'));
+  // Group only consecutive routine records. A reply, approval, error or run
+  // boundary always ends a group. Keep a reader’s disclosure open on polls.
+  if (!showDetailedSteps()) {
+    const quiet=(n:Node)=>n instanceof HTMLElement && n.dataset.quiet==="true";
+    for (let i=0; i<nodes.length;) {
+      if (!quiet(nodes[i])) { i++; continue; }
+      let end=i+1;
+      while (end<nodes.length && quiet(nodes[end])) end++;
+      if (end-i<3) { i=end; continue; }
+      const group=document.createElement("details");
+      group.className="thread-activity";
+      group.dataset.log="group:"+ (nodes[i] as HTMLElement).dataset.log;
+      group.open=groups.get(group.dataset.log) ?? nodes.slice(i,end).some(n=>
+        n instanceof HTMLElement && openLogs.has(n.dataset.log));
+      const summary=document.createElement("summary");
+      summary.textContent=getLang()==="es" ? `${end-i} pasos de trabajo` : `${end-i} work steps`;
+      group.append(summary,...nodes.splice(i,end-i,group));
+      i++;
+    }
+  }
   const retained = new Set(nodes);
   for (const old of Array.from(col.childNodes)) if (!retained.has(old)) old.remove();
   let cursor = col.firstChild;

@@ -1,6 +1,6 @@
 # Desktop verification record
 
-**Pre-100 desktop scope** — Include [D01–D19 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
+**Pre-100 desktop scope** — Include [D01–D20 in the main roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) alongside the original queue. The new requests belong to this pass. Keep evidence and open items separate.
 
 
 ## Main conversation · December 13, 2026 UTC
@@ -73,6 +73,8 @@ do
 done
 python3 -B tests/review-board.py --documents
 VECTOCODE_MENU_SHOTS=private/thread python3 -B tests/thread-content.py -v
+python3 -B tests/thread-links.py -v
+python3 -B tests/thread-reading.py -v
 # Optional clipboard round trip in an isolated disposable display only
 # VECTOCODE_ISOLATED_CLIPBOARD=1 python3 -B tests/thread-content.py -v
 node --experimental-strip-types tests/narration.mjs
