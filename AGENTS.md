@@ -2,7 +2,7 @@
 
 Open-source, local-first, harness-agnostic coding workbench (MIT). Runs locally on any user's machine with zero required cloud hosting or Docker, plugging into the user's own signed-in CLI subscriptions, API keys, or local models.
 
-Start with [the master specification](docs/MASTER-SPEC.md) for the current product decisions, implementation order, and links to the detailed designs.
+Continuing the desktop preview in Antigravity or another editor? Begin with [the current checkout, first session and source map](docs/WORKBENCH-HANDOFF.md#start-in-antigravity) and [the commit history](.agents/skills/vectocode-desktop/references/history.md#change-sequence). The [master specification](docs/MASTER-SPEC.md) includes longer-term proposals. Use the [work modes guide](docs/WORK-MODES.md) and [dated checks](docs/DESKTOP-VERIFICATION.md) for behavior on this branch.
 
 For VectoCode desktop work, load the repository-only [VectoCode desktop skill](.agents/skills/vectocode-desktop/SKILL.md) at the start of each session, including after a handoff. If your agent does not discover skills automatically, read that file as Markdown and follow its linked test map. Keep the decision guide and regression checks current when a new lesson emerges.
 

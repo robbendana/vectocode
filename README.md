@@ -252,7 +252,7 @@ For page layout and slide comments, create a review copy. Page rendering uses [o
 | Configure speech or preview a long document | [Local tools](docs/LOCAL-TOOLS.md) |
 | See how a voice request, review or repair is handled | [Review and Live Voice guide](docs/DESKTOP-REVIEWS.md) |
 | See what has been tested and what still needs a real device | [Desktop verification](docs/DESKTOP-VERIFICATION.md) |
-| Contribute or pick up work in another coding tool | [Project guide](AGENTS.md) · [Roadmap](docs/ROADMAP-CHECKLIST.md) · [Desktop handoff](docs/WORKBENCH-HANDOFF.md) |
+| Contribute or pick up work in another coding tool | [Project guide](AGENTS.md) · [Roadmap](docs/ROADMAP-CHECKLIST.md) · [Desktop handoff](docs/WORKBENCH-HANDOFF.md) · [Change history](.agents/skills/vectocode-desktop/references/history.md#change-sequence) |
 
 <details>
 <summary>How the workbench fits together</summary>
