@@ -41,6 +41,7 @@ class Reading(Thread):
         last=nav.get_by_role("button",name="Jump to latest")
         expect(track).to_have_attribute("aria-valuenow","100")
         first.click()
+        expect(track).to_have_attribute("aria-valuenow","0")
         expect(self.row).to_be_in_viewport()
         self.assertEqual(sc.evaluate("e=>e.scrollTop"),0)
         track.press("ArrowDown")

@@ -1,5 +1,6 @@
 import { spokenField } from "./field-mic";
 import { esc, icon, $ } from "./dom";
+import { brandIcon } from "./brand-icons";
 import { state, emit, on, toast, activeProject } from "./state";
 import { post, q, tryGet, ApiError } from "./api";
 import { acts } from "./actions";
@@ -7,7 +8,7 @@ import { loadProjects, selectProject } from "./data";
 import { confirmBox, askText, closeModal } from "./overlays";
 import { effectiveByKey } from "./settings-store";
 import { openExternalUrl } from "./native";
-import type { GitHubRepo } from "./types";
+import type { GitHubRepo, Project } from "./types";
 
 interface GhStatusResp {
   state?: "not_set_up" | "needs_sign_in" | "connected" | string;
@@ -63,12 +64,16 @@ interface ProjectGhOverview {
   detail: string;
 }
 
+type RepoFilter = "all" | "private" | "public" | "local";
+
 let ghStatus: GhStatusResp = { state: "not_set_up" };
 let accountStatusMissing = false;
 let repositoriesMissing = false;
 let accountRequest = 0;
 let ghRepos: GitHubRepo[] = [];
 let repoQuery = "";
+let repoFilter: RepoFilter = "all";
+let reposOpen = false;
 let ghBusy = false;
 let projState: { projectId: string | null; worktree: string; data: ProjectGhOverview | null; loading: boolean } = {
   projectId: null,
@@ -103,6 +108,18 @@ export function githubReposList(): { fullName: string; private: boolean; default
     private: !!r.private,
     defaultBranch: r.defaultBranch || "main",
   }));
+}
+
+function matchingLocalProject(r: GitHubRepo): Project | undefined {
+  const full = (r.fullName || "").trim().toLowerCase();
+  const shortName = (r.name || r.fullName.split("/").pop() || "").trim().toLowerCase();
+  if (!shortName) return undefined;
+  return state.projects.find((p) => {
+    if (p.archived) return false;
+    const pName = (p.name || "").trim().toLowerCase();
+    const pLeaf = (p.path || "").split(/[\\/]/).filter(Boolean).pop()?.toLowerCase() ?? "";
+    return pName === full || pName === shortName || pLeaf === shortName;
+  });
 }
 
 export async function refreshGithubStatus(): Promise<void> {
@@ -147,30 +164,41 @@ export async function handleGithubRedirectOnBoot(): Promise<void> {
 
 function filteredRepos(): GitHubRepo[] {
   const qv = repoQuery.trim().toLowerCase();
-  if (!qv) return ghRepos;
-  return ghRepos.filter((r) => r.fullName.toLowerCase().includes(qv));
+  return ghRepos.filter((r) => {
+    if (repoFilter === "private" && !r.private) return false;
+    if (repoFilter === "public" && r.private) return false;
+    if (repoFilter === "local" && !matchingLocalProject(r)) return false;
+    if (qv && !r.fullName.toLowerCase().includes(qv)) return false;
+    return true;
+  });
 }
 
 function repoRowsHtml(): string {
-  if (repositoriesMissing) return '<div class="empty-note" role="status">Repository list unavailable. Refresh to retry.</div>';
+  if (repositoriesMissing) return '<div class="empty-note" role="status">Could not load repositories. Click Refresh to try again.</div>';
   const list = filteredRepos();
   if (!ghRepos.length) {
-    return `<div class="empty-note" style="padding:10px 0">No repositories shared yet. Click Choose repositories on GitHub, then Refresh.</div>`;
+    return '<div class="empty-note" style="padding:12px 0">No repositories shared yet. Choose repositories on GitHub, then click Refresh.</div>';
   }
   if (!list.length) {
-    return `<div class="empty-note" style="padding:10px 0">No repositories match "${esc(repoQuery)}".</div>`;
+    return `<div class="empty-note" style="padding:12px 0">No repositories match ${repoQuery.trim() ? `"${esc(repoQuery.trim())}"` : "this filter"}.</div>`;
   }
   return list
-    .slice(0, 80)
-    .map(
-      (r) => `<div class="gh-row">
-        <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
-          <span class="mono ell" style="font-size:12.5px;color:var(--text)">${esc(r.fullName)}</span>
-          <span style="font-size:11px;color:var(--text-3)">${r.private ? "Private" : "Public"} · ${esc(r.defaultBranch || "main")}</span>
+    .slice(0, 120)
+    .map((r) => {
+      const local = matchingLocalProject(r);
+      return `<div class="gh-row">
+        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1">
+          <span class="mono ell" style="font-size:13px;color:var(--text)">${esc(r.fullName)}</span>
+          <span class="gh-repo-meta">
+            <span>${r.private ? "Private" : "Public"} · ${esc(r.defaultBranch || "main")}</span>
+            ${local ? '<span class="gh-repo-in">In VectoCode</span>' : ""}
+          </span>
         </div>
-        <button class="btn-sec btn-sm" data-act="gh-clone" data-repo="${esc(r.fullName)}" ${ghBusy ? "disabled" : ""}>Open in VectoCode</button>
-      </div>`
-    )
+        ${local
+          ? `<button type="button" class="btn-sec btn-sm" data-act="gh-open-local" data-project-id="${esc(local.id)}">Open project</button>`
+          : `<button type="button" class="btn-sec btn-sm" data-act="gh-clone" data-repo="${esc(r.fullName)}" ${ghBusy ? "disabled" : ""}>Open in VectoCode</button>`}
+      </div>`;
+    })
     .join("");
 }
 
@@ -181,22 +209,22 @@ export function githubSettingsHtml(): string {
     const app = ghStatus.app || ghStatus.appName || "VectoCode";
     return `<div data-testid="github-settings">
       <div class="set-service">
-        <div class="set-service-icon">${icon("github",31)}</div>
-        <div><strong>${accountStatusMissing ? "GitHub status unavailable" : signedOut ? "Sign in to GitHub" : "Connect your account"}</strong>
-        <p>${accountStatusMissing ? "Check that the engine is running, then refresh your account status."
+        <div class="set-service-icon">${brandIcon("github", 26)}</div>
+        <div><strong>${accountStatusMissing ? "GitHub status offline" : signedOut ? "Sign in to GitHub" : "Connect your GitHub account"}</strong>
+        <p>${accountStatusMissing ? "Check that the local engine is running, then refresh your account status."
           : signedOut ? `${esc(app)} is ready. Sign in to review your repository access.`
-          : "Set up the GitHub app in your browser. Credentials stay in your computer’s keychain."}</p></div>
+          : "Set up the GitHub app in your browser. Credentials stay encrypted in your computer's keychain."}</p></div>
         <div class="btn-row">${accountStatusMissing ? "" : signedOut
-          ? `<button type="button" class="btn-cta" data-testid="github-signin-btn" data-act="gh-signin" ${ghBusy ? "disabled" : ""}>Sign in with GitHub ${icon("external",14)}</button>`
-          : `<button type="button" class="btn-cta" data-testid="github-connect-btn" data-act="gh-connect" ${ghBusy ? "disabled" : ""}>Connect GitHub ${icon("external",14)}</button>`}
-          <button type="button" class="btn-sec" data-act="gh-refresh-status" ${ghBusy ? "disabled" : ""}>${icon("refresh",14)} Refresh</button>
+          ? `<button type="button" class="btn-cta" data-testid="github-signin-btn" data-act="gh-signin" ${ghBusy ? "disabled" : ""}>Sign in with GitHub ${icon("external", 14)}</button>`
+          : `<button type="button" class="btn-cta" data-testid="github-connect-btn" data-act="gh-connect" ${ghBusy ? "disabled" : ""}>Connect GitHub ${icon("external", 14)}</button>`}
+          <button type="button" class="btn-sec" data-act="gh-refresh-status" ${ghBusy ? "disabled" : ""}>${icon("refresh", 14)} Refresh</button>
         </div>
       </div>
       <div class="setting-group"><h3>Repository access</h3>
-        <div class="set-link-row">${icon("lock",18)}<div><strong>Choose repositories on GitHub</strong>
-          <p>Limit VectoCode to the repositories you want to work with.</p></div></div>
-        <div class="set-link-row">${icon("branch",18)}<div><strong>Review changes before publishing</strong>
-          <p>Open a repository here, inspect your changes and confirm before pushing commits.</p></div></div>
+        <div class="set-link-row">${icon("lock", 18)}<div><strong>Choose repositories on GitHub</strong>
+          <p>Limit VectoCode to only the repositories you want to work with.</p></div></div>
+        <div class="set-link-row">${icon("branch", 18)}<div><strong>Review changes before publishing</strong>
+          <p>Open a repository here, inspect your changes, and confirm before pushing commits.</p></div></div>
       </div>
     </div>`;
   }
@@ -204,29 +232,55 @@ export function githubSettingsHtml(): string {
   const login = ghStatus.login || "connected";
   const avatar = safeHttps(ghStatus.avatar ?? ghStatus.avatarUrl);
   const chooseMore = safeHttps(ghStatus.chooseMore);
-  const count = ghRepos.length || (typeof ghStatus.repos === "number" ? ghStatus.repos : ghStatus.reposCount ?? 0);
+  const totalCount = ghRepos.length || (typeof ghStatus.repos === "number" ? ghStatus.repos : ghStatus.reposCount ?? 0);
+  const privCount = ghRepos.filter((r) => r.private).length;
+  const pubCount = ghRepos.filter((r) => !r.private).length;
+  const localCount = ghRepos.filter((r) => !!matchingLocalProject(r)).length;
+  const shownList = reposOpen || repoQuery.trim().length > 0;
 
-  return `<div data-testid="github-settings" style="display:flex;flex-direction:column;gap:10px">
-    <div class="hline-card">
-      <div class="hrow">
-        <div class="txt">
-          <div class="t" style="gap:8px">
-            ${avatar ? `<img src="${esc(avatar)}" alt="${esc(login)}" style="width:20px;height:20px;border-radius:50%;object-fit:cover">` : icon("github", 15)}
-            <span>@${esc(login)}</span>
-            <span class="badge green">Connected</span>
-            <span class="mono" style="font-size:11px;color:var(--text-3)">${count} ${count === 1 ? "repository" : "repositories"}</span>
+  const filterTabs: { id: RepoFilter; label: string; count: number }[] = [
+    { id: "all", label: "All", count: totalCount },
+    { id: "private", label: "Private", count: privCount },
+    { id: "public", label: "Public", count: pubCount },
+    { id: "local", label: "In VectoCode", count: localCount },
+  ];
+
+  return `<div data-testid="github-settings">
+    <div class="gh-account-row">
+      <div class="gh-account-id">
+        ${avatar ? `<img class="gh-avatar" src="${esc(avatar)}" alt="${esc(login)}">` : brandIcon("github", 26)}
+        <div style="min-width:0">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong>@${esc(login)}</strong>
+            <span class="prov-acct-status is-ok"><span class="dot6 green" aria-hidden="true"></span><span>Connected</span></span>
           </div>
-          <div class="s">Open a repository, push commits and request a review on GitHub.</div>
-        </div>
-        <div class="ctl">
-          <button class="btn-sec btn-sm" data-act="gh-refresh-repos" ${ghBusy ? "disabled" : ""}>Refresh</button>
-          ${chooseMore ? `<button type="button" class="btn-sec btn-sm ext-key-link" style="display:inline-flex;align-items:center;gap:5px" data-act="gh-open-external" data-url="${esc(chooseMore)}">Choose repositories on GitHub ${icon("external", 11)}</button>` : ""}
-          <button class="btn-ghost btn-sm btn-danger" data-act="gh-disconnect" ${ghBusy ? "disabled" : ""}>Disconnect</button>
+          <div class="s" style="font-size:12.5px;color:var(--text-2);margin-top:2px">${totalCount} ${totalCount === 1 ? "repository" : "repositories"} synced${localCount ? ` · ${localCount} in VectoCode` : ""}</div>
         </div>
       </div>
+      <div class="btn-row">
+        <button type="button" class="btn-sec btn-sm" data-act="gh-refresh-repos" ${ghBusy ? "disabled" : ""}>${icon("refresh", 13)} Refresh</button>
+        ${chooseMore ? `<button type="button" class="btn-sec btn-sm ext-key-link" data-act="gh-open-external" data-url="${esc(chooseMore)}">Manage on GitHub ${icon("external", 12)}</button>` : ""}
+        <button type="button" class="btn-ghost btn-sm btn-danger" data-act="gh-disconnect" ${ghBusy ? "disabled" : ""}>Disconnect</button>
+      </div>
     </div>
-    <input class="field" id="gh-repo-search" type="search" placeholder="Search repositories..." aria-label="Search repositories" value="${esc(repoQuery)}" style="width:100%;height:32px">
-    <div class="gh-list" id="gh-repo-list">${repoRowsHtml()}</div>
+
+    <div class="gh-drawer-bar">
+      <button type="button" class="gh-drawer-toggle" data-act="gh-toggle-repos" aria-expanded="${shownList}" aria-controls="gh-repo-list">
+        ${icon("chev", 14)}
+        <span>Repositories</span>
+        <span class="gh-drawer-sub">${shownList ? `Showing ${filteredRepos().length} of ${totalCount}` : `${totalCount} available · click to expand`}</span>
+      </button>
+    </div>
+
+    <div class="filter-bar gh-filters" role="tablist" aria-label="Filter repositories">
+      ${filterTabs.map((t) => `<button type="button" role="tab" aria-selected="${repoFilter === t.id}" class="${repoFilter === t.id ? "on" : ""}" data-act="gh-filter" data-filter="${t.id}">${esc(t.label)}<span class="gh-tab-count">${t.count}</span></button>`).join("")}
+    </div>
+
+    <div class="gh-drawer-controls">
+      <input class="field" id="gh-repo-search" type="search" placeholder="Search ${totalCount} repositories..." aria-label="Search repositories" autocomplete="off" spellcheck="false" value="${esc(repoQuery)}">
+    </div>
+
+    <div class="gh-list" id="gh-repo-list" ${shownList ? "" : "hidden"}>${repoRowsHtml()}</div>
   </div>`;
 }
 
@@ -250,7 +304,7 @@ export function projectGithubStripHtml(): string {
   const ov = currentCheckout() ? projState.data : null;
   if (!ov) {
     return `<div class="gh-strip" data-testid="project-github-strip">
-      <div class="rp-sec-label" style="margin-bottom:0"><span style="display:inline-flex;align-items:center;gap:6px">${icon("github", 13)}<span>GitHub</span></span><span class="n">${projState.loading ? "Checking..." : "Offline"}</span></div>
+      <div class="rp-sec-label" style="margin-bottom:0"><span style="display:inline-flex;align-items:center;gap:6px">${brandIcon("github", 14)}<span>GitHub</span></span><span class="n">${projState.loading ? "Checking..." : "Offline"}</span></div>
     </div>`;
   }
 
@@ -279,13 +333,13 @@ export function projectGithubStripHtml(): string {
 
   return `<div class="gh-strip" data-testid="project-github-strip">
     <div class="rp-sec-label" style="margin-bottom:0">
-      <span style="display:inline-flex;align-items:center;gap:6px;min-width:0">${icon("github", 13)}<span class="mono ell">${esc(ov.ownerRepo)}</span></span>
+      <span style="display:inline-flex;align-items:center;gap:6px;min-width:0">${brandIcon("github", 14)}<span class="mono ell">${esc(ov.ownerRepo)}</span></span>
       <button class="x-btn" style="width:22px;height:22px" data-act="gh-proj-refresh" title="Refresh GitHub status" aria-label="Refresh GitHub status">${icon("refresh", 12)}</button>
     </div>
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--text-2)">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-2)">
       <span style="display:inline-flex;align-items:center;gap:4px">${icon("branch", 11)}<span class="mono">${esc(branch)}</span></span>
       ${syncBits.length ? `<span class="mono" style="color:var(--vecto)">${esc(syncBits.join(" · "))}</span>` : ""}
-      <span style="margin-left:auto;color:var(--text-3)">${ov.reviewsAvailable === false ? "Reviews unavailable" : `${prs.length}${prs.length === 15 ? "+" : ""} open review${prs.length === 1 ? "" : "s"}`}</span>
+      <span style="margin-left:auto;color:var(--text-3)">${ov.reviewsAvailable === false ? "Reviews offline" : `${prs.length}${prs.length === 15 ? "+" : ""} open review${prs.length === 1 ? "" : "s"}`}</span>
     </div>
     <div class="btn-row">
       <button class="btn-sec btn-sm" data-act="gh-push" ${blocked ? "disabled" : ""}>Push commits</button>
@@ -295,10 +349,10 @@ export function projectGithubStripHtml(): string {
     </div>
     ${prs.length ? `<div style="display:flex;flex-direction:column;gap:4px;padding-top:4px;border-top:1px solid var(--line)">${prs.slice(0, 4).map((pr) => {
       const link = safeHttps(pr.url);
-      return `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px;min-width:0">
+      return `<div style="display:flex;align-items:center;gap:6px;font-size:12px;min-width:0">
         <span class="mono" style="color:var(--green);flex-shrink:0">#${pr.number}</span>
         <span class="ell" style="flex:1;color:var(--text-2)">${esc(pr.title)}</span>
-        <span class="mono" style="font-size:10.5px;color:var(--text-3);flex-shrink:0">${esc(pr.headBranch)}</span>
+        <span class="mono" style="font-size:12px;color:var(--text-3);flex-shrink:0">${esc(pr.headBranch)}</span>
         ${link ? `<button type="button" class="x-btn" style="width:22px;height:22px;flex-shrink:0" data-act="gh-open-external" data-url="${esc(link)}" aria-label="Open PR #${pr.number} on GitHub" title="Open on GitHub">${icon("external", 11)}</button>` : ""}
       </div>`;
     }).join("")}</div>` : ""}
@@ -470,10 +524,38 @@ export function initGithub(): void {
     const t = e.target as HTMLInputElement;
     if (t.id === "gh-repo-search") {
       repoQuery = t.value;
+      if (repoQuery.trim()) reposOpen = true;
       const list = document.getElementById("gh-repo-list");
-      if (list) list.innerHTML = repoRowsHtml();
+      const toggle = document.querySelector<HTMLElement>('[data-act="gh-toggle-repos"]');
+      if (list) {
+        list.hidden = !(reposOpen || repoQuery.trim().length > 0);
+        list.innerHTML = repoRowsHtml();
+      }
+      if (toggle) toggle.setAttribute("aria-expanded", String(reposOpen || repoQuery.trim().length > 0));
     }
   });
+
+  acts["gh-toggle-repos"] = () => {
+    reposOpen = !reposOpen;
+    emit("settings");
+  };
+
+  acts["gh-filter"] = (b) => {
+    const next = b.dataset.filter as RepoFilter;
+    if (next === "all" || next === "private" || next === "public" || next === "local") {
+      repoFilter = next;
+      reposOpen = true;
+      emit("settings");
+    }
+  };
+
+  acts["gh-open-local"] = async (b) => {
+    const pid = b.dataset.projectId;
+    if (!pid) return;
+    await selectProject(pid);
+    state.view = "chat";
+    emit("nav");
+  };
 
   acts["gh-refresh-status"] = () => void refreshGithubStatus();
 
@@ -481,7 +563,7 @@ export function initGithub(): void {
     const url = b.dataset.url;
     if (!url) return;
     await openExternalUrl(url);
-    toast("Opened GitHub in your browser — click Refresh when finished.");
+    toast("Opened GitHub in your browser. Click Refresh when finished.");
   };
 
   acts["gh-connect"] = async () => {
@@ -500,7 +582,7 @@ export function initGithub(): void {
         }
       }
       if (opened) {
-        toast("Opened GitHub in your browser — approve setup there and VectoCode will connect automatically.");
+        toast("Opened GitHub in your browser. Approve setup there and VectoCode will connect automatically.");
       } else {
         submitManifestForm(r.action, r.manifest);
       }
@@ -527,7 +609,7 @@ export function initGithub(): void {
         opened = false;
       }
       if (opened) {
-        toast("Opened GitHub sign-in in your browser — finish there and VectoCode will connect automatically.");
+        toast("Opened GitHub sign-in in your browser. Finish there and VectoCode will connect automatically.");
       } else {
         window.open(r.url, "_blank", "noopener");
       }
@@ -565,6 +647,7 @@ export function initGithub(): void {
     try {
       await post("/api/github/disconnect", {});
       ghRepos = [];
+      reposOpen = false;
       toast("GitHub disconnected.");
       await refreshGithubStatus();
     } catch (e) {
@@ -597,8 +680,8 @@ export function initGithub(): void {
     const { ownerRepo, branch } = ov;
     const push = action === "push";
     const ok = push
-      ? await confirmBox("Push commits?", `Send commits from “${branch}” to ${ownerRepo} on GitHub? Local edits stay on this device.`, "Push commits")
-      : await confirmBox("Update branch?", `Get “${branch}” from ${ownerRepo}. If the folder is clean and Git can move it forward safely, your local files will update.`, "Update branch");
+      ? await confirmBox("Push commits?", `Send commits from "${branch}" to ${ownerRepo} on GitHub? Local edits stay on this device.`, "Push commits")
+      : await confirmBox("Update branch?", `Get "${branch}" from ${ownerRepo}. If the folder is clean and Git can move it forward safely, your local files will update.`, "Update branch");
     if (!ok || state.projectId !== pid || state.worktree !== worktree || ghBusy) return;
     ghBusy = true;
     emit("github");
@@ -606,7 +689,7 @@ export function initGithub(): void {
       const result = await post<{ branch: string; message?: string }>(
         `/api/projects/${encodeURIComponent(pid)}/github/${action}`, { branch, worktree, ownerRepo },
       );
-      toast(push ? `Pushed commits from “${result.branch}” to ${ownerRepo}.` : result.message || "Branch checked.");
+      toast(push ? `Pushed commits from "${result.branch}" to ${ownerRepo}.` : result.message || "Branch checked.");
       if (state.projectId !== pid || state.worktree !== worktree) return;
       await loadProjectGithub(pid);
       if (!push) emit("changes", "files");
@@ -637,7 +720,7 @@ export function initGithub(): void {
       okLabel: "Continue",
     });
     if (!name?.trim()) return;
-    if (!(await confirmBox("Create and push?", `Create or finish linking “${name.trim()}” privately on GitHub and send commits from “${branch}” to its default branch? Local edits stay here.`, "Create and push"))) return;
+    if (!(await confirmBox("Create and push?", `Create or finish linking "${name.trim()}" privately on GitHub and send commits from "${branch}" to its default branch? Local edits stay here.`, "Create and push"))) return;
     if (state.projectId !== pid || state.worktree !== worktree) return;
     ghBusy = true;
     emit("github");
@@ -659,5 +742,4 @@ export function initGithub(): void {
       emit("github");
     }
   };
-
 }

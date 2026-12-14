@@ -31,9 +31,21 @@
 .ck-tabs button[aria-pressed=true] { color:var(--text); border-color:var(--vc-accent-ink); }
 .ck-tools,.ck-tools label,.ck-guard,.ck-line,.ck-actions { display:flex; align-items:center; gap:10px; }
 .ck-tools { margin-bottom:18px; }
-.ck-tools label { min-width:0; flex:1; border-bottom:1px solid var(--vc-control); color:var(--text-3); }
-.ck-tools label:focus-within { border-color:var(--vc-accent-ink); }
-.ck-tools input { min-width:0; flex:1; background:none; padding:7px 0; font:inherit; border:0; outline:none; color:var(--text); }
+.ck-tools label, .ck-tools .ck-search {
+  min-width:0; flex:1; height:34px; padding:0 10px; gap:8px;
+  border-radius:7px; background:var(--elevated); border:1px solid var(--line-2); color:var(--text-3);
+  transition:border-color 120ms var(--ease), color 120ms var(--ease);
+}
+.ck-tools label:hover, .ck-tools .ck-search:hover { border-color:var(--line-3); }
+.ck-tools label:focus-within, .ck-tools .ck-search:focus-within {
+  border-color:color-mix(in srgb,var(--vc-accent-ink) 58%,var(--line-2));
+  color:var(--text-2);
+}
+.ck-tools input {
+  min-width:0; flex:1; height:100%; background:transparent; padding:0; font:inherit;
+  border:0; outline:none; box-shadow:none; color:var(--text);
+}
+.ck-tools input:focus, .ck-tools input:focus-visible { outline:none; box-shadow:none; }
 .ck-tools button { color:var(--text-2); width:25px; }
 .ck-tools svg,.ck-line svg { flex-shrink:0; }
 #project-checks summary { cursor:pointer; color:var(--text-2); padding-block:9px; font-size:.95em; }

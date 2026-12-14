@@ -1,4 +1,5 @@
-import { esc, icon, $ } from "./dom";
+import { esc, icon } from "./dom";
+import { brandIcon } from "./brand-icons";
 import { state, emit, toast } from "./state";
 import { post, tryGet, ApiError, q } from "./api";
 import { acts } from "./actions";
@@ -34,7 +35,7 @@ const CONNECTOR_GUIDES: Record<string, ConnectorGuide> = {
     links: [{ label: "Get your key", url: "https://linear.app/settings/api" }],
   },
   web_search: {
-    tip: "Create a free search API key from Brave or Tavily and paste it below—VectoCode detects the provider automatically.",
+    tip: "Create a free search API key from Brave or Tavily and paste it below. VectoCode detects the provider automatically.",
     links: [
       { label: "Get Brave key", url: "https://api.search.brave.com/app/keys" },
       { label: "Get Tavily key", url: "https://app.tavily.com/home" },
@@ -68,8 +69,8 @@ function isConnectorInputFocused(root: HTMLElement): boolean {
   return !!ae && root.contains(ae) && ae.matches("input, textarea, select");
 }
 
-const WORKSPACE_IDS = new Set(["github", "notion", "slack", "linear", "google_workspace"]);
-const AUTOMATION_IDS = new Set(["web_search", "webhooks", "mcp_builtin"]);
+const WORKSPACE_IDS = new Set(["github", "notion", "slack", "linear", "google_workspace", "figma", "canva"]);
+const AUTOMATION_IDS = new Set(["web_search", "webhooks", "mcp_builtin", "supabase", "stripe", "vercel"]);
 
 function displayNameFor(c: ConnectorInfo): string {
   if (c.id === "mcp_builtin") return "Built-in Browser, Vault & Screen Tools";
@@ -78,7 +79,7 @@ function displayNameFor(c: ConnectorInfo): string {
 
 function displayDescFor(c: ConnectorInfo): string {
   if (c.id === "mcp_builtin") {
-    return "Assigned models can navigate the active browser tab. Each computer action, including screen capture, requires separate desktop approval. Deny it or turn off this connector to stop access.";
+    return "Lets approved models read and navigate the built-in browser. Screen actions always ask for approval first.";
   }
   return c.description;
 }
@@ -86,24 +87,10 @@ function displayDescFor(c: ConnectorInfo): string {
 function displayDetailFor(c: ConnectorInfo): string {
   if (c.id === "mcp_builtin") {
     return c.connected
-      ? "Registered. Choose which models may use vectocode-tools in Model access."
-      : "Register the built-in tools here, then choose their models in Model access.";
+      ? "Ready. Choose which models can use it under AI Tool Servers (MCP)."
+      : "Turn on here, then choose which models can use it under AI Tool Servers (MCP).";
   }
   return c.detail;
-}
-
-function connectorIconName(id: string): string {
-  switch (id) {
-    case "github": return "github";
-    case "notion": return "file";
-    case "slack": return "hive";
-    case "linear": return "layers";
-    case "web_search": return "globe";
-    case "webhooks": return "link";
-    case "google_workspace": return "folder";
-    case "mcp_builtin": return "monitor";
-    default: return "plug";
-  }
 }
 
 function matchesFilter(c: ConnectorInfo, filter: CategoryFilter): boolean {
@@ -129,19 +116,20 @@ function dotClassFor(c: ConnectorInfo): string {
 const STATUS_LABELS: Record<string, string> = {
   connected: "Connected",
   working: "Connected",
-  ready: "Connected",
-  not_set_up: "Not set up",
+  ready: "Ready",
+  not_set_up: "Not connected",
   not_connected: "Not connected",
   disconnected: "Not connected",
   needs_sign_in: "Needs sign-in",
   needs_setup: "Needs setup",
   needs_auth: "Needs setup",
   needs_allow: "Needs approval",
-  app_created: "App ready",
+  app_created: "Ready to sign in",
   setup: "Needs setup",
-  partial: "Partially set up",
+  partial: "Partially connected",
   error: "Needs attention",
   invalid: "Needs attention",
+  unavailable: "Needs setup",
 };
 
 function statusLabelFor(c: ConnectorInfo): string {
@@ -183,14 +171,14 @@ function connectorFormHtml(c: ConnectorInfo): string {
   const detailText = guide?.tip || displayDetailFor(c);
   return `<div class="conn-cfg" data-testid="conn-form-${esc(c.id)}">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      ${detailText ? `<div class="s" style="font-size:12px;color:var(--text-2);flex:1;min-width:200px">${esc(detailText)}</div>` : ""}
-      ${guide ? `<div class="btn-row">${guide.links.map((lk) => `<button type="button" class="btn-sec btn-sm ext-key-link" data-act="conn-open-url" data-url="${esc(lk.url)}">${esc(lk.label)} &rarr;</button>`).join("")}</div>` : ""}
+      ${detailText ? `<div class="s" style="font-size:12.5px;color:var(--text-2);flex:1;min-width:200px">${esc(detailText)}</div>` : ""}
+      ${guide ? `<div class="btn-row">${guide.links.map((lk) => `<button type="button" class="btn-sec btn-sm ext-key-link" data-act="conn-open-url" data-url="${esc(lk.url)}">${esc(lk.label)} ${icon("external", 12)}</button>`).join("")}</div>` : ""}
     </div>
     ${fields.length ? `<div class="form-grid">${fields.map((f) => {
       const inputId = `conn-in-${c.id}-${f.key}`;
       const val = draft[f.key] ?? "";
       return `<div class="${fields.length === 1 ? "full" : ""}">
-        <label style="display:block;font-size:11.5px;color:var(--text-2);margin-bottom:4px" for="${esc(inputId)}">${esc(f.label)}</label>
+        <label style="display:block;font-size:12px;color:var(--text-2);margin-bottom:4px" for="${esc(inputId)}">${esc(f.label)}</label>
         <input class="field ${f.secret ? "mono" : ""}" id="${esc(inputId)}" data-conn-id="${esc(c.id)}" data-conn-field="${esc(f.key)}" type="${f.secret ? "password" : "text"}" autocomplete="${f.secret ? "new-password" : "off"}" placeholder="${esc(f.placeholder)}" value="${esc(val)}" style="width:100%">
       </div>`;
     }).join("")}</div>` : ""}
@@ -220,7 +208,7 @@ function connectorRowHtml(c: ConnectorInfo): string {
   if (isGithub) {
     buttons += `<button type="button" class="btn-sec btn-sm" data-act="conn-open-github" data-testid="conn-open-github">Open GitHub</button>`;
     if (c.connected) {
-      buttons += `<button type="button" class="btn-sec btn-sm" data-act="conn-test" data-id="github" ${busy ? "disabled" : ""}>${busy ? "Testing..." : "Test connection"}</button>`;
+      buttons += `<button type="button" class="btn-sec btn-sm" data-act="conn-test" data-id="github" ${busy ? "disabled" : ""}>${busy ? "Testing..." : "Test"}</button>`;
     }
   } else if (isBuiltin) {
     buttons += `<button type="button" class="switch" role="switch" aria-label="${esc(name)}" aria-checked="${c.connected}" data-act="conn-toggle-builtin" data-testid="conn-toggle-builtin" ${busy ? "disabled" : ""}></button>`;
@@ -228,7 +216,7 @@ function connectorRowHtml(c: ConnectorInfo): string {
     if (guide && !c.connected && !expanded) {
       const primary = guide.links[0];
       if (primary) {
-        buttons += `<button type="button" class="btn-ghost btn-sm ext-key-link" data-act="conn-open-url" data-url="${esc(primary.url)}">${esc(primary.label)} &rarr;</button>`;
+        buttons += `<button type="button" class="btn-ghost btn-sm ext-key-link" data-act="conn-open-url" data-url="${esc(primary.url)}">${esc(primary.label)} ${icon("external", 12)}</button>`;
       }
     }
     if (hasFields) {
@@ -237,32 +225,36 @@ function connectorRowHtml(c: ConnectorInfo): string {
       buttons += `<button type="button" class="btn-cta btn-sm" data-act="conn-quick-connect" data-id="${esc(c.id)}" ${busy ? "disabled" : ""}>${busy ? "Connecting..." : "Connect"}</button>`;
     }
     if (c.connected) {
-      buttons += `<button type="button" class="btn-sec btn-sm" data-act="conn-test" data-id="${esc(c.id)}" ${busy ? "disabled" : ""}>${busy ? "Testing..." : "Test connection"}</button>`;
+      buttons += `<button type="button" class="btn-sec btn-sm" data-act="conn-test" data-id="${esc(c.id)}" ${busy ? "disabled" : ""}>${busy ? "Testing..." : "Test"}</button>`;
       buttons += `<button type="button" class="btn-ghost btn-sm btn-danger" data-act="conn-disconnect" data-id="${esc(c.id)}" ${busy ? "disabled" : ""}>Disconnect</button>`;
     }
   }
 
   const subNote = res
-    ? `<div class="btn-row" style="margin-top:4px" data-testid="conn-result-${esc(c.id)}"><span class="badge ${res.ok ? "green" : "red"}">${res.ok ? "Working" : "Check failed"}</span><span class="s" style="font-size:12px;color:var(--text-3)">${esc(res.detail)}</span></div>`
+    ? `<div class="btn-row" style="margin-top:4px;gap:6px" data-testid="conn-result-${esc(c.id)}"><span class="dot6 ${res.ok ? "green" : "red"}" aria-hidden="true"></span><span style="font-size:12px;color:${res.ok ? "var(--green)" : "var(--red)"}">${res.ok ? "Working" : "Check failed"}</span><span style="font-size:12px;color:var(--text-2)">${esc(res.detail)}</span></div>`
     : detail && !expanded
-      ? `<div class="s" style="font-size:11.5px;color:var(--text-3);margin-top:2px">${esc(detail)}</div>`
+      ? `<div class="s" style="font-size:12px;color:var(--text-3);margin-top:2px">${esc(detail)}</div>`
       : "";
 
-  return `<div class="conn-row" data-testid="connector-row-${esc(c.id)}" data-id="${esc(c.id)}">
-    <div style="display:flex;align-items:center;gap:12px;min-width:200px;flex:1">
-      <span class="conn-ic" aria-hidden="true">${icon(connectorIconName(c.id), 15)}</span>
+  const iconHint = c.id === "web_search" || c.id === "webhooks"
+    ? `${c.account ?? ""} ${c.detail ?? ""}`
+    : `${c.id} ${c.name}`;
+  const fallbackIc = c.id === "web_search" ? "globe" : c.id === "webhooks" ? "link" : "plug";
+  return `<div class="conn-row set-row" data-testid="connector-row-${esc(c.id)}" data-id="${esc(c.id)}">
+    <div class="conn-row-l">
+      ${brandIcon(iconHint, 22, fallbackIc)}
       <div class="txt" style="min-width:0;flex:1">
-        <div class="t" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:500">
+        <div class="t" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:520;color:var(--text)">
           <span>${esc(name)}</span>
-          ${!isBuiltin && c.account ? `<span class="mono" style="font-size:11px;color:var(--text-3);font-weight:400">${esc(c.account)}</span>` : ""}
+          ${!isBuiltin && c.account ? `<span class="mono" style="font-size:12px;color:var(--text-3);font-weight:400">${esc(c.account)}</span>` : ""}
         </div>
-        <div class="s" style="font-size:12px;color:var(--text-3)">${esc(desc)}</div>
+        <div class="s" style="font-size:12.5px;color:var(--text-2)">${esc(desc)}</div>
         ${subNote}
       </div>
     </div>
     <div class="ctl btn-row" style="flex-wrap:wrap;justify-content:flex-end;flex-shrink:0">
-      <span class="conn-status" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-2);margin-right:4px">
-        <span class="dot6 ${dotCls}"></span>
+      <span class="conn-status">
+        <span class="dot6 ${dotCls}" aria-hidden="true"></span>
         <span>${esc(stLabel)}</span>
       </span>
       ${buttons}
@@ -284,16 +276,16 @@ export function connectorsSettingsHtml(): string {
     ["automation", "Automation"],
   ];
 
-  const summary = cState.loading ? "Checking service connections…"
-    : cState.unavailable ? "Service connections unavailable. Check the engine and refresh."
+  const summary = cState.loading ? "Checking connected apps..."
+    : cState.unavailable ? "Service connections are offline. Check that the local engine is running, then refresh."
     : total ? `${connectedCount} of ${total} connected. Keys and tokens stay in your encrypted keychain.`
     : "No services listed. Refresh to check again.";
 
   return `<div class="conn-hub" data-testid="connectors-settings" id="conn-root">
     <div class="conn-top btn-row" style="justify-content:space-between;margin-bottom:10px">
-      <span class="s" style="font-size:12.5px;color:var(--text-3)">${esc(summary)}</span>
+      <span class="s" style="font-size:13px;color:var(--text-2)">${esc(summary)}</span>
       <div class="btn-row">
-        ${showPipeBtn ? `<button type="button" class="btn-cta btn-sm" data-act="conn-pipe-builtin" data-testid="conn-pipe-builtin" ${cState.busyId === "mcp_builtin" ? "disabled" : ""}>${cState.busyId === "mcp_builtin" ? "Turning on..." : "Turn on Built-in Browser &amp; Screen Tools"}</button>` : ""}
+        ${showPipeBtn ? `<button type="button" class="btn-cta btn-sm" data-act="conn-pipe-builtin" data-testid="conn-pipe-builtin" ${cState.busyId === "mcp_builtin" ? "disabled" : ""}>${cState.busyId === "mcp_builtin" ? "Turning on..." : "Turn on Built-in Tools"}</button>` : ""}
         <button type="button" class="btn-sec btn-sm" data-act="conn-refresh" data-testid="conn-refresh" ${cState.loading ? "disabled" : ""}>${icon("refresh", 13)} Refresh</button>
       </div>
     </div>
@@ -373,7 +365,7 @@ export async function refreshConnectors(): Promise<void> {
   connRefreshInFlight = (async () => {
     cState.loading = true;
     try {
-      const r = await tryGet<any>("/api/connectors" + q({project_id:state.projectId}), null);
+      const r = await tryGet<any>("/api/connectors" + q({ project_id: state.projectId }), null);
       const list = Array.isArray(r) ? r : (r?.connectors ?? r?.items);
       cState.unavailable = !Array.isArray(list);
       cState.items = Array.isArray(list) ? list : [];
@@ -426,7 +418,7 @@ export function initConnectorsView(): void {
     const url = b.dataset.url;
     if (!url) return;
     await openExternalUrl(url);
-    toast("Opened key page in your browser—copy your key and paste it back here.");
+    toast("Opened key page in your browser. Copy your key and paste it back here.");
   };
 
   acts["conn-pipe-builtin"] = async () => {
@@ -467,11 +459,11 @@ export function initConnectorsView(): void {
     if (cState.expandedId && cState.expandedId !== id) {
       syncDraftFromDom(cState.expandedId);
     }
-    if(cState.expandedId === id) cState.drafts.delete(id);
+    if (cState.expandedId === id) cState.drafts.delete(id);
     cState.expandedId = cState.expandedId === id ? null : id;
     patchConnectorsDom();
     if (cState.expandedId) {
-      $<HTMLInputElement>(`[data-conn-id="${CSS.escape(id)}"][data-conn-field]`)?.focus();
+      document.querySelector<HTMLInputElement>(`[data-conn-id="${CSS.escape(id)}"][data-conn-field]`)?.focus();
     }
   };
 

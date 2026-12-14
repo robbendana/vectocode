@@ -49,7 +49,7 @@ function capture(): void {
   if (!sel || sel.rangeCount !== 1 || sel.isCollapsed) { if (pop && !pop.el.contains(document.activeElement)) dismiss(); return; }
   const range = sel.getRangeAt(0).cloneRange();
   const host = sourceRow(range.startContainer);
-  const selection = sel.toString();
+  const selection = sel.toString().replace(/\r\n?/g, "\n");
   if (!host || host !== sourceRow(range.endContainer) || !selection.trim()) { dismiss(); return; }
   const msg = state.messages.find(m => m.id === host.dataset.replySource);
   if (!msg || (msg.threadId && msg.threadId !== state.threadId)) { dismiss(); return; }
@@ -71,7 +71,7 @@ function capture(): void {
     ${icon("reply",16)} <span>Reply</span></button><i></i>${micButton()}`;
   document.getElementById("pop-host")!.append(el);
   pop = { host, range, el, mic: el.querySelector("button[data-act=reply-mic]")!, pending: false, stale: false,
-    source, start, end, key, original: range.toString(), owner, route: requestRoute() };
+    source, start, end, key, original: range.toString().replace(/\r\n?/g, "\n"), owner, route: requestRoute() };
   observe?.disconnect();
   observe = new ResizeObserver(schedule);
   observe.observe(el);
@@ -128,7 +128,7 @@ function reanchor() {
       const range = document.createRange();
       range.setStart(at(p.start), p.start.offset);
       range.setEnd(at(p.end), p.end.offset);
-      if (range.toString() === p.original) {
+      if (range.toString().replace(/\r\n?/g, "\n") === p.original) {
         p.range = range;
         if (p.field) mark(p);
         schedule();

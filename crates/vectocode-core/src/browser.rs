@@ -1,4 +1,4 @@
-//! Real local Chromium CDP browser engine with live JPEG screencast streaming,
+//! Real local Chromium CDP browser engine with live HiDPI PNG screencast streaming,
 //! interactive mouse/keyboard/scroll forwarding, computer-use snapshot/action APIs,
 //! safety policy guardrails, SSRF web-fetch check, and domain-locked Vault login autofill.
 
@@ -511,13 +511,62 @@ pub fn discover_chromium_binary() -> Option<PathBuf> {
     None
 }
 
+pub const DEFAULT_BROWSER_DPR: f64 = 1.5;
+pub const MIN_BROWSER_DPR: f64 = 1.0;
+pub const MAX_BROWSER_DPR: f64 = 2.0;
+
+pub fn normalize_browser_dpr(raw: Option<f64>) -> f64 {
+    match raw {
+        Some(v) if v.is_finite() => v.clamp(MIN_BROWSER_DPR, MAX_BROWSER_DPR),
+        _ => DEFAULT_BROWSER_DPR,
+    }
+}
+
+fn format_scale_factor(dpr: f64) -> String {
+    let rounded = (normalize_browser_dpr(Some(dpr)) * 100.0).round() / 100.0;
+    let s = format!("{rounded:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn screencast_dimensions(width: u32, height: u32, dpr: f64) -> (u32, u32) {
+    let scale = normalize_browser_dpr(Some(dpr));
+    let max_w = ((width as f64) * scale).round().clamp(320.0, 5120.0) as u32;
+    let max_h = ((height as f64) * scale).round().clamp(240.0, 3200.0) as u32;
+    (max_w, max_h)
+}
+
+fn device_metrics_params(width: u32, height: u32, dpr: f64) -> Value {
+    let scale = normalize_browser_dpr(Some(dpr));
+    json!({
+        "width": width,
+        "height": height,
+        "screenWidth": width,
+        "screenHeight": height,
+        "deviceScaleFactor": scale,
+        "mobile": false
+    })
+}
+
+fn screencast_params(width: u32, height: u32, dpr: f64) -> Value {
+    let (max_w, max_h) = screencast_dimensions(width, height, dpr);
+    json!({
+        "format": "png",
+        "maxWidth": max_w,
+        "maxHeight": max_h,
+        "everyNthFrame": 1
+    })
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum BrowserWsEvent {
     Frame {
         data: String,
+        format: String,
+        mime: String,
         width: u32,
         height: u32,
+        dpr: f64,
         url: String,
         title: String,
     },
@@ -528,6 +577,7 @@ pub enum BrowserWsEvent {
         title: String,
         width: u32,
         height: u32,
+        dpr: f64,
     },
 }
 
@@ -544,6 +594,7 @@ pub struct LiveBrowserStatus {
     pub title: String,
     pub width: u32,
     pub height: u32,
+    pub dpr: f64,
     pub profile_dir: String,
 }
 
@@ -634,6 +685,8 @@ struct BrowserMeta {
     title: String,
     width: u32,
     height: u32,
+    dpr: f64,
+    host_dpr: f64,
     chromium_path: String,
 }
 
@@ -722,6 +775,7 @@ impl LiveBrowserManager {
                     title: m.title,
                     width: m.width,
                     height: m.height,
+                    dpr: m.dpr,
                     profile_dir: self.profile_dir().display().to_string(),
                 };
             }
@@ -737,20 +791,34 @@ impl LiveBrowserManager {
             title: String::new(),
             width: 1280,
             height: 800,
+            dpr: DEFAULT_BROWSER_DPR,
             profile_dir: self.profile_dir().display().to_string(),
         }
     }
 
     pub async fn start(&self, req: StartBrowserReq) -> BrowserResult<LiveBrowserStatus> {
+        self.start_with_dpr(req, None).await
+    }
+
+    pub async fn start_with_dpr(
+        &self,
+        req: StartBrowserReq,
+        dpr: Option<f64>,
+    ) -> BrowserResult<LiveBrowserStatus> {
         let target_w = req.width.unwrap_or(1280).clamp(320, 2560);
         let target_h = req.height.unwrap_or(800).clamp(240, 1600);
+        let target_dpr = normalize_browser_dpr(dpr);
+        let host_dpr = match dpr {
+            Some(v) if v.is_finite() => v.clamp(MIN_BROWSER_DPR, MAX_BROWSER_DPR),
+            _ => MAX_BROWSER_DPR,
+        };
         let visible = req.visible.unwrap_or(false);
         let start_url = match req.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => normalize_browser_url(raw)?,
             None => "about:blank".to_string(),
         };
 
-        // Check if already alive with the same window visibility mode.
+        // Check if already alive with the same window visibility mode and sufficient headless DPI.
         {
             let guard = self.session.read().await;
             if let Some(handle) = guard.as_ref().cloned() {
@@ -758,17 +826,17 @@ impl LiveBrowserManager {
                 let alive = matches!(child.try_wait(), Ok(None));
                 drop(child);
                 if alive {
-                    let cur_visible = handle
-                        .meta
-                        .read()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .visible;
-                    if cur_visible == visible {
+                    let (cur_visible, cur_host_dpr) = {
+                        let m = handle.meta.read().unwrap_or_else(|e| e.into_inner());
+                        (m.visible, m.host_dpr)
+                    };
+                    let dpr_compatible = visible || target_dpr <= cur_host_dpr + 0.01;
+                    if cur_visible == visible && dpr_compatible {
                         drop(guard);
                         if req.url.as_deref().is_some_and(|s| !s.trim().is_empty()) {
                             self.navigate(&start_url).await?;
                         }
-                        self.resize(target_w, target_h).await?;
+                        self.resize_with_dpr(target_w, target_h, dpr).await?;
                         return Ok(self.status().await);
                     }
                 }
@@ -809,7 +877,11 @@ impl LiveBrowserManager {
             .arg(format!("--window-size={target_w},{target_h}"));
 
         if !visible {
-            cmd.arg("--headless=new");
+            cmd.arg("--headless=new")
+                .arg(format!(
+                    "--force-device-scale-factor={}",
+                    format_scale_factor(host_dpr)
+                ));
             #[cfg(windows)]
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
@@ -901,6 +973,8 @@ impl LiveBrowserManager {
             title: "Loading...".into(),
             width: target_w,
             height: target_h,
+            dpr: target_dpr,
+            host_dpr,
             chromium_path: bin.display().to_string(),
         }));
         let last_frame = Arc::new(RwLock::new(None));
@@ -965,24 +1039,43 @@ impl LiveBrowserManager {
                             let _ = cmd_tx_ack.send(ack);
                         }
                         if let Some(data) = params.get("data").and_then(Value::as_str) {
-                            let dw = params["metadata"]["deviceWidth"].as_u64().map(|n| n as u32);
+                            let dw = params["metadata"]["deviceWidth"]
+                                .as_u64()
+                                .map(|n| n as u32)
+                                .or_else(|| {
+                                    params["metadata"]["deviceWidth"]
+                                        .as_f64()
+                                        .filter(|v| v.is_finite() && *v > 0.0)
+                                        .map(|n| n.round() as u32)
+                                });
                             let dh = params["metadata"]["deviceHeight"]
                                 .as_u64()
-                                .map(|n| n as u32);
+                                .map(|n| n as u32)
+                                .or_else(|| {
+                                    params["metadata"]["deviceHeight"]
+                                        .as_f64()
+                                        .filter(|v| v.is_finite() && *v > 0.0)
+                                        .map(|n| n.round() as u32)
+                                });
                             let snap = {
                                 let mut m = meta_reader.write().unwrap_or_else(|e| e.into_inner());
-                                if let Some(w) = dw.filter(|w| *w >= 100) {
-                                    m.width = w;
-                                }
-                                if let Some(h) = dh.filter(|h| *h >= 100) {
-                                    m.height = h;
+                                if m.visible {
+                                    if let Some(w) = dw.filter(|w| *w >= 100) {
+                                        m.width = w;
+                                    }
+                                    if let Some(h) = dh.filter(|h| *h >= 100) {
+                                        m.height = h;
+                                    }
                                 }
                                 m.clone()
                             };
                             let ev = BrowserWsEvent::Frame {
                                 data: data.to_string(),
+                                format: "png".to_string(),
+                                mime: "image/png".to_string(),
                                 width: snap.width,
                                 height: snap.height,
+                                dpr: snap.dpr,
                                 url: snap.url,
                                 title: snap.title,
                             };
@@ -1009,6 +1102,7 @@ impl LiveBrowserManager {
                                 title: snap.title,
                                 width: snap.width,
                                 height: snap.height,
+                                dpr: snap.dpr,
                             });
                         }
                     }
@@ -1034,6 +1128,7 @@ impl LiveBrowserManager {
                             title: snap.title,
                             width: snap.width,
                             height: snap.height,
+                            dpr: snap.dpr,
                         });
                     }
                     _ => {}
@@ -1072,25 +1167,14 @@ impl LiveBrowserManager {
             let _ = send_cdp(
                 &handle,
                 "Emulation.setDeviceMetricsOverride",
-                json!({
-                    "width": target_w,
-                    "height": target_h,
-                    "deviceScaleFactor": 1,
-                    "mobile": false
-                }),
+                device_metrics_params(target_w, target_h, target_dpr),
             )
             .await;
         }
         let _ = send_cdp(
             &handle,
             "Page.startScreencast",
-            json!({
-                "format": "jpeg",
-                "quality": 78,
-                "maxWidth": target_w,
-                "maxHeight": target_h,
-                "everyNthFrame": 1
-            }),
+            screencast_params(target_w, target_h, target_dpr),
         )
         .await;
 
@@ -1133,6 +1217,7 @@ impl LiveBrowserManager {
             title: String::new(),
             width: 1280,
             height: 800,
+            dpr: DEFAULT_BROWSER_DPR,
         });
     }
 
@@ -1199,24 +1284,38 @@ impl LiveBrowserManager {
         tokio::time::sleep(Duration::from_millis(250)).await;
         ensure_page_focused(&handle).await;
         refresh_meta_from_dom(&handle, &self.events_tx).await;
+        emit_crisp_settle_frame(&handle, &self.events_tx).await;
         Ok(self.status().await)
     }
 
     pub async fn resize(&self, width: u32, height: u32) -> BrowserResult<()> {
+        self.resize_with_dpr(width, height, None).await
+    }
+
+    pub async fn resize_with_dpr(
+        &self,
+        width: u32,
+        height: u32,
+        dpr: Option<f64>,
+    ) -> BrowserResult<()> {
         let w = width.clamp(320, 2560);
         let h = height.clamp(240, 1600);
         let handle = self.require_handle().await?;
-        let cur_visible = {
+        let (cur_visible, eff_dpr) = {
             let mut m = handle.meta.write().unwrap_or_else(|e| e.into_inner());
             m.width = w;
             m.height = h;
-            m.visible
+            if let Some(raw) = dpr.filter(|v| v.is_finite()) {
+                m.dpr = raw.clamp(MIN_BROWSER_DPR, MAX_BROWSER_DPR);
+            }
+            (m.visible, m.dpr)
         };
         if !cur_visible {
+            sync_headless_window_bounds(&handle, w, h).await;
             let _ = send_cdp(
                 &handle,
                 "Emulation.setDeviceMetricsOverride",
-                json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false }),
+                device_metrics_params(w, h, eff_dpr),
             )
             .await;
         }
@@ -1224,16 +1323,11 @@ impl LiveBrowserManager {
         let _ = send_cdp(
             &handle,
             "Page.startScreencast",
-            json!({
-                "format": "jpeg",
-                "quality": 78,
-                "maxWidth": w,
-                "maxHeight": h,
-                "everyNthFrame": 1
-            }),
+            screencast_params(w, h, eff_dpr),
         )
         .await;
         ensure_page_focused(&handle).await;
+        emit_crisp_settle_frame(&handle, &self.events_tx).await;
         Ok(())
     }
 
@@ -2020,7 +2114,7 @@ async fn send_cdp(handle: &LiveBrowserHandle, method: &str, params: Value) -> Br
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, tx);
     let mut message = json!({ "id": id, "method": method, "params": params });
-    if !method.starts_with("Target.") {
+    if !method.starts_with("Target.") && !method.starts_with("Browser.") {
         message["sessionId"] = json!(
             handle
                 .pages
@@ -2090,6 +2184,7 @@ async fn refresh_meta_from_dom(
             title: snap.title,
             width: snap.width,
             height: snap.height,
+            dpr: snap.dpr,
         });
     }
 }
@@ -2118,6 +2213,74 @@ async fn ensure_page_focused(handle: &LiveBrowserHandle) {
     )
     .await;
     let _ = send_cdp(handle, "Page.bringToFront", json!({})).await;
+}
+
+async fn sync_headless_window_bounds(handle: &LiveBrowserHandle, width: u32, height: u32) {
+    let target_id = handle
+        .pages
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .active
+        .clone();
+    if target_id.is_empty() {
+        return;
+    }
+    if let Ok(win) = send_cdp(
+        handle,
+        "Browser.getWindowForTarget",
+        json!({ "targetId": target_id }),
+    )
+    .await
+        && let Some(window_id) = win.get("windowId").and_then(Value::as_i64)
+    {
+        let _ = send_cdp(
+            handle,
+            "Browser.setWindowBounds",
+            json!({
+                "windowId": window_id,
+                "bounds": { "width": width, "height": height }
+            }),
+        )
+        .await;
+    }
+}
+
+async fn emit_crisp_settle_frame(
+    handle: &LiveBrowserHandle,
+    events_tx: &broadcast::Sender<BrowserWsEvent>,
+) {
+    let Ok(res) = send_cdp(
+        handle,
+        "Page.captureScreenshot",
+        json!({ "format": "png", "fromSurface": true }),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(data) = res.get("data").and_then(Value::as_str) else {
+        return;
+    };
+    if data.is_empty() {
+        return;
+    }
+    let snap = handle
+        .meta
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let ev = BrowserWsEvent::Frame {
+        data: data.to_string(),
+        format: "png".to_string(),
+        mime: "image/png".to_string(),
+        width: snap.width,
+        height: snap.height,
+        dpr: snap.dpr,
+        url: snap.url,
+        title: snap.title,
+    };
+    *handle.last_frame.write().unwrap_or_else(|e| e.into_inner()) = Some(ev.clone());
+    let _ = events_tx.send(ev);
 }
 
 fn default_key_code(key: &str) -> String {
@@ -2338,6 +2501,131 @@ fn key_to_vk(key: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidpi_dpr_clamping_and_screencast_params_use_crisp_png() {
+        assert_eq!(normalize_browser_dpr(None), DEFAULT_BROWSER_DPR);
+        assert_eq!(normalize_browser_dpr(Some(f64::NAN)), DEFAULT_BROWSER_DPR);
+        assert_eq!(normalize_browser_dpr(Some(0.5)), 1.0);
+        assert_eq!(normalize_browser_dpr(Some(1.25)), 1.25);
+        assert_eq!(normalize_browser_dpr(Some(2.0)), 2.0);
+        assert_eq!(normalize_browser_dpr(Some(4.0)), 2.0);
+
+        assert_eq!(format_scale_factor(1.0), "1");
+        assert_eq!(format_scale_factor(1.25), "1.25");
+        assert_eq!(format_scale_factor(1.5), "1.5");
+        assert_eq!(format_scale_factor(2.0), "2");
+
+        let metrics = device_metrics_params(1280, 800, 1.5);
+        assert_eq!(metrics["width"], 1280);
+        assert_eq!(metrics["height"], 800);
+        assert_eq!(metrics["screenWidth"], 1280);
+        assert_eq!(metrics["screenHeight"], 800);
+        assert_eq!(metrics["deviceScaleFactor"], 1.5);
+        assert_eq!(metrics["mobile"], false);
+
+        let cast = screencast_params(1000, 640, 1.5);
+        assert_eq!(cast["format"], "png");
+        assert_eq!(cast["maxWidth"], 1500);
+        assert_eq!(cast["maxHeight"], 960);
+        assert_eq!(cast["everyNthFrame"], 1);
+
+        let cast_2x = screencast_params(1280, 800, 2.0);
+        assert_eq!(cast_2x["maxWidth"], 2560);
+        assert_eq!(cast_2x["maxHeight"], 1600);
+
+        let ev = BrowserWsEvent::Frame {
+            data: "abc".into(),
+            format: "png".into(),
+            mime: "image/png".into(),
+            width: 1000,
+            height: 640,
+            dpr: 1.5,
+            url: "https://example.com".into(),
+            title: "Example".into(),
+        };
+        let serialized = serde_json::to_value(&ev).unwrap();
+        assert_eq!(serialized["type"], "frame");
+        assert_eq!(serialized["format"], "png");
+        assert_eq!(serialized["mime"], "image/png");
+        assert_eq!(serialized["dpr"], 1.5);
+    }
+
+    fn decode_png_dimensions(b64: &str) -> (u32, u32) {
+        use base64::Engine as _;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .expect("valid base64 PNG");
+        assert!(
+            raw.len() >= 24 && &raw[..8] == b"\x89PNG\r\n\x1a\n",
+            "expected PNG signature"
+        );
+        let w = u32::from_be_bytes([raw[16], raw[17], raw[18], raw[19]]);
+        let h = u32::from_be_bytes([raw[20], raw[21], raw[22], raw[23]]);
+        (w, h)
+    }
+
+    #[tokio::test]
+    async fn live_chromium_emits_physical_hidpi_png_frames_across_start_and_resize() {
+        if discover_chromium_binary().is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("vc-brw-hidpi-{}", uuid::Uuid::new_v4()));
+        let mgr = LiveBrowserManager::new(dir.clone());
+        let st = mgr
+            .start_with_dpr(
+                StartBrowserReq {
+                    url: Some("about:blank".into()),
+                    width: Some(460),
+                    height: Some(700),
+                    visible: Some(false),
+                },
+                Some(1.5),
+            )
+            .await
+            .expect("start headless browser at 1.5x");
+        assert_eq!((st.width, st.height, st.dpr), (460, 700, 1.5));
+
+        let initial_frame = mgr.latest_frame().await.expect("initial HiDPI PNG frame");
+        match initial_frame {
+            BrowserWsEvent::Frame {
+                data,
+                format,
+                mime,
+                width,
+                height,
+                dpr,
+                ..
+            } => {
+                assert_eq!(format, "png");
+                assert_eq!(mime, "image/png");
+                assert_eq!((width, height, dpr), (460, 700, 1.5));
+                assert_eq!(decode_png_dimensions(&data), (690, 1050));
+            }
+            other => panic!("expected Frame event, got {other:?}"),
+        }
+
+        mgr.resize_with_dpr(1100, 780, Some(1.5))
+            .await
+            .expect("resize narrow->wide at 1.5x");
+        let resized_frame = mgr.latest_frame().await.expect("resized HiDPI PNG frame");
+        match resized_frame {
+            BrowserWsEvent::Frame {
+                data,
+                width,
+                height,
+                dpr,
+                ..
+            } => {
+                assert_eq!((width, height, dpr), (1100, 780, 1.5));
+                assert_eq!(decode_png_dimensions(&data), (1650, 1170));
+            }
+            other => panic!("expected Frame event, got {other:?}"),
+        }
+
+        mgr.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn mouse_events_keep_click_and_wheel_fields_separate() {

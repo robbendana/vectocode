@@ -3,12 +3,24 @@
 use super::packs::PACK_VOICES;
 use super::*;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(super) struct Ready {
     pub whisper: bool,
     pub piper: bool,
     pub kokoro: bool,
     pub kitten: bool,
+    pub kokoro_tier: &'static str,
+}
+impl Default for Ready {
+    fn default() -> Self {
+        Self {
+            whisper: false,
+            piper: false,
+            kokoro: false,
+            kitten: false,
+            kokoro_tier: "none",
+        }
+    }
 }
 impl Ready {
     pub fn available(self, cfg: &PersistedVoiceConfig) -> bool {
@@ -29,14 +41,17 @@ pub(super) async fn readiness(cfg: &PersistedVoiceConfig, dir: &Path) -> Ready {
             piper: true,
             kokoro: true,
             kitten: true,
+            kokoro_tier: "standard_int8",
         };
     }
     if cfg.built_in() {
+        let tier = packs::kokoro_tier(dir);
         return Ready {
             whisper: packs::ready(dir, "whisper"),
-            kokoro: packs::ready(dir, "kokoro"),
+            kokoro: tier != "none",
             piper: packs::ready(dir, "piper"),
             kitten: packs::ready(dir, "kitten"),
+            kokoro_tier: tier,
         };
     }
     let piper_cli = matches!((std::env::var("PIPER_BIN"),std::env::var("PIPER_VOICE_MODEL")),
@@ -51,6 +66,7 @@ pub(super) async fn readiness(cfg: &PersistedVoiceConfig, dir: &Path) -> Ready {
         piper: piper || piper_cli,
         kitten: false,
         kokoro,
+        kokoro_tier: if kokoro { "hd_onnx" } else { "none" },
     }
 }
 
@@ -62,6 +78,7 @@ pub(super) fn ready_sync(cfg: &PersistedVoiceConfig, dir: &Path) -> Ready {
             piper: true,
             kokoro: true,
             kitten: true,
+            kokoro_tier: "standard_int8",
         };
     }
     let cfg = cfg.clone();
@@ -242,9 +259,13 @@ impl PersistedVoiceConfig {
             }
             self.speaker = self.local_speaker().into();
         }
-        if !["kokoro", "piper", "kitten"]
+        if !["kokoro", "kokoro-hq", "piper", "kitten"]
             .into_iter()
-            .filter(|k| !self.built_in() || *k == self.local_tts_engine)
+            .filter(|k| {
+                !self.built_in()
+                    || *k == self.local_tts_engine
+                    || (self.local_tts_engine == "kokoro" && *k == "kokoro-hq")
+            })
             .flat_map(packs::voices)
             .any(|(id, _)| *id == self.local_pack_speaker)
         {
@@ -277,6 +298,7 @@ impl PersistedVoiceConfig {
             local_piper_ready: ready.piper,
             local_kokoro_ready: ready.kokoro,
             local_kitten_ready: ready.kitten,
+            kokoro_tier: ready.kokoro_tier.to_string(),
             keychain_configured: flags,
         }
     }
@@ -300,19 +322,41 @@ impl PersistedVoiceConfig {
     }
 
     pub async fn speak_local(&self, dir: &Path, text: &str) -> Result<Vec<u8>, String> {
+        self.speak_local_for_speaker(dir, text, None).await
+    }
+
+    pub async fn speak_local_for_speaker(
+        &self,
+        data_dir: &Path,
+        text: &str,
+        speaker_override: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > 1200 {
             return Err("Use between one and 1,200 characters for local playback.".into());
         }
-        let speaker = check_voice(self.local_speaker()).map_err(|e| e.to_string())?;
+        let raw_speaker = speaker_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.local_speaker());
+        let speaker = check_voice(raw_speaker).map_err(|e| e.to_string())?;
         let pcm = if self.built_in() {
-            if !packs::voices(&self.local_tts_engine)
+            let allowed = packs::voices(&self.local_tts_engine)
                 .iter()
                 .any(|(id, _)| *id == speaker)
-            {
+                || (self.local_tts_engine == "kokoro"
+                    && packs::voices("kokoro-hq")
+                        .iter()
+                        .any(|(id, _)| *id == speaker))
+                || (speaker_override.is_some()
+                    && ["kokoro", "kokoro-hq", "piper", "kitten"]
+                        .into_iter()
+                        .flat_map(packs::voices)
+                        .any(|(id, _)| *id == speaker));
+            if !allowed {
                 return Err("Choose a voice from the selected local pack.".into());
             }
-            packs::synthesize(dir, text, &speaker).await?
+            packs::synthesize(data_dir, text, &speaker).await?
         } else if self.kokoro() {
             synthesize_kokoro(&self.local_kokoro_url, text, &speaker).await?
         } else {
@@ -320,7 +364,7 @@ impl PersistedVoiceConfig {
                 .await
                 .ok_or("The selected local Piper voice is unavailable.")?
         };
-        if pcm.is_empty() || pcm.len() % 2 != 0 || pcm.len() > 16 * 1024 * 1024 {
+        if pcm.is_empty() || !pcm.len().is_multiple_of(2) || pcm.len() > 16 * 1024 * 1024 {
             return Err("The local speaker returned invalid audio.".into());
         }
         Ok(pcm)
@@ -379,6 +423,8 @@ pub(super) fn catalog(config: &PersistedVoiceConfig, provider: String) -> VoiceC
             gender: String::new(),
             language_code: if id.starts_with("es_MX") {
                 "es-MX"
+            } else if id.starts_with("ef_") || id.starts_with("em_") {
+                "es-ES"
             } else if id.starts_with('b') {
                 "en-GB"
             } else {

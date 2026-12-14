@@ -1,11 +1,12 @@
-.provider-usage .pc-h { flex-wrap: wrap; gap: 8px; }
+.provider-usage .pc-h { flex-wrap: wrap; gap: 8px; display: flex; align-items: center; justify-content: space-between; }
 .provider-usage .field { width: auto; }
-.provider-usage-table { overflow-x: auto; margin-block: 8px; }
+.provider-usage-table { overflow-x: auto; margin-block: 10px; }
 .provider-usage-table table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-.provider-usage-table :is(th, td) { padding: 8px 6px; white-space: nowrap; text-align: end; }
-.provider-usage-table th { font-weight: 500; }
+.provider-usage-table :is(th, td) { padding: 9px 6px; white-space: nowrap; text-align: end; }
+.provider-usage-table th { font-weight: 520; }
 .provider-usage-table thead { color: var(--text-2); }
 .provider-usage-table th:first-child { text-align: start; padding-inline-start: 0; }
-.provider-usage-table tr { border-bottom: 1px solid var(--line, #333); }
+.provider-usage-table tr { border-bottom: 1px solid var(--settings-line, var(--line)); }
 .provider-usage-table tbody tr:last-child { border: 0; }
-.provider-usage-table small { display: block; font-size: inherit; font-weight: 400; color: var(--text-2); }
+.provider-usage-table .usage-prov-cell { display: inline-flex; align-items: center; gap: 7px; }
+.provider-usage-table small { display: block; font-size: 12px; font-weight: 400; color: var(--text-2); }

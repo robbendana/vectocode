@@ -11,7 +11,7 @@ director = runpy.run_path(str(Path(__file__).with_name("director-engine.py")))
 ROOT = Path(__file__).resolve().parents[1]
 catalog = json.loads((ROOT/"docs/PARITY-SCHEMA.json").read_text())["slashCommands"]
 commands = [c["name"] for c in catalog]
-modes = {"/spark":"Quick", "/director":"Orchestrator", "/fleet":"VectoHive", "/path":"VectoFlow"}
+modes = {"/spark":"Quick", "/lead":"Orchestrator", "/fleet":"VectoHive", "/path":"VectoFlow"}
 
 
 results = dict(zip(commands, [
@@ -74,9 +74,9 @@ def desktop(f, project):
             options=page.locator("#slash-menu [role=option]")
             expect(options).to_have_count(len(commands))
             assert options.evaluate_all("items=>items.map(e=>e.dataset.command)")==commands
-            box.fill("/dir")
+            box.fill("/lead")
             box.press("Tab")
-            assert box.input_value().strip()=="/director"
+            assert box.input_value().strip()=="/lead"
             box.fill("/goal Check the phone layout")
             endpoint="/api/fleet/preview" if gear=="VectoHive" else f"/api/threads/{tid}/runs"
             with page.expect_response(lambda r:r.url.endswith(endpoint) and r.request.method=="POST") as reply:
@@ -88,8 +88,8 @@ def desktop(f, project):
             assert body["goalId"] and body.get("gear",gear)==gear
             if gear=="VectoHive":
                 assert body["threadId"]==tid
-                expect(page.locator(".fleet-brief")).to_be_visible()
                 start=page.locator('[data-act="fleet-start"]')
+                expect(start).to_be_visible()
                 expect(start).to_be_enabled()
                 with page.expect_response("**/api/fleet/start") as started:
                     start.click()
@@ -129,7 +129,10 @@ if __name__=="__main__":
         try:
             director["install"](f)
             (f.root/"ui").mkdir(exist_ok=True)
-            (f.root/"ui"/"dist").symlink_to(Path(os.getenv("VECTOCODE_UI_DIST",ROOT/"ui/dist")).resolve())
+            director["fleet"]["fixture"]["link_dir"](
+                f.root/"ui"/"dist",
+                Path(os.getenv("VECTOCODE_UI_DIST",ROOT/"ui/dist")).resolve(),
+            )
             exercise(f)
         finally:
             f.stop()

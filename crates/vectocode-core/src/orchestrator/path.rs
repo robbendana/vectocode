@@ -32,11 +32,12 @@ pub(super) fn binding_for(
         .settings
         .resolve(Some(&p.project_id), p.project_root.as_deref());
     let context=p.db.with(|c|Ok(c.query_row(
-        "SELECT t.model,t.provider,t.effort,t.mode,t.shield_mode,t.worktree_path,COALESCE(p.path,'')
+        "SELECT t.model,t.provider,t.effort,t.mode,t.shield_mode,t.worktree_path,COALESCE(p.path,''),t.executor_model,t.executor_effort
          FROM threads t LEFT JOIN projects p ON p.id=t.project_id WHERE t.id=?1 AND t.project_id=?2
          AND t.archived=0 AND (t.project_id='default' OR p.archived=0)",
         params![p.thread_id,p.project_id],|r|Ok(json!([r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
-            r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?]))
+            r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,
+            r.get::<_,String>(7)?,r.get::<_,String>(8)?]))
     ).optional()?)).map_err(|_|STALE)?.ok_or(STALE)?;
     if context[5]
         .as_str()
@@ -64,13 +65,18 @@ pub(super) fn binding_for(
         evidence::checkout_key(cwd)
     }
     .ok_or(STALE)?;
+    let (exec_provider, exec_model) = if let Some((ep, em, _)) = resolved_executor(p) {
+        (ep, em)
+    } else {
+        (p.provider.clone(), p.model.clone())
+    };
     let access = crate::adapters::launch_access(
         &p.db,
         &p.settings,
         Some(&p.project_id),
         p.project_root.as_deref(),
-        &p.provider,
-        &p.model,
+        &exec_provider,
+        &exec_model,
         &p.shield_mode,
     )?;
     let values = json!([
@@ -177,9 +183,10 @@ impl RunRegistry {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(run.to_string(), pending);
-        let _ = p
-            .events_tx
-            .send(json!({"type":"run.plan_ready","threadId":p.thread_id,"runId":run}));
+        super::emit_event(
+            &p.events_tx,
+            json!({"type":"run.plan_ready","threadId":p.thread_id,"runId":run}),
+        );
         if *cancel.borrow() {
             return Err("Stopped before execution.".into());
         }

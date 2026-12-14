@@ -1,8 +1,13 @@
 //! A single lead owns the answer and edits. The lead can send a bounded,
 //! read-only assignment to an approved model, inspect the report and decide
 //! again. The model never supplies a command, provider, working copy or grant.
+use super::queue::pending_steers;
 use super::*;
+use crate::adapters::{
+    AdapterRunRequest, StreamEvent, StreamRunRequest, detect_local_endpoints, run_prompt_stream,
+};
 use crate::routing::Target;
+use tokio::sync::mpsc;
 
 mod horizon;
 pub(super) use horizon::run_goal;
@@ -127,17 +132,19 @@ impl Session<'_> {
         let event = WorkerTraceEvent {
             worker: name.into(),
             provider: target.provider.clone(),
+            model: Some(target.model.clone()),
+            effort: None,
             worktree: self.p.worktree.clone(),
             status: status.into(),
             summary,
             git_evidence: None,
         };
-        let _ = self
-            .p
-            .events_tx
-            .send(json!({"type":"run.worker","runId":self.id,
+        emit_event(
+            &self.p.events_tx,
+            json!({"type":"run.worker","runId":self.id,
            "threadId":self.p.thread_id, "worker":name,"provider":target.provider,
-           "worktree":self.p.worktree,"status":status,"summary":event.summary}));
+           "model":target.model,"worktree":self.p.worktree,"status":status,"summary":event.summary}),
+        );
         if let Some(prior) = self.events.iter_mut().find(|e| e.worker == name) {
             *prior = event;
         } else {
@@ -151,12 +158,14 @@ impl Session<'_> {
             self.events,
         );
         if self.timed {
-            let _ = self.p.db.with(|c| {
+            if let Err(error) = self.p.db.with(|c| {
                 Ok(c.execute(
                     "UPDATE work_goals SET progress=?1 WHERE run_id=?2",
                     params![format!("{name} · {status}"), self.id],
                 )?)
-            });
+            }) {
+                tracing::warn!(%error, run_id = %self.id, "Could not update work_goals progress.");
+            }
         }
     }
 
@@ -243,6 +252,8 @@ impl Session<'_> {
             session_id: None,
             state_dir: p.db.data_dir.join("adapter-state"),
             local_endpoint_url: endpoint,
+            system_prompt: None,
+            thread_id: None,
         };
         let (tx, mut rx) = mpsc::channel(64);
         if self.timed && p.gear == "VectoHive" {
@@ -284,7 +295,7 @@ impl Session<'_> {
                         q,
                         "From live Claude run",
                     );
-                    let _ = p.events_tx.send(json!({"type":"quota.updated"}));
+                    emit_event(&p.events_tx, json!({"type":"quota.updated"}));
                 }
                 _ => {}
             }
@@ -336,7 +347,7 @@ pub(super) async fn direct(
             break;
         }
         let prompt = format!(
-            r#"VectoDirector decision. You remain the lead. Inspect this task in read-only mode.
+            r#"VectoLead decision. You remain the lead. Inspect this task in read-only mode.
 If you can finish yourself or have enough evidence, return {{"finish":true}}.
 Otherwise assign one specific piece of work to an approved helper, e.g. {{"finish":false,"assignment":{{"helper":1,"task":"Identify the layout rule that clips the form and propose a fix."}}}}.
 Use different specialists for different needs. After each report, decide whether to ask another helper, challenge a proposed change or finish. Local models can only reason from text.
@@ -373,7 +384,7 @@ User request: {}"#,
         }
         let helper = &approval.helpers[step.helper - 1];
         let prompt = format!(
-            "VectoDirector assignment. Work read-only. Investigate or draft the requested change. Give file references, evidence and uncertainty. No edits, external actions, delegation or publication. Local text models must say what they could not inspect.\nAssignment: {}\nOriginal request: {}",
+            "VectoLead assignment. Work read-only. Investigate or draft the requested change. Give file references, evidence and uncertainty. No edits, external actions, delegation or publication. Local text models must say what they could not inspect.\nAssignment: {}\nOriginal request: {}",
             step.task, p.prompt
         );
         let result = session

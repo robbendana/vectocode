@@ -28,7 +28,7 @@ def engine(home):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
-    env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR") if key in os.environ}
+    env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR") if key in os.environ}
     env.update(HOME=str(home), USERPROFILE=str(home), VECTOCODE_TEST_ADAPTER="1",
                VECTOCODE_PORT=str(port), VECTOCODE_DATA_DIR=str(home / "data"),
                VECTOCODE_UI_DIR=str(ui.resolve()))
@@ -73,9 +73,10 @@ def run(home, origin):
             return page.locator(f'[data-act="{name}"]:visible').first
 
         def open_plugins():
-            if not action("open-ext").is_visible():
-                action("toggle-ext").click()
-            page.locator('[data-act="open-ext"][data-tab="plugins"]').click()
+            if not page.locator('[data-act="nav"][data-view="extensions"]:visible').count():
+                action("toggle-sb-nav").click()
+            page.locator('[data-act="nav"][data-view="extensions"]').click()
+            page.locator("#ext-tab-plugins").click()
             expect(action("plugin-create")).to_be_visible()
 
         def inventory(pid):

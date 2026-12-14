@@ -15,28 +15,26 @@ def install(f):
     (f.repo / "package.json").write_text(json.dumps({"scripts": {"test": "node tests/example.js"}}))
     f.git("add", "package.json")
     f.git("-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-m", "add test recipe")
-    check = f.bin / "npm"
-    check.write_text("""#!/usr/bin/env python3
+    fleet["fixture"]["install_py_shim"](f.bin, "npm", """#!/usr/bin/env python3
 from pathlib import Path
 import sys
 assert sys.argv[1:]==["run","test"]
-with (Path.home()/"checks").open("a") as log:
+with (Path.home()/"checks").open("a", encoding="utf-8") as log:
     print(Path.cwd(),file=log)
-if "fixed" not in Path("src/example.txt").read_text():
+if "fixed" not in Path("src/example.txt").read_text(encoding="utf-8"):
     print("The narrow layout still clips the button")
     sys.exit(1)
 print("Mobile and desktop passed")
 """)
-    check.chmod(0o700)
     cli = f.bin / "claude"
     cli.write_text(cli.read_text().replace('if (root / "hold").exists():', '''
 prompt=sys.argv[-1]
 def reply(data):
     print(json.dumps({"type":"assistant","message":{"content":[{"type":"text","text":json.dumps(data)}]}}))
     raise SystemExit(0)
-if prompt.startswith(("VectoDirector", "Goal planning.", "Goal review.")):
+if prompt.startswith(("VectoLead", "VectoDirector", "Goal planning.", "Goal review.")):
     assert "plan" in sys.argv and "--resume" not in sys.argv, sys.argv
-if prompt.startswith("VectoDirector decision."):
+if prompt.startswith(("VectoLead decision.", "VectoDirector decision.")):
     if "five specialists" in prompt:
         count=prompt.count("layout-proof")
         if count>=5: reply({"finish":True})
@@ -45,7 +43,7 @@ if prompt.startswith("VectoDirector decision."):
     if "lead alone" in prompt or "keyboard-proof" in prompt: reply({"finish":True})
     if "layout-proof" in prompt: reply({"finish":False,"assignment":{"helper":2,"task":"Challenge the layout and check keyboard access"}})
     reply({"finish":False,"assignment":{"helper":1,"task":"Find clipping at phone width"}})
-if prompt.startswith("VectoDirector assignment."):
+if prompt.startswith(("VectoLead assignment.", "VectoDirector assignment.")):
     if "force change" in prompt: Path("hello.txt").write_text("unauthorized change")
     print("layout-proof" if "Find clipping" in prompt else "keyboard-proof")
     raise SystemExit(0)

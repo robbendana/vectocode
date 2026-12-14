@@ -91,6 +91,9 @@ const demoRuns: Record<string, any[]> = {
     tokensEstimate: 184, elapsedMs: 620, finalMessageId: null, startedAt: iso(2),
   }],
 };
+const demoSteers: Record<string, any[]> = {
+  thr_d2: [{ id: "s1", content: "Also keep the old token for 30 seconds", status: "queued", createdAt: iso(1) }],
+};
 export async function demoApi(method: string, path: string, body: any): Promise<any> {
   await new Promise((r) => setTimeout(r, 30));
   const url = new URL(path, "http://x");
@@ -134,7 +137,7 @@ export async function demoApi(method: string, path: string, body: any): Promise<
     if (m(/^\/api\/projects\/[^/]+\/checkpoints$/)) return { checkpoints: [{ id: "ckpt_1", ref: "refs/vectocode/checkpoints/thr_d1/1", sha: "a1b2c3d4", message: "Before the login fix", createdAt: iso(45) }] };
     if (p === "/api/threads") return { threads };
     if (m(/^\/api\/threads\/[^/]+\/runs$/)) { const id = p.split("/")[3]; return { runs: demoRuns[id] ?? [] }; }
-    if (m(/^\/api\/threads\/[^/]+\/messages$/)) { const id = p.split("/")[3]; return { messages: messages[id] ?? [], queuedSteers: id === "thr_d2" ? [{ id: "s1", content: "Also keep the old token for 30 seconds", createdAt: iso(1) }] : [] }; }
+    if (m(/^\/api\/threads\/[^/]+\/messages$/)) { const id = p.split("/")[3]; return { messages: messages[id] ?? [], queuedSteers: demoSteers[id] ?? [] }; }
     if (m(/^\/api\/threads\/[^/]+\/context$/)) {
       const id = p.split("/")[3]; const t = threads.find((x) => x.id === id);
       const total = t?.tokenCount ?? 0;
@@ -275,7 +278,41 @@ export async function demoApi(method: string, path: string, body: any): Promise<
       list.push(u, a); const t = threads.find((x) => x.id === id); if (t) t.updatedAt = now();
       return { userMessage: u, assistantMessage: a, autoCompacted: false, compaction: null, thread: t };
     }
-    if (m(/^\/api\/threads\/[^/]+\/steer$/)) return { queued: { id: "s" + Math.random(), content: body.content, status: "queued", createdAt: now() } };
+    if (m(/^\/api\/threads\/[^/]+\/steer$/)) {
+      const id = p.split("/")[3];
+      const mode = String(body.mode ?? "queue");
+      const queue = (demoSteers[id] ??= []);
+      if (mode === "steer" || mode === "send") {
+        let text = String(body.content ?? "").trim();
+        if (body.steerId) {
+          const idx = queue.findIndex((s) => s.id === body.steerId);
+          if (idx < 0) throw new ApiError("Queued note not found.", 404, "not_found");
+          text = String(queue.splice(idx, 1)[0].content ?? "").trim();
+        }
+        if (!text) throw new ApiError("Message is empty.", 400, "empty");
+        const runs = (demoRuns[id] ??= []);
+        for (const r of runs) {
+          if (r.status === "running") { r.status = "canceled"; r.finishedAt = now(); }
+        }
+        const list = (messages[id] ??= []);
+        const u = { id: "m" + Math.random().toString(36).slice(2, 7), role: "user", kind: "chat", content: text, createdAt: now() };
+        const a = { id: "m" + Math.random().toString(36).slice(2, 7), role: "assistant", kind: "chat", content: mode === "steer" ? "Pivoted right away in demo mode." : "Sent queued note in demo mode.", createdAt: now() };
+        const run = {
+          id: "run_" + Math.random().toString(36).slice(2, 6), threadId: id, gear: body.gear ?? "Quick",
+          provider: body.provider ?? "claude", model: body.model ?? "claude-sonnet-4-6", status: "completed",
+          outputText: a.content, toolEvents: [], workerEvents: [], tokensEstimate: 64, elapsedMs: 120,
+          finalMessageId: a.id, startedAt: now(), finishedAt: now(),
+        };
+        runs.push(run);
+        list.push(u, a);
+        const th = threads.find((t) => t.id === id);
+        if (th) { th.status = "idle"; th.updatedAt = now(); }
+        return { ok: true, mode, run, message: u };
+      }
+      const item = { id: "s" + Math.random().toString(36).slice(2, 7), content: String(body.content ?? ""), status: "queued", createdAt: now() };
+      queue.push(item);
+      return { queued: item };
+    }
     if (m(/^\/api\/threads\/[^/]+\/compact$/)) {
       const id = p.split("/")[3], t = threads.find((x) => x.id === id);
       if (!t || t.status === "running") throw new ApiError("Wait for an idle chat.", 409, "busy");
@@ -287,7 +324,14 @@ export async function demoApi(method: string, path: string, body: any): Promise<
       (messages[id] ??= []).push(dm);
       return { compaction: { ...compaction, dividerMessage: dm }, thread: t };
     }
-    if (m(/^\/api\/work\/triage\/[^/]+\/action$/)) { const it = triage.find((x) => x.id === p.split("/")[4]); if (it) { it.bucket = body.action === "approve" ? "Ready to Ship" : body.action === "reject" ? "Active" : "Active"; it.status = body.action; } return { item: it }; }
+    if (m(/^\/api\/work\/triage\/[^/]+\/action$/)) {
+      const it = triage.find((x) => x.id === p.split("/")[4]);
+      if (it) {
+        if (body.action === "dismiss") { it.bucket = "Dismissed"; it.status = "dismissed"; }
+        else { it.bucket = body.action === "approve" ? "Ready to Ship" : "Active"; it.status = body.action; }
+      }
+      return { item: it };
+    }
     if (p === "/api/commands/execute") {
       const input: string = body.input ?? "";
       if (input.startsWith("!")) return { ok: true, command: "!", kind: "shell", message: `$ ${input.slice(1).trim()}\n(demo shell output)`, uiAction: null };
@@ -315,10 +359,18 @@ export async function demoApi(method: string, path: string, body: any): Promise<
     if (m(/^\/api\/schedules\/[^/]+$/)) { const s = schedules.find((x) => x.id === p.split("/")[3]); Object.assign(s ?? {}, body); return { schedule: s }; }
     return { ok: true };
   } else if (method === "DELETE") {
+    if (m(/^\/api\/threads\/[^/]+\/steer\/[^/]+$/)) {
+      const parts = p.split("/");
+      const id = parts[3], sid = decodeURIComponent(parts[5] ?? "");
+      const queue = demoSteers[id] ?? [];
+      const i = queue.findIndex((s) => s.id === sid);
+      if (i >= 0) queue.splice(i, 1);
+      return { ok: true, deleted: i >= 0 };
+    }
     if (/^\/api\/threads\/[^/]+$/.test(p)) {
       const id = p.split("/")[3];
       const i = threads.findIndex(t => t.id === id);
-      if (i >= 0) { threads.splice(i, 1); delete messages[id]; }
+      if (i >= 0) { threads.splice(i, 1); delete messages[id]; delete demoSteers[id]; }
       return {ok:i >= 0, id};
     }
     if (m(/^\/api\/review\/comments\/[^/]+$/)) { const i = comments.findIndex((x) => x.id === p.split("/")[4]); if (i >= 0) comments.splice(i, 1); }

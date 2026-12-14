@@ -343,6 +343,8 @@ impl VoiceEngine {
                     session_id: None,
                     state_dir: db.data_dir.join("adapter-state"),
                     local_endpoint_url: Some(url),
+                    system_prompt: None,
+                    thread_id: None,
                 };
                 check_binding(
                     &self.state.lock().unwrap_or_else(|e| e.into_inner()),

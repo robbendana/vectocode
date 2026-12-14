@@ -419,6 +419,7 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
     )?;
 
     // Additive column helper example for forward compatibility
+    ensure_column(c, "projects", "pinned", "INTEGER NOT NULL DEFAULT 0")?;
     ensure_column(c, "threads", "sort_order", "INTEGER NOT NULL DEFAULT 0")?;
     ensure_column(
         c,
@@ -432,6 +433,16 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
         "test_status",
         "TEXT NOT NULL DEFAULT 'unknown'",
     )?;
+    ensure_column(c, "threads", "executor_model", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_column(c, "threads", "executor_effort", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_column(c, "threads", "parent_thread_id", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_column(
+        c,
+        "threads",
+        "forked_from_message_id",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    ensure_column(c, "threads", "fork_label", "TEXT NOT NULL DEFAULT ''")?;
 
     // Phase 2 additive migrations: artifact review status/version + review_comments + review_decisions
     ensure_column(c, "artifacts", "status", "TEXT NOT NULL DEFAULT 'pending'")?;
@@ -625,6 +636,7 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
     ensure_column(c, "threads", "context_model", "TEXT")?;
     ensure_column(c, "threads", "context_provider", "TEXT")?;
     ensure_column(c, "threads", "compaction_error", "TEXT")?;
+    ensure_column(c, "threads", "atlas_digest", "TEXT NOT NULL DEFAULT ''")?;
     // Only turns with known provider and checkout provenance can enter a future prompt.
     ensure_column(c, "messages", "context_key", "TEXT")?;
     ensure_column(
@@ -777,6 +789,7 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
     ensure_column(c, "steering_queue", "worktree_label", "TEXT")?;
     ensure_column(c, "steering_queue", "checkout_key", "TEXT")?;
     ensure_column(c, "steering_queue", "delivered_run_id", "TEXT")?;
+    ensure_column(c, "steering_queue", "auto_drain", "INTEGER NOT NULL DEFAULT 0")?;
     ensure_column(c, "folder_leases", "run_id", "TEXT")?;
     ensure_column(c, "github_pending_links", "repo_id", "INTEGER")?;
     ensure_column(c, "triage_items", "run_id", "TEXT")?;
@@ -804,6 +817,20 @@ pub fn migrate(c: &Connection) -> DbResult<()> {
     c.execute_batch(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_handoff_request
          ON runs(thread_id, handoff_request_id) WHERE handoff_request_id IS NOT NULL;",
+    )?;
+
+    // Idempotent startup cleanup for stale pre-Wave-5.1 Decisions cards caused by
+    // guided setup prompts or non-Git folder diff warnings.
+    c.execute(
+        "UPDATE triage_items
+         SET status = 'Dismissed', decision = 'dismissed', updated_at = ?1
+         WHERE decision IN ('', 'pending')
+           AND (
+             title LIKE 'Review needed: [guided:%'
+             OR title LIKE 'Ready for review: [guided:%'
+             OR summary LIKE 'Git diff check unavailable%'
+           )",
+        params![now_ms()],
     )?;
 
     Ok(())
@@ -849,6 +876,16 @@ pub struct Thread {
     pub mode: String,
     pub model: String,
     pub effort: String,
+    #[serde(default)]
+    pub executor_model: String,
+    #[serde(default)]
+    pub executor_effort: String,
+    #[serde(default)]
+    pub parent_thread_id: String,
+    #[serde(default)]
+    pub forked_from_message_id: String,
+    #[serde(default)]
+    pub fork_label: String,
     pub shield_mode: String,
     pub worktree_path: String,
     pub branch: String,
@@ -963,5 +1000,112 @@ mod tests {
             .unwrap();
         assert_eq!(mode.to_lowercase(), "wal");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn additive_migration_adds_projects_pinned_column_to_legacy_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE projects (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                path TEXT NOT NULL,
+                default_branch TEXT NOT NULL DEFAULT 'main',
+                archived INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            INSERT INTO projects (id, name, path, created_at, updated_at)
+            VALUES ('proj_legacy', 'Legacy', '/tmp/legacy', 1, 1);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let pinned: i64 = conn
+            .query_row(
+                "SELECT pinned FROM projects WHERE id = 'proj_legacy'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pinned, 0);
+    }
+
+    #[test]
+    fn additive_migration_adds_thread_executor_columns_to_legacy_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE threads (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'Quick',
+                model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
+                effort TEXT NOT NULL DEFAULT 'medium',
+                shield_mode TEXT NOT NULL DEFAULT 'Balanced',
+                worktree_path TEXT NOT NULL DEFAULT 'main',
+                branch TEXT NOT NULL DEFAULT 'main',
+                status TEXT NOT NULL DEFAULT 'idle',
+                triage_status TEXT NOT NULL DEFAULT 'Active',
+                provider TEXT NOT NULL DEFAULT 'claude',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                archived INTEGER NOT NULL DEFAULT 0,
+                unread INTEGER NOT NULL DEFAULT 0,
+                tokens_used INTEGER NOT NULL DEFAULT 0,
+                context_window INTEGER NOT NULL DEFAULT 200000,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                last_prompt_at INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO threads (id, project_id, title, created_at, updated_at)
+            VALUES ('thr_legacy', 'default', 'Legacy Chat', 1, 1);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let (exec_model, exec_effort, parent_id, fork_msg, fork_label): (
+            String,
+            String,
+            String,
+            String,
+            String,
+        ) = conn
+            .query_row(
+                "SELECT executor_model, executor_effort, parent_thread_id, forked_from_message_id, fork_label FROM threads WHERE id = 'thr_legacy'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(exec_model, "");
+        assert_eq!(exec_effort, "");
+        assert_eq!(parent_id, "");
+        assert_eq!(fork_msg, "");
+        assert_eq!(fork_label, "");
+    }
+
+    #[test]
+    fn migrate_auto_dismisses_stale_guided_and_non_git_triage_cards() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO triage_items (id, project_id, thread_id, worker, title, summary, status, decision, created_at, updated_at)
+             VALUES
+               ('tri_guided_1', 'default', 'thr_1', 'orchestrator.verify', 'Review needed: [guided:/lead-setup]', 'ok', 'Needs OK', 'pending', 1, 1),
+               ('tri_guided_2', 'default', 'thr_1', 'orchestrator.verify', 'Ready for review: [guided:/fleet]', 'ok', 'Active', '', 1, 1),
+               ('tri_nongit', 'default', 'thr_1', 'orchestrator.verify', 'Review needed: Build game', 'Git diff check unavailable: not a git repo', 'Needs OK', 'pending', 1, 1),
+               ('tri_real', 'default', 'thr_1', 'orchestrator.verify', 'Review needed: Production deploy', '2 tracked files changed', 'Needs OK', 'pending', 1, 1);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let state = |id: &str| -> (String, String) {
+            conn.query_row(
+                "SELECT status, decision FROM triage_items WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(state("tri_guided_1"), ("Dismissed".into(), "dismissed".into()));
+        assert_eq!(state("tri_guided_2"), ("Dismissed".into(), "dismissed".into()));
+        assert_eq!(state("tri_nongit"), ("Dismissed".into(), "dismissed".into()));
+        assert_eq!(state("tri_real"), ("Needs OK".into(), "pending".into()));
     }
 }

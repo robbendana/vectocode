@@ -24,10 +24,11 @@ pub mod routing;
 pub mod schedules;
 pub mod settings;
 pub mod vault;
+pub mod vectocheck;
 pub mod verification;
 pub mod voice;
+pub mod workbench_atlas;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
-pub mod vectocheck;

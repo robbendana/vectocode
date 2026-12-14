@@ -20,8 +20,9 @@ function draw(canvas: HTMLCanvasElement, time: number, opening: number, energy: 
   g.setTransform(width / w, 0, 0, height / h, width / 2, height / 2);
   g.clearRect(-w / 2, -h / 2, w, h);
   const light = document.documentElement.dataset.vcAppearance === "light";
-  const unit = Math.min(h * (mini ? .8 : .6) / 36, w * (mini ? .85 : .46) / 46);
-  const span = w * (mini ? .99 : .955), amp = Math.min(h * .39, w * .2);
+  const compact = !mini && h < 135;
+  const unit = Math.min(h * (mini ? .8 : compact ? .74 : .6) / 36, w * (mini ? .85 : .46) / 46);
+  const span = w * (mini ? .99 : .955), amp = Math.min(h * (compact ? .31 : .39), w * .2);
   const count = mini ? 40 : 96, steps = mini ? 40 : 156, cut = steps * .5, tip = steps * .84;
   const metal = g.createLinearGradient(-.43 * w, -.28 * h, .43 * w, .28 * h);
   const glint = .075 * sin(time * 2.1);
@@ -108,7 +109,7 @@ function render(now: number, force = false) {
   const elapsed = Math.min(100, now - last);
   if (force || elapsed >= (mini ? 50 : 32)) {
     const target = quiet || state === "still" ? 0 : 1;
-    const strength = state === "speaking" ? 1.1 : state === "thinking" ? .42 : .45 + .8 * clamp(level() * 3);
+    const strength = state === "still" ? 0 : state === "speaking" ? 1.1 : state === "thinking" ? .42 : .42 + .82 * clamp(level() * 3);
     opening = quiet ? 0 : mix(opening, target, 1 - Math.exp(-elapsed / 280));
     if (Math.abs(opening - target) < .002) opening = target;
     energy = mix(energy, strength, 1 - Math.exp(-elapsed / 110));

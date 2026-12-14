@@ -36,7 +36,7 @@
       ["toggle-rp","Right panel","Panel derecho","","Ctrl+."],
       ["toggle-rp-expand","Expand right panel","Ampliar panel derecho","expand","Ctrl+Shift+."],
       null,
-      ["work","Work","Trabajo","branch"],
+      ["work","Work","Trabajo","hive"],
       ["files","Files","Archivos","folder"],
       ["changes","Changes","Cambios","branch"],
       ["browser","Browser","Navegador","globe"],

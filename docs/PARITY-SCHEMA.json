@@ -526,6 +526,27 @@
       "testId": "setting-cliInheritance-strictMcpConfig",
       "mergeStrategy": "override",
       "description": "Enforce strict MCP config gating when launching CLI adapters."
+    },
+    {
+      "key": "injectWorkbenchContext",
+      "scopes": ["global", "project", "local"],
+      "type": "boolean",
+      "default": true,
+      "uiSection": "workspace",
+      "testId": "setting-injectWorkbenchContext",
+      "mergeStrategy": "override",
+      "description": "Share a compact VectoCode map with models so they can guide you around the workbench."
+    },
+    {
+      "key": "runSendMode",
+      "scopes": ["global", "project", "local"],
+      "type": "enum",
+      "options": ["steer", "queue"],
+      "default": "steer",
+      "uiSection": "general",
+      "testId": "setting-run-send-mode",
+      "mergeStrategy": "override",
+      "description": "While a model is working: choose whether Enter steers immediately or queues for the next turn."
     }
   ],
   "slashCommands": [
@@ -546,12 +567,12 @@
       "expectedBehavior": "Selects Spark. The composer immediately submits a supplied task."
     },
     {
-      "name": "/director",
+      "name": "/lead",
       "aliases": [],
       "category": "Start work",
       "args": "task",
-      "description": "Let one lead direct approved helpers.",
-      "expectedBehavior": "Selects Director. With a task, the composer sends it to the lead after any required helper approvals."
+      "description": "Let one lead coordinate approved helpers.",
+      "expectedBehavior": "Selects VectoLead. With a task, the composer sends it to the lead after any required helper approvals."
     },
     {
       "name": "/path",
@@ -653,7 +674,7 @@
   "compatibilityActions": [
     {"name": "/quick", "aliases": ["/spark", "/vectospark"]},
     {"name": "/flow", "aliases": ["/path", "/vectoflow"]},
-    {"name": "/orchestrator", "aliases": ["/director", "/vectodirector", "/orch", "/conduct", "/conductor", "/vectoconduct"]},
+    {"name": "/orchestrator", "aliases": ["/lead", "/vectolead", "/director", "/vectodirector", "/orch", "/conduct", "/conductor", "/vectoconduct"]},
     {"name": "/hive", "aliases": ["/swarm", "/fleet", "/vectofleet"]},
     {"name": "/plan", "aliases": []},
     {"name": "/boost", "aliases": []},

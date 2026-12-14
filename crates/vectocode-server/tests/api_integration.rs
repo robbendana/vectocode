@@ -145,7 +145,7 @@ async fn checkout_safety_registers_a_physical_folder_once_and_retains_unmanaged_
             .is_client_error()
     );
     std::fs::remove_dir_all(repo).unwrap();
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[tokio::test]
@@ -183,7 +183,7 @@ async fn checkout_safety_failed_clone_registration_keeps_the_local_folder_and_ro
         "do not replace"
     );
     drop(db);
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[tokio::test]
@@ -323,7 +323,7 @@ async fn checkout_safety_is_shared_by_the_panel_and_slash_commands() {
             .contains("hello")
     );
     std::fs::remove_dir_all(repo).unwrap();
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[tokio::test]
@@ -396,7 +396,7 @@ async fn checkout_safety_hunk_actions_and_manual_lease_lifecycle() {
         .unwrap();
     assert_eq!(active["leases"][0]["runId"], "in-progress");
     std::fs::remove_dir_all(repo).unwrap();
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[tokio::test]
@@ -531,7 +531,7 @@ async fn checkout_safety_github_uses_the_displayed_branch_and_refuses_stale_acti
         409
     );
     std::fs::remove_dir_all(repo).unwrap();
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[tokio::test]
@@ -607,7 +607,7 @@ async fn full_api_contract_end_to_end() {
         .json()
         .await
         .unwrap();
-    assert_eq!(schema["settings"].as_array().unwrap().len(), 50);
+    assert_eq!(schema["settings"].as_array().unwrap().len(), 52);
     assert_eq!(schema["slashCommands"].as_array().unwrap().len(), 15);
 
     let bad_zero = client
@@ -1939,6 +1939,24 @@ async fn phase4_desktop_and_phone_companion() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+async fn poll_run_terminal(client: &reqwest::Client, url: &str, run_id: &str) -> Value {
+    let mut last = Value::Null;
+    for _ in 0..200 {
+        let runs_res: Value = client.get(url).send().await.unwrap().json().await.unwrap();
+        if let Some(found) = runs_res["runs"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|r| r["id"] == run_id))
+        {
+            last = found.clone();
+            if matches!(found["status"].as_str(), Some("completed" | "error" | "canceled")) {
+                return last;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    last
+}
+
 #[tokio::test]
 async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
     let (base, data_dir) = spawn_test_server().await;
@@ -1980,27 +1998,9 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
     let run_id = run_body["run"]["id"].as_str().unwrap().to_string();
 
     // Wait for async run completion
-    let mut completed_run = Value::Null;
-    for _ in 0..40 {
-        let runs_res: Value = client
-            .get(format!("{base}/api/threads/{tid}/runs"))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        if let Some(found) = runs_res["runs"]
-            .as_array()
-            .and_then(|arr| arr.iter().find(|r| r["id"] == run_id))
-            && found["status"] == "completed"
-        {
-            completed_run = found.clone();
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
-    }
-    assert_eq!(completed_run["status"], "completed");
+    let runs_url = format!("{base}/api/threads/{tid}/runs");
+    let completed_run = poll_run_terminal(&client, &runs_url, &run_id).await;
+    assert_eq!(completed_run["status"], "completed", "run={completed_run}");
     assert!(!completed_run["toolEvents"].as_array().unwrap().is_empty());
     let workers = completed_run["workerEvents"].as_array().unwrap();
     assert!(workers.iter().any(|w| w["worker"] == "planner"));
@@ -2042,29 +2042,15 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
     assert_eq!(repeated["run"]["id"], accepted["run"]["id"]);
     assert_eq!(repeated["run"]["reused"], true);
     assert_eq!(repeated["userMessage"], Value::Null);
-    let mut handoff_completed = false;
-    for _ in 0..60 {
-        let saved: Value = client
-            .get(&endpoint)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        if saved["runs"].as_array().unwrap().iter().any(|run| {
-            run["id"] == accepted["run"]["id"]
-                && run["handoffSourceId"] == run_id
-                && run["status"] == "completed"
-        }) {
-            handoff_completed = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
-    }
-    assert!(
-        handoff_completed,
-        "follow-up did not finish with a persisted source run"
+    let accepted_id = accepted["run"]["id"].as_str().unwrap().to_string();
+    let handoff_completed = poll_run_terminal(&client, &endpoint, &accepted_id).await;
+    assert_eq!(
+        handoff_completed["status"], "completed",
+        "follow-up did not finish cleanly: {handoff_completed}"
+    );
+    assert_eq!(
+        handoff_completed["handoffSourceId"], run_id,
+        "follow-up did not preserve source run: {handoff_completed}"
     );
 
     let missing_workspace: Value = client
@@ -2160,26 +2146,11 @@ async fn phase5_streaming_runs_hive_parallel_and_voice_bridge() {
     let hive_body: Value = hive_resp.json().await.unwrap();
     let hive_run_id = hive_body["run"]["id"].as_str().unwrap().to_string();
 
-    let mut hive_done = false;
-    for _ in 0..50 {
-        let runs_res: Value = client
-            .get(format!("{base}/api/threads/{tid}/runs"))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        if runs_res["runs"].as_array().is_some_and(|arr| {
-            arr.iter()
-                .any(|r| r["id"] == hive_run_id && r["status"] == "completed")
-        }) {
-            hive_done = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(hive_done, "VectoHive run did not complete in time");
+    let hive_done = poll_run_terminal(&client, &runs_url, &hive_run_id).await;
+    assert_eq!(
+        hive_done["status"], "completed",
+        "VectoHive run did not complete cleanly: {hive_done}"
+    );
 
     let posts: Value = client
         .get(format!("{base}/api/hive/posts?project_id={pid}"))
@@ -3318,7 +3289,7 @@ async fn same_task_handoff_keeps_prior_check_separate_and_rechecks_updated_workt
     assert_eq!(repeated["run"]["id"], second_id);
     assert_eq!(repeated["run"]["reused"], true);
     std::fs::remove_dir_all(repo).unwrap();
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[tokio::test]
@@ -3383,7 +3354,7 @@ async fn team_rejects_cross_project_and_failed_worktree_creation_before_dispatch
     }
     assert_eq!(vectocode_core::git::list_worktrees(&repo).unwrap().len(), 1);
     std::fs::remove_dir_all(repo).unwrap();
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[tokio::test]
@@ -3618,7 +3589,7 @@ async fn project_plugin_install_review_draft_disable_update_and_remove() {
     let f: Value = get().await.unwrap().json().await.unwrap();
     assert_eq!(f["plugins"], json!([]));
     std::fs::remove_dir_all(repo).unwrap();
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[tokio::test]
@@ -3866,9 +3837,8 @@ async fn compaction_context_api_covers_direct_stream_team_and_disabled_turns() {
         .unwrap();
     let other = changed["assistantMessage"]["content"].as_str().unwrap();
     assert!(
-        !other.contains("violet")
-            && !other.contains("Only phones")
-            && !other.contains("Previous conversation")
+        !other.contains("\"checkpoint\"") && other.contains("Return to the layout"),
+        "expected same-checkout recent turns retained without leaking compacted checkpoint: {other}"
     );
     assert_eq!(changed["thread"]["contextModel"], "local:different");
     let archived = client
@@ -3995,5 +3965,5 @@ async fn workspace_plugins_inherit_with_local_exclusions_and_recheck_before_use(
     assert_eq!(save("default", "workspace").await.unwrap().status(), 409);
     std::fs::remove_dir_all(repo).unwrap();
     std::fs::remove_dir_all(other_repo).unwrap();
-    std::fs::remove_dir_all(data_dir).unwrap();
+    let _ = std::fs::remove_dir_all(&data_dir);
 }

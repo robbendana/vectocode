@@ -32,6 +32,57 @@ import "./compact-chat.css";
 import "./selection.css";
 import { initDesktopMenu } from "./desktop-menu";
 
+const DYNAMIC_IMPORT_ERR_RE =
+  /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i;
+
+function isDynamicImportError(reason: unknown): boolean {
+  if (!reason) return false;
+  if (typeof reason === "string") return DYNAMIC_IMPORT_ERR_RE.test(reason);
+  if (typeof reason === "object") {
+    const rec = reason as { message?: unknown; name?: unknown };
+    const msg = typeof rec.message === "string" ? rec.message : String(reason);
+    return DYNAMIC_IMPORT_ERR_RE.test(msg);
+  }
+  return false;
+}
+
+function showReloadRecovery(): void {
+  const host = document.getElementById("toasts") ?? document.body;
+  if (!host) return;
+  let bar = host.querySelector<HTMLElement>('[data-testid="reload-recovery-toast"]');
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.className = "toast warn";
+    bar.dataset.testid = "reload-recovery-toast";
+    bar.setAttribute("role", "status");
+    bar.style.cssText = "pointer-events:auto;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;";
+    const msg = document.createElement("span");
+    msg.textContent = "A newer version of VectoCode is ready — reload to continue";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-cta btn-sm";
+    btn.dataset.act = "reload-app";
+    btn.textContent = "Reload";
+    bar.append(msg, btn);
+    host.append(bar);
+  }
+}
+
+window.addEventListener("vite:preloadError", (event) => {
+  event.preventDefault();
+  showReloadRecovery();
+});
+window.addEventListener("unhandledrejection", (event) => {
+  if (!isDynamicImportError(event.reason)) return;
+  event.preventDefault();
+  showReloadRecovery();
+});
+window.addEventListener("error", (event) => {
+  if (!isDynamicImportError(event.error ?? event.message)) return;
+  event.preventDefault();
+  showReloadRecovery();
+});
+
 function startShell(): void {
 const app = document.getElementById("app")!;
 const isMobile = () => window.matchMedia("(max-width: 860px)").matches;
@@ -129,6 +180,7 @@ acts["toggle-rp-expand"] = () => {
   requestAnimationFrame(() => { fitAll(); notifyBrowserResize(); });
 };
 acts["toggle-lang"] = () => setLang(getLang() === "en" ? "es" : "en");
+acts["reload-app"] = () => window.location.reload();
 acts["close-panels"] = () => document.body.classList.remove("m-sb", "m-rp");
 on("rp", applyChrome);
 on("nav", () => { applyChrome(); document.body.classList.remove("m-rp"); });

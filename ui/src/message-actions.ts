@@ -49,6 +49,7 @@ export function messageRow(m:Message, row:HTMLElement, replies:Message[]) {
   tools.translate = false;
   tools.innerHTML = `${action("copy","copy",say("Copy message","Copiar mensaje"))}
     ${action("reply","reply",say("Reply to message","Responder al mensaje"))}
+    ${!archived() ? `<button type="button" data-act="fork-from-message" data-id="${esc(m.id)}" title="${esc(say("Fork from here","Bifurcar desde aquí"))}" aria-label="${esc(say("Fork from here","Bifurcar desde aquí"))}">${icon("branch",15)}</button>` : ""}
     ${!archived() ? action("pin","pin",pin ? say("Unpin message","Desfijar mensaje") : say("Pin message","Fijar mensaje"),`aria-pressed="${pin}"`) : ""}
     ${model ? action("read",reading(m.id) ? "stop" : "speaker",readLabel(m.id),`aria-pressed="${reading(m.id)}"`) : ""}
     ${!archived() ? action("react","react",say("Add reaction","Añadir reacción"),'aria-haspopup="dialog"') : ""}

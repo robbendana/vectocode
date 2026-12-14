@@ -113,11 +113,345 @@ fn builtin_commands() -> &'static [CommandInfo] {
     &COMMANDS
 }
 
+fn chat_create_commands() -> &'static [CommandInfo] {
+    static COMMANDS: std::sync::LazyLock<Vec<CommandInfo>> = std::sync::LazyLock::new(|| {
+        vec![
+            // Setup Wizards
+            CommandInfo {
+                name: "/setup-mcp".into(),
+                aliases: vec![
+                    "/mcp-setup".into(),
+                    "/connect-mcp".into(),
+                    "/new-mcp".into(),
+                    "/add-mcp".into(),
+                    "/mcp".into(),
+                ],
+                category: "Setup Wizards".into(),
+                args: "[server]".into(),
+                description: "Connect or configure an MCP server step by step".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/install-plugin".into(),
+                aliases: vec!["/add-plugin".into()],
+                category: "Setup Wizards".into(),
+                args: "[plugin]".into(),
+                description: "Browse or install a plugin step by step".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/create-plugin".into(),
+                aliases: vec![
+                    "/plugin-setup".into(),
+                    "/new-plugin".into(),
+                    "/plugin".into(),
+                ],
+                category: "Setup Wizards".into(),
+                args: "[idea]".into(),
+                description: "Create or customize a plugin step by step".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/setup-connector".into(),
+                aliases: vec!["/connect".into(), "/connector".into()],
+                category: "Setup Wizards".into(),
+                args: "[service]".into(),
+                description: "Connect an external service safely step by step".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/create-skill".into(),
+                aliases: vec![
+                    "/skill-setup".into(),
+                    "/new-skill".into(),
+                    "/skills".into(),
+                    "/skill".into(),
+                ],
+                category: "Setup Wizards".into(),
+                args: "[idea]".into(),
+                description: "Generate a reusable skill step by step".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/setup-agent".into(),
+                aliases: vec![
+                    "/agent-setup".into(),
+                    "/create-agent".into(),
+                    "/new-agent".into(),
+                    "/agent".into(),
+                ],
+                category: "Setup Wizards".into(),
+                args: "[role]".into(),
+                description: "Create a custom agent preset step by step".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/automation".into(),
+                aliases: vec![
+                    "/schedule".into(),
+                    "/schedule-setup".into(),
+                    "/new-schedule".into(),
+                    "/automate".into(),
+                ],
+                category: "Setup Wizards".into(),
+                args: "[task]".into(),
+                description: "Set up a recurring automation step by step".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            // Power Daily Commands
+            CommandInfo {
+                name: "/fork".into(),
+                aliases: vec!["/branch-chat".into()],
+                category: "Daily Commands".into(),
+                args: "[title]".into(),
+                description: "Fork this conversation into a new branch".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/grill-me".into(),
+                aliases: vec!["/grill".into()],
+                category: "Daily Commands".into(),
+                args: "[topic]".into(),
+                description: "Pressure-test a plan one question at a time".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/learn".into(),
+                aliases: Vec::new(),
+                category: "Daily Commands".into(),
+                args: "[note]".into(),
+                description: "Distill and save a reusable lesson from this chat".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/brief".into(),
+                aliases: vec!["/summary".into(), "/recap".into()],
+                category: "Daily Commands".into(),
+                args: "[focus]".into(),
+                description: "Generate a crisp brief of workspace status and next steps".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/review-pr".into(),
+                aliases: vec!["/pr-review".into()],
+                category: "Daily Commands".into(),
+                args: "[branch]".into(),
+                description: "Walk through a thorough pull-request review".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+            CommandInfo {
+                name: "/handoff".into(),
+                aliases: vec!["/wrap-up".into()],
+                category: "Daily Commands".into(),
+                args: "[focus]".into(),
+                description: "Write a clean session handoff note for the next run".into(),
+                source: "guided".into(),
+                file_path: None,
+            },
+        ]
+    });
+    &COMMANDS
+}
+
+fn guided_interview_result(
+    command: &str,
+    label: &str,
+    kind: &str,
+    raw_subject: &str,
+    extra_data: Value,
+) -> CommandExecutionResult {
+    let subject = raw_subject.trim();
+    const INTERVIEW_RULES: &str = "Speak in plain, everyday English and ask ONLY one short clarifying question at a time. Never ask me to paste plaintext API keys, tokens, or secrets into chat — direct any credentials to VectoCode Settings -> Vault or CLI sign-in.";
+    let prompt = match command {
+        "/setup-mcp" => {
+            if subject.is_empty() {
+                format!(
+                    "Walk me through setting up a new MCP server in VectoCode. {INTERVIEW_RULES} Start by asking which tool or service I want to connect."
+                )
+            } else {
+                format!(
+                    "Walk me through connecting and configuring the {subject} MCP server in VectoCode. {INTERVIEW_RULES} Start by confirming whether I want it enabled for this project only or across my whole workspace, and explain any safe Vault key setup needed."
+                )
+            }
+        }
+        "/install-plugin" => {
+            if subject.is_empty() {
+                format!(
+                    "Help me choose and install a VectoCode plugin. {INTERVIEW_RULES} Start by asking what workflow I want to add so you can recommend the cleanest plugin setup."
+                )
+            } else {
+                format!(
+                    "Help me install and configure the {subject} plugin in VectoCode. {INTERVIEW_RULES} Start by confirming whether I want it enabled for this project or globally."
+                )
+            }
+        }
+        "/create-plugin" => {
+            if subject.is_empty() {
+                format!(
+                    "Help me build a new VectoCode plugin. {INTERVIEW_RULES} Start by asking what workflow or slash commands I want this plugin to provide."
+                )
+            } else {
+                format!(
+                    "Help me build a VectoCode plugin for {subject}. {INTERVIEW_RULES} Start by confirming the first command or skill it should include."
+                )
+            }
+        }
+        "/setup-connector" => {
+            if subject.is_empty() {
+                format!(
+                    "Walk me through connecting an external service safely in VectoCode. {INTERVIEW_RULES} Start by asking which service I want to connect (such as GitHub, Notion, Linear, Slack, or a local tool)."
+                )
+            } else {
+                format!(
+                    "Walk me through connecting {subject} safely in VectoCode. {INTERVIEW_RULES} Start by confirming whether I want read-only access or write permissions."
+                )
+            }
+        }
+        "/create-skill" => {
+            if subject.is_empty() {
+                format!(
+                    "Help me create a reusable VectoCode skill (`SKILL.md`). {INTERVIEW_RULES} Start by asking what repeatable task or playbook I want the agent to follow."
+                )
+            } else {
+                format!(
+                    "Help me create a reusable VectoCode skill (`SKILL.md`) for {subject}. {INTERVIEW_RULES} Start by asking whether this skill should live in this project or globally."
+                )
+            }
+        }
+        "/setup-agent" => {
+            if subject.is_empty() {
+                format!(
+                    "Help me create a custom agent preset in VectoCode. {INTERVIEW_RULES} Start by asking what specialty or role I want this agent to own."
+                )
+            } else {
+                format!(
+                    "Help me create a custom agent preset for {subject}. {INTERVIEW_RULES} Start by confirming its main goal and whether it should be read-only or allowed to edit files."
+                )
+            }
+        }
+        "/automation" => {
+            if subject.is_empty() {
+                format!(
+                    "Help me set up a recurring automation in VectoCode. {INTERVIEW_RULES} Start by asking what task I want run automatically and how often. Always save new automations paused first so I can review before turning them on."
+                )
+            } else {
+                format!(
+                    "Help me set up a recurring VectoCode automation for: {subject}. {INTERVIEW_RULES} Start by confirming the schedule cadence and safety permissions, then prepare it as a paused schedule for review."
+                )
+            }
+        }
+        "/grill-me" => {
+            let topic = if subject.is_empty() {
+                "our current plan"
+            } else {
+                subject
+            };
+            format!(
+                "Interview me relentlessly about {topic} until every risky assumption and edge case is resolved. Ask ONE sharp question at a time, give your recommended answer first, and wait for my reply before moving on."
+            )
+        }
+        "/learn" => {
+            "Review what we just solved or corrected in this conversation and distill ONE crisp, reusable rule to save in project memory. Ask me one quick confirmation question showing the exact rule you want to save before writing it.".to_string()
+        }
+        "/brief" => {
+            if subject.is_empty() {
+                "Give me a crisp, plain-English brief of this workspace right now: what is in progress, what changed recently, any blockers or pending approvals, and the single clearest next step.".to_string()
+            } else {
+                format!(
+                    "Give me a crisp, plain-English brief focused on {subject}: current status, key findings, risks, and the clearest next step."
+                )
+            }
+        }
+        "/review-pr" => {
+            if subject.is_empty() {
+                "Review the current branch changes as a senior engineer: inspect the diff first, highlight any real bugs, security/permission issues, missing tests, or regressions in plain English, and ask one focused question if anything needs clarification.".to_string()
+            } else {
+                format!(
+                    "Review {subject} as a senior engineer: inspect the changes first, call out real bugs, security/permission issues, missing tests, or regressions in plain English, and ask one focused question if anything is unclear."
+                )
+            }
+        }
+        "/handoff" => {
+            if subject.is_empty() {
+                "Write a crisp, complete session handoff summary in plain English covering what we finished, exact files touched, verification results, and the immediate next step so another session can pick up seamlessly.".to_string()
+            } else {
+                format!(
+                    "Write a crisp session handoff summary for {subject} covering completed work, exact files touched, test results, open risks, and the immediate next step."
+                )
+            }
+        }
+        _ => format!("Help me with {label}. {INTERVIEW_RULES}"),
+    };
+
+    let mut ui_action = json!({
+        "type": "chat_guided_interview",
+        "command": command,
+        "label": label,
+        "kind": kind,
+        "autoSend": true,
+        "prompt": prompt,
+    });
+    if !subject.is_empty() {
+        ui_action["subject"] = json!(subject);
+    }
+    let message = if subject.is_empty() {
+        format!("Starting {label} in chat.")
+    } else {
+        format!("Starting {label} for “{subject}” in chat.")
+    };
+    let mut data = match extra_data {
+        Value::Object(map) => Value::Object(map),
+        other => json!({ "context": other }),
+    };
+    if let Some(obj) = data.as_object_mut() {
+        obj.insert("command".into(), json!(command));
+        obj.insert("label".into(), json!(label));
+        obj.insert("kind".into(), json!(kind));
+        obj.insert("autoSend".into(), json!(true));
+        obj.insert("prompt".into(), json!(prompt));
+        if !subject.is_empty() {
+            obj.insert("subject".into(), json!(subject));
+        }
+    }
+    CommandExecutionResult {
+        ok: true,
+        command: command.into(),
+        kind: format!("guided_{kind}"),
+        message,
+        ui_action: Some(ui_action),
+        data,
+    }
+}
+
 pub fn list_commands(data_dir: &Path, project_root: Option<&Path>) -> Vec<CommandInfo> {
     let mut commands = builtin_commands().to_vec();
+    commands.extend(chat_create_commands().iter().cloned());
     // Keep retired spellings reserved for old workflows. The menu and API
     // publish only active names. Extensions cannot hijack a saved action.
-    commands.extend(compatibility_actions().iter().cloned());
+    for compat in compatibility_actions() {
+        let already_claimed = commands.iter().any(|existing| {
+            existing.name.eq_ignore_ascii_case(&compat.name)
+                || existing
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(&compat.name))
+        });
+        if !already_claimed {
+            commands.push(compat.clone());
+        }
+    }
     if let Some(root) = project_root {
         discover_custom_commands(
             &root.join(".vectocode").join("commands"),
@@ -222,10 +556,11 @@ fn compatibility_actions() -> &'static [CommandInfo] {
 
 pub fn canonical_command_name(raw_cmd: &str) -> String {
     let lower = raw_cmd.trim().to_ascii_lowercase();
-    compatibility_actions()
+    chat_create_commands()
         .iter()
+        .chain(compatibility_actions())
         .chain(builtin_commands())
-        .find(|item| item.aliases.contains(&lower))
+        .find(|item| item.name == lower || item.aliases.contains(&lower))
         .map(|item| item.name.clone())
         .unwrap_or(lower)
 }
@@ -356,24 +691,35 @@ pub fn resolve_mentions(
 }
 
 pub fn queue_steer_message(db: &Db, thread_id: &str, content: &str) -> Result<QueuedSteer, String> {
+    queue_steer_message_with_mode(db, thread_id, content, false)
+}
+
+pub fn queue_steer_message_with_mode(
+    db: &Db,
+    thread_id: &str,
+    content: &str,
+    auto_drain: bool,
+) -> Result<QueuedSteer, String> {
     let text = content.trim();
     if text.is_empty() {
         return Err("Steering message cannot be empty.".into());
     }
     let id = format!("steer_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let now = now_ms();
+    let drain_flag: i64 = if auto_drain { 1 } else { 0 };
     db.with(|c| {
         let inserted = c.execute(
-            "INSERT INTO steering_queue (id, thread_id, content, target, delivered, created_at, worktree_label, checkout_key)
+            "INSERT INTO steering_queue (id, thread_id, content, target, delivered, created_at, worktree_label, checkout_key, auto_drain)
              SELECT ?1, t.id, ?3, '@coordinator', 0, ?4, COALESCE(NULLIF(t.worktree_path, ''), 'main'),
                     (SELECT checkout_key FROM runs WHERE thread_id = t.id AND status = 'running'
                      AND worktree_label = COALESCE(NULLIF(t.worktree_path, ''), 'main')
-                     ORDER BY started_at DESC LIMIT 1)
+                     ORDER BY started_at DESC LIMIT 1),
+                    ?5
              FROM threads t WHERE t.id = ?2 AND t.archived = 0
                AND (t.project_id = 'default' OR EXISTS (
                  SELECT 1 FROM projects p WHERE p.id = t.project_id AND p.archived = 0
                ))",
-            params![id, thread_id, text, now],
+            params![id, thread_id, text, now, drain_flag],
         )?;
         if inserted != 1 {
             return Err(crate::db::DbError::Other("Conversation not found.".into()));
@@ -393,11 +739,332 @@ pub fn queue_steer_message(db: &Db, thread_id: &str, content: &str) -> Result<Qu
     })
 }
 
+pub fn delete_queued_steer(db: &Db, thread_id: &str, steer_id: &str) -> Result<bool, String> {
+    let deleted = db
+        .with(|c| {
+            let n = c.execute(
+                "DELETE FROM steering_queue WHERE id = ?1 AND thread_id = ?2 AND delivered = 0",
+                params![steer_id, thread_id],
+            )?;
+            Ok(n > 0)
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(deleted)
+}
+
+pub const STEER_STATE_QUEUED: i64 = 0;
+pub const STEER_STATE_DELIVERED: i64 = 1;
+pub const STEER_STATE_CLAIMED: i64 = 2;
+
+/// Recoverable reservation of one or more `steering_queue` rows (`delivered = 2`).
+/// Rows are ONLY marked permanently delivered (`delivered = 1`) once the replacement
+/// or auto-drained run actually commits; otherwise `release_steer_claim` (or dropping
+/// `SteerClaimGuard`) restores them to `delivered = 0` so user notes are never lost.
+#[derive(Debug, Clone)]
+pub struct SteerClaim {
+    pub claim_token: String,
+    pub thread_id: String,
+    pub items: Vec<QueuedSteer>,
+}
+
+impl SteerClaim {
+    pub fn combined_content(&self) -> String {
+        self.items
+            .iter()
+            .map(|item| item.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.items.iter().map(|item| item.id.clone()).collect()
+    }
+
+    pub fn first_content(&self) -> Option<&str> {
+        self.items.first().map(|item| item.content.as_str())
+    }
+}
+
+/// RAII guard for a `SteerClaim`: automatically restores `delivered = 0` on drop
+/// unless `commit(run_id)` succeeds first.
+pub struct SteerClaimGuard {
+    db: Db,
+    claim: Option<SteerClaim>,
+}
+
+impl SteerClaimGuard {
+    pub fn new(db: Db, claim: SteerClaim) -> Self {
+        Self {
+            db,
+            claim: Some(claim),
+        }
+    }
+
+    pub fn claim(&self) -> &SteerClaim {
+        self.claim
+            .as_ref()
+            .expect("SteerClaimGuard still holds active claim")
+    }
+
+    pub fn commit(mut self, run_id: &str) -> Result<usize, String> {
+        let Some(claim) = self.claim.take() else {
+            return Ok(0);
+        };
+        finalize_steer_claim(&self.db, &claim, run_id)
+    }
+
+    pub fn release(mut self) -> Result<usize, String> {
+        let Some(claim) = self.claim.take() else {
+            return Ok(0);
+        };
+        release_steer_claim(&self.db, &claim)
+    }
+}
+
+impl Drop for SteerClaimGuard {
+    fn drop(&mut self) {
+        if let Some(claim) = self.claim.take()
+            && let Err(error) = release_steer_claim(&self.db, &claim)
+        {
+            tracing::warn!(
+                %error,
+                thread_id = %claim.thread_id,
+                claim_token = %claim.claim_token,
+                "Could not release uncommitted steering claim."
+            );
+        }
+    }
+}
+
+/// Atomically reserves a single queued steer row (`delivered = 0 -> 2`) so no
+/// concurrent request can double-claim it, while allowing rollback on cancel/spawn conflict.
+pub fn claim_queued_steer(
+    db: &Db,
+    thread_id: &str,
+    steer_id: &str,
+) -> Result<Option<SteerClaim>, String> {
+    let claim_token = format!("claim_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    db.with(|c| {
+        let tx =
+            rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+        let row: Option<(String, String, String, i64)> = tx
+            .query_row(
+                "SELECT id, thread_id, content, created_at
+                 FROM steering_queue
+                 WHERE id = ?1 AND thread_id = ?2 AND delivered = 0",
+                params![steer_id, thread_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((id, tid, content, ts)) = row else {
+            return Ok(None);
+        };
+        let changed = tx.execute(
+            "UPDATE steering_queue SET delivered = ?1, delivered_run_id = ?2
+             WHERE id = ?3 AND thread_id = ?4 AND delivered = 0",
+            params![STEER_STATE_CLAIMED, claim_token, steer_id, thread_id],
+        )?;
+        tx.commit()?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        Ok(Some(SteerClaim {
+            claim_token,
+            thread_id: tid.clone(),
+            items: vec![QueuedSteer {
+                id,
+                thread_id: tid,
+                content,
+                status: "claimed".to_string(),
+                created_at: DateTime::from_timestamp_millis(ts)
+                    .unwrap_or_else(Utc::now)
+                    .to_rfc3339(),
+            }],
+        }))
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Atomically reserves all pending `auto_drain = 1` rows for `(thread_id, worktree_label)`.
+/// Leaves legacy `auto_drain = 0` rows untouched.
+pub fn claim_auto_drain_steers(
+    db: &Db,
+    thread_id: &str,
+    worktree_label: &str,
+) -> Result<Option<SteerClaim>, String> {
+    let wt = if worktree_label.trim().is_empty() {
+        "main"
+    } else {
+        worktree_label.trim()
+    };
+    let claim_token = format!("claim_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    db.with(|c| {
+        let tx =
+            rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+        let rows: Vec<QueuedSteer> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, thread_id, content, created_at
+                 FROM steering_queue
+                 WHERE thread_id = ?1
+                   AND delivered = 0
+                   AND auto_drain = 1
+                   AND COALESCE(NULLIF(worktree_label, ''), 'main') = ?2
+                 ORDER BY created_at ASC, rowid ASC",
+            )?;
+            let collected = stmt
+                .query_map(params![thread_id, wt], |r| {
+                    let ts: i64 = r.get(3)?;
+                    Ok(QueuedSteer {
+                        id: r.get(0)?,
+                        thread_id: r.get(1)?,
+                        content: r.get(2)?,
+                        status: "claimed".to_string(),
+                        created_at: DateTime::from_timestamp_millis(ts)
+                            .unwrap_or_else(Utc::now)
+                            .to_rfc3339(),
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
+        };
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        for row in &rows {
+            tx.execute(
+                "UPDATE steering_queue
+                 SET delivered = ?1, delivered_run_id = ?2
+                 WHERE id = ?3 AND thread_id = ?4 AND delivered = 0",
+                params![STEER_STATE_CLAIMED, claim_token, row.id, thread_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(SteerClaim {
+            claim_token,
+            thread_id: thread_id.to_string(),
+            items: rows,
+        }))
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Permanently marks claimed rows `delivered = 1` attached to `run_id` after the run commits.
+pub fn finalize_steer_claim(db: &Db, claim: &SteerClaim, run_id: &str) -> Result<usize, String> {
+    if claim.items.is_empty() {
+        return Ok(0);
+    }
+    let target_run = if run_id.trim().is_empty() {
+        "promoted"
+    } else {
+        run_id.trim()
+    };
+    db.with(|c| {
+        let tx =
+            rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+        let mut total = 0usize;
+        for item in &claim.items {
+            total += tx.execute(
+                "UPDATE steering_queue
+                 SET delivered = ?1, delivered_run_id = ?2
+                 WHERE id = ?3 AND thread_id = ?4 AND delivered = ?5 AND delivered_run_id = ?6",
+                params![
+                    STEER_STATE_DELIVERED,
+                    target_run,
+                    item.id,
+                    claim.thread_id,
+                    STEER_STATE_CLAIMED,
+                    claim.claim_token
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(total)
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Releases uncommitted claimed rows back to `delivered = 0, delivered_run_id = NULL`.
+pub fn release_steer_claim(db: &Db, claim: &SteerClaim) -> Result<usize, String> {
+    if claim.items.is_empty() {
+        return Ok(0);
+    }
+    db.with(|c| {
+        let tx =
+            rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+        let mut total = 0usize;
+        for item in &claim.items {
+            total += tx.execute(
+                "UPDATE steering_queue
+                 SET delivered = ?1, delivered_run_id = NULL
+                 WHERE id = ?2 AND thread_id = ?3 AND delivered = ?4 AND delivered_run_id = ?5",
+                params![
+                    STEER_STATE_QUEUED,
+                    item.id,
+                    claim.thread_id,
+                    STEER_STATE_CLAIMED,
+                    claim.claim_token
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(total)
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Restores any orphaned in-flight `delivered = 2` claims left behind by a hard crash.
+pub fn recover_orphaned_steer_claims(db: &Db) -> Result<usize, String> {
+    db.with(|c| {
+        let changed = c.execute(
+            "UPDATE steering_queue
+             SET delivered = ?1, delivered_run_id = NULL
+             WHERE delivered = ?2",
+            params![STEER_STATE_QUEUED, STEER_STATE_CLAIMED],
+        )?;
+        Ok(changed)
+    })
+    .map_err(|e| e.to_string())
+}
+
+pub fn take_queued_steer(
+    db: &Db,
+    thread_id: &str,
+    steer_id: &str,
+) -> Result<Option<QueuedSteer>, String> {
+    let Some(claim) = claim_queued_steer(db, thread_id, steer_id)? else {
+        return Ok(None);
+    };
+    finalize_steer_claim(db, &claim, "promoted")?;
+    Ok(claim.items.into_iter().next().map(|mut item| {
+        item.status = "delivered".to_string();
+        item
+    }))
+}
+
+pub fn take_all_auto_drain_steers(
+    db: &Db,
+    thread_id: &str,
+    worktree_label: &str,
+) -> Result<Vec<QueuedSteer>, String> {
+    let Some(claim) = claim_auto_drain_steers(db, thread_id, worktree_label)? else {
+        return Ok(Vec::new());
+    };
+    finalize_steer_claim(db, &claim, "auto_drain")?;
+    Ok(claim
+        .items
+        .into_iter()
+        .map(|mut item| {
+            item.status = "delivered".to_string();
+            item
+        })
+        .collect())
+}
+
 pub fn list_queued_steers(db: &Db, thread_id: &str) -> Vec<QueuedSteer> {
     db.with(|c| {
         let mut stmt = c.prepare(
             "SELECT id, thread_id, content, delivered, created_at
-             FROM steering_queue WHERE thread_id = ?1 AND delivered = 0 ORDER BY created_at ASC",
+             FROM steering_queue WHERE thread_id = ?1 AND delivered = 0 ORDER BY created_at ASC, rowid ASC",
         )?;
         let rows = stmt
             .query_map(params![thread_id], |r| {
@@ -874,8 +1541,8 @@ pub async fn execute_command_with_shell_consent(
             };
             let label = match gear {
                 "Quick" => "VectoSpark",
-                "VectoFlow" => "VectoDirector · Follow my plan",
-                _ => "VectoDirector · Adapt as needed",
+                "VectoFlow" => "VectoLead · Follow my plan",
+                _ => "VectoLead · Adapt as needed",
             };
             update_thread("mode", gear, None)?;
             let mut action = json!({ "type": "set_gear", "gear": gear });
@@ -965,26 +1632,13 @@ pub async fn execute_command_with_shell_consent(
                 data: json!({ "effort": "max", "task": arg_str, "draft": arg_str }),
             })
         }
-        "/grill" => {
-            let topic = if arg_str.is_empty() {
-                "your feature"
-            } else {
-                arg_str
-            };
-            let questions = vec![
-                format!("1. What is the single must-have outcome for {topic}? (Recommended: smallest end-to-end slice first)"),
-                "2. Should this change stay strictly local or touch external APIs/git remotes? (Recommended: local worktree only until approved)".to_string(),
-                "3. What automated test proves it works? (Recommended: unit + integration check)".to_string(),
-            ];
-            Ok(CommandExecutionResult {
-                ok: true,
-                command: "/grill".into(),
-                kind: "interview".into(),
-                message: questions.join("\n"),
-                ui_action: None,
-                data: json!({ "topic": topic, "questions": questions }),
-            })
-        }
+        "/grill-me" => Ok(guided_interview_result(
+            "/grill-me",
+            "Grill Me",
+            "grill",
+            arg_str,
+            json!({ "topic": if arg_str.is_empty() { "your plan" } else { arg_str } }),
+        )),
 
         // 2. Context, Memory & Auto-Compacting
         "/compact" => {
@@ -1274,7 +1928,13 @@ pub async fn execute_command_with_shell_consent(
         "/learn" => {
             let pid = norm_pid.as_str();
             if arg_str.is_empty() {
-                return Err("Write the correction to save with /learn <note>.".into());
+                return Ok(guided_interview_result(
+                    "/learn",
+                    "Save Learning",
+                    "learn",
+                    "",
+                    json!({ "projectId": pid }),
+                ));
             }
             let note = arg_str;
             let existing = get_project_memory(ctx.db, pid).map_err(|e| e.to_string())?;
@@ -1685,7 +2345,7 @@ pub async fn execute_command_with_shell_consent(
                 "date": "2026-12-10",
                 "highlights": [
                     "Local-first Rust core with SQLite WAL and zero Docker required",
-                    "VectoSpark, VectoDirector with optional plan approval, and VectoFleet with reviewed assignments",
+                    "VectoSpark, VectoLead with optional plan approval, and VectoFleet with reviewed assignments",
                     "5-tier layered settings engine, OS Keychain vault, and dynamic SecretMasker",
                     "Built-in slash commands, context checkpoints and provider usage reports"
                 ]
@@ -1910,60 +2570,95 @@ pub async fn execute_command_with_shell_consent(
                 data: json!({ "address": address }),
             })
         }
-        "/schedule" | "/loop" if cmd == "/schedule" || arg_str.is_empty() => {
+        "/automation" => {
             let schedules = list_schedules(ctx.db, Some(&norm_pid)).map_err(|e| e.to_string())?;
             let words = arg_str.split_whitespace().collect::<Vec<_>>();
-            let section = match words.as_slice() {
-                [] if cmd == "/loop" => "loop",
-                [] | ["list"] => "list",
-                ["create"] => "create",
+            match words.as_slice() {
+                ["list"] => Ok(CommandExecutionResult {
+                    ok: true,
+                    command: "/schedule".into(),
+                    kind: "schedules_list".into(),
+                    message: format!(
+                        "{} saved schedules. Choose Run now to start a task.",
+                        schedules.len()
+                    ),
+                    ui_action: Some(
+                        json!({ "type": "open_view", "view": "schedules", "section": "list" }),
+                    ),
+                    data: json!({ "schedules": schedules }),
+                }),
                 ["pause", id] => {
                     if !schedules.iter().any(|s| s.id == *id) {
-                        return Err("Select a schedule ID from this project with /schedule list.".into());
+                        return Err(
+                            "Select a schedule ID from this project with /schedule list.".into(),
+                        );
                     }
-                    let item = update_schedule(ctx.db, id, PatchScheduleInput {
-                        enabled: Some(false), ..Default::default()
-                    }).map_err(|error| error.to_string())?;
-                    return Ok(CommandExecutionResult {
+                    let item = update_schedule(
+                        ctx.db,
+                        id,
+                        PatchScheduleInput {
+                            enabled: Some(false),
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
+                    Ok(CommandExecutionResult {
                         ok: true,
-                        command: cmd,
+                        command: "/schedule".into(),
                         kind: "schedule_paused".into(),
                         message: format!("Paused “{}”.", item.name),
                         ui_action: Some(json!({ "type": "open_view", "view": "schedules" })),
                         data: json!(item),
-                    });
+                    })
                 }
                 ["resume", id] => {
-                    let item = schedules.iter().find(|s| s.id == *id)
+                    let item = schedules
+                        .iter()
+                        .find(|s| s.id == *id)
                         .ok_or("Select a schedule ID from this project with /schedule list.")?;
-                    return Ok(CommandExecutionResult {
+                    Ok(CommandExecutionResult {
                         ok: true,
-                        command: cmd,
+                        command: "/schedule".into(),
                         kind: "schedule_confirmation_required".into(),
                         message: format!("Review the timer for “{}” before starting it.", item.name),
-                        ui_action: Some(json!({ "type": "open_view", "view": "schedules", "section": "resume" })),
+                        ui_action: Some(
+                            json!({ "type": "open_view", "view": "schedules", "section": "resume" }),
+                        ),
                         data: json!(item),
-                    });
+                    })
                 }
-                _ => return Err("Use /schedule list, /schedule create, /schedule pause <id> or /schedule resume <id>.".into()),
-            };
-            let message = match section {
-                "loop" => {
-                    "Choose an interval and task in Schedules. Nothing has been saved.".into()
-                }
-                "create" => "Opening the schedule form.".into(),
-                _ => format!(
-                    "{} saved schedules. Choose Run now to start a task.",
-                    schedules.len()
-                ),
-            };
+                [] | ["create"] => Ok(guided_interview_result(
+                    "/automation",
+                    "Setup Automation",
+                    "schedule",
+                    "",
+                    json!({ "schedules": schedules }),
+                )),
+                ["create", rest @ ..] => Ok(guided_interview_result(
+                    "/automation",
+                    "Setup Automation",
+                    "schedule",
+                    &rest.join(" "),
+                    json!({ "schedules": schedules }),
+                )),
+                _ => Ok(guided_interview_result(
+                    "/automation",
+                    "Setup Automation",
+                    "schedule",
+                    arg_str,
+                    json!({ "schedules": schedules }),
+                )),
+            }
+        }
+        "/loop" if arg_str.is_empty() => {
+            let schedules = list_schedules(ctx.db, Some(&norm_pid)).map_err(|e| e.to_string())?;
             Ok(CommandExecutionResult {
                 ok: true,
                 command: cmd,
                 kind: "schedules_list".into(),
-                message,
+                message: "Choose an interval and task in Schedules. Nothing has been saved.".into(),
                 ui_action: Some(
-                    json!({ "type": "open_view", "view": "schedules", "section": section }),
+                    json!({ "type": "open_view", "view": "schedules", "section": "loop" }),
                 ),
                 data: json!({ "schedules": schedules }),
             })
@@ -2038,18 +2733,109 @@ pub async fn execute_command_with_shell_consent(
                 data: json!({ "section": section, "provenanceCount": resolved.provenance.len() }),
             })
         }
-        "/mcp" => {
-            let mcp = get_mcp_config(&ctx.db.data_dir, ctx.project_root, &resolved);
+        "/install-plugin" => Ok(guided_interview_result(
+            "/install-plugin",
+            "Install Plugin",
+            "plugin",
+            arg_str,
+            json!({}),
+        )),
+        "/create-plugin" => Ok(guided_interview_result(
+            "/create-plugin",
+            "Create Plugin",
+            "plugin",
+            arg_str,
+            json!({}),
+        )),
+        "/setup-connector" => Ok(guided_interview_result(
+            "/setup-connector",
+            "Setup Connector",
+            "connector",
+            arg_str,
+            json!({}),
+        )),
+        "/create-skill" => Ok(guided_interview_result(
+            "/create-skill",
+            "Create Skill",
+            "skill",
+            arg_str,
+            json!({}),
+        )),
+        "/setup-agent" => Ok(guided_interview_result(
+            "/setup-agent",
+            "Setup Agent Preset",
+            "agent",
+            arg_str,
+            json!({}),
+        )),
+        "/fork" => {
+            let mut action = json!({ "type": "fork_thread" });
+            if !arg_str.is_empty() {
+                action["title"] = json!(arg_str);
+            }
             Ok(CommandExecutionResult {
                 ok: true,
-                command: "/mcp".into(),
-                kind: "mcp_status".into(),
-                message: "Loaded MCP server registry and Layer 1 CLI inheritance status.".into(),
-                ui_action: Some(
-                    json!({ "type": "open_view", "view": "extensions", "section": "mcp" }),
-                ),
-                data: serde_json::to_value(mcp).unwrap_or_default(),
+                command: "/fork".into(),
+                kind: "fork_thread".into(),
+                message: if arg_str.is_empty() {
+                    "Forking this conversation into a new branch.".into()
+                } else {
+                    format!("Forking this conversation as “{arg_str}”.")
+                },
+                ui_action: Some(action),
+                data: json!({ "title": arg_str }),
             })
+        }
+        "/brief" => Ok(guided_interview_result(
+            "/brief",
+            "Workspace Brief",
+            "brief",
+            arg_str,
+            json!({}),
+        )),
+        "/review-pr" => Ok(guided_interview_result(
+            "/review-pr",
+            "Review PR",
+            "review-pr",
+            arg_str,
+            json!({}),
+        )),
+        "/handoff" => Ok(guided_interview_result(
+            "/handoff",
+            "Session Handoff",
+            "handoff",
+            arg_str,
+            json!({}),
+        )),
+        "/setup-mcp" => {
+            let mcp = get_mcp_config(&ctx.db.data_dir, ctx.project_root, &resolved);
+            let low = arg_str.to_ascii_lowercase();
+            if matches!(low.as_str(), "list" | "status") {
+                return Ok(CommandExecutionResult {
+                    ok: true,
+                    command: "/mcp".into(),
+                    kind: "mcp_status".into(),
+                    message: "Loaded MCP server registry and Layer 1 CLI inheritance status."
+                        .into(),
+                    ui_action: Some(
+                        json!({ "type": "open_view", "view": "extensions", "section": "mcp" }),
+                    ),
+                    data: serde_json::to_value(mcp).unwrap_or_default(),
+                });
+            }
+            let subject = arg_str
+                .strip_prefix("add ")
+                .or_else(|| arg_str.strip_prefix("create "))
+                .or_else(|| arg_str.strip_prefix("setup "))
+                .or_else(|| arg_str.strip_prefix("connect "))
+                .unwrap_or(arg_str);
+            Ok(guided_interview_result(
+                "/setup-mcp",
+                "Setup MCP Server",
+                "mcp",
+                subject,
+                serde_json::to_value(mcp).unwrap_or_default(),
+            ))
         }
         "/hooks" => {
             let hooks = resolved.effective["hooks"].clone();
@@ -2504,11 +3290,15 @@ mod tests {
         for input in [
             "/loop 5m",
             "/loop nonsense check",
-            "/learn",
             "/goal 99h Out of range",
         ] {
             assert!(execute_command(&ctx, input).await.is_err(), "{input}");
         }
+        let learn_guided = execute_command(&ctx, "/learn").await.unwrap();
+        assert_eq!(
+            learn_guided.ui_action.unwrap()["type"],
+            "chat_guided_interview"
+        );
         let form = execute_command(&ctx, "/loop").await.unwrap();
         assert_eq!(form.ui_action.unwrap()["section"], "loop");
         assert!(list_schedules(&db, None).unwrap().is_empty());
@@ -2661,6 +3451,8 @@ mod tests {
         assert!(orch.aliases.iter().any(|a| a == "/orch"));
         for (alias, canonical) in [
             ("/spark", "/quick"),
+            ("/lead", "/orchestrator"),
+            ("/vectolead", "/orchestrator"),
             ("/director", "/orchestrator"),
             ("/vectodirector", "/orchestrator"),
             ("/vectoconduct", "/orchestrator"),
@@ -2800,6 +3592,178 @@ mod tests {
         let resumed = res.data["threads"].as_array().unwrap();
         assert!(resumed.iter().any(|t| t["id"] == "thr_gen"));
         assert!(!resumed.iter().any(|t| t["id"] == "thr_other"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn chat_create_slash_commands_are_discoverable_and_return_guided_ui_actions() {
+        let dir = std::env::temp_dir().join(format!("vc-cmd-create-{}", uuid::Uuid::new_v4()));
+        let db = Db::open_in_dir(&dir).unwrap();
+        let settings = SettingsStore::new(dir.clone(), json!({}));
+        let vault = SecretVault::new(dir.clone(), true);
+        let limiter = HeavyBuildLimiter::new();
+        let voice = VoiceEngine::new();
+
+        let cmds = list_commands(&dir, None);
+        assert_eq!(cmds.iter().filter(|c| c.source == "builtin").count(), 15);
+        for name in [
+            "/setup-mcp",
+            "/install-plugin",
+            "/create-plugin",
+            "/setup-connector",
+            "/create-skill",
+            "/setup-agent",
+            "/automation",
+            "/fork",
+            "/grill-me",
+            "/learn",
+            "/brief",
+            "/review-pr",
+            "/handoff",
+        ] {
+            let entry = cmds
+                .iter()
+                .find(|c| c.name == name)
+                .unwrap_or_else(|| panic!("expected {name} in command list"));
+            assert_eq!(entry.source, "guided");
+        }
+        assert_eq!(canonical_command_name("/mcp"), "/setup-mcp");
+        assert_eq!(canonical_command_name("/mcp-setup"), "/setup-mcp");
+        assert_eq!(canonical_command_name("/connect-mcp"), "/setup-mcp");
+        assert_eq!(canonical_command_name("/plugin"), "/create-plugin");
+        assert_eq!(canonical_command_name("/plugin-setup"), "/create-plugin");
+        assert_eq!(canonical_command_name("/connect"), "/setup-connector");
+        assert_eq!(canonical_command_name("/skill"), "/create-skill");
+        assert_eq!(canonical_command_name("/skills"), "/create-skill");
+        assert_eq!(canonical_command_name("/agent"), "/setup-agent");
+        assert_eq!(canonical_command_name("/create-agent"), "/setup-agent");
+        assert_eq!(canonical_command_name("/schedule"), "/automation");
+        assert_eq!(canonical_command_name("/schedule-setup"), "/automation");
+        assert_eq!(canonical_command_name("/grill"), "/grill-me");
+
+        let ctx = CommandContext {
+            db: &db,
+            settings: &settings,
+            vault: &vault,
+            limiter: &limiter,
+            voice: &voice,
+            project_id: None,
+            project_root: None,
+            thread_id: None,
+            worktree: None,
+        };
+
+        for (input, expected_cmd, expected_label, expected_subject) in [
+            ("/setup-mcp Notion", "/setup-mcp", "Setup MCP Server", Some("Notion")),
+            ("/mcp connect GitHub", "/setup-mcp", "Setup MCP Server", Some("GitHub")),
+            ("/install-plugin", "/install-plugin", "Install Plugin", None),
+            ("/create-plugin release notes", "/create-plugin", "Create Plugin", Some("release notes")),
+            ("/plugin", "/create-plugin", "Create Plugin", None),
+            ("/setup-connector Linear", "/setup-connector", "Setup Connector", Some("Linear")),
+            ("/create-skill code review", "/create-skill", "Create Skill", Some("code review")),
+            ("/setup-agent QA Reviewer", "/setup-agent", "Setup Agent Preset", Some("QA Reviewer")),
+            ("/automation every Monday summarize PRs", "/automation", "Setup Automation", Some("every Monday summarize PRs")),
+            ("/schedule", "/automation", "Setup Automation", None),
+            ("/grill-me auth flow", "/grill-me", "Grill Me", Some("auth flow")),
+            ("/learn", "/learn", "Save Learning", None),
+            ("/brief", "/brief", "Workspace Brief", None),
+            ("/review-pr main", "/review-pr", "Review PR", Some("main")),
+            ("/handoff", "/handoff", "Session Handoff", None),
+        ] {
+            let res = execute_command(&ctx, input).await.unwrap();
+            assert!(res.ok, "{input} should succeed");
+            assert_eq!(res.command, expected_cmd);
+            let action = res.ui_action.expect("expected chat_guided_interview ui_action");
+            assert_eq!(action["type"], "chat_guided_interview");
+            assert_eq!(action["command"], expected_cmd);
+            assert_eq!(action["label"], expected_label);
+            assert_eq!(action["autoSend"], true);
+            let prompt = action["prompt"].as_str().unwrap_or("");
+            assert!(!prompt.trim().is_empty(), "prompt should be populated for {input}");
+            if expected_cmd.starts_with("/setup-") || expected_cmd.starts_with("/create-") || expected_cmd == "/install-plugin" || expected_cmd == "/automation" {
+                assert!(
+                    prompt.contains("Vault") && prompt.contains("one short clarifying question"),
+                    "setup prompt should enforce 1-question interview + Vault secret rule: {prompt}"
+                );
+            }
+            assert_eq!(action["subject"].as_str(), expected_subject);
+        }
+
+        // /fork returns structured fork_thread ui_action
+        let forked = execute_command(&ctx, "/fork Alt approach").await.unwrap();
+        assert!(forked.ok);
+        let fork_action = forked.ui_action.unwrap();
+        assert_eq!(fork_action["type"], "fork_thread");
+        assert_eq!(fork_action["title"], "Alt approach");
+
+        // Preserve existing list/status views on /mcp status and /schedule list
+        let mcp_status = execute_command(&ctx, "/mcp status").await.unwrap();
+        assert_eq!(mcp_status.kind, "mcp_status");
+        assert_eq!(mcp_status.ui_action.unwrap()["type"], "open_view");
+
+        let sched_list = execute_command(&ctx, "/schedule list").await.unwrap();
+        assert_eq!(sched_list.kind, "schedules_list");
+        assert_eq!(sched_list.ui_action.unwrap()["section"], "list");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_take_and_auto_drain_queued_steers_handle_modes_and_worktrees() {
+        let dir = std::env::temp_dir().join(format!("vc-steer-ops-{}", uuid::Uuid::new_v4()));
+        let db = Db::open_in_dir(&dir).unwrap();
+        db.with(|c| {
+            c.execute(
+                "INSERT INTO threads (id, project_id, title, worktree_path, created_at, updated_at)
+                 VALUES ('thr_s', 'default', 'Steer Ops', 'main', 1, 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let legacy = queue_steer_message(&db, "thr_s", "Legacy retained note").unwrap();
+        let ui_one =
+            queue_steer_message_with_mode(&db, "thr_s", "Auto follow-up 1", true).unwrap();
+        let ui_two =
+            queue_steer_message_with_mode(&db, "thr_s", "Auto follow-up 2", true).unwrap();
+        let doomed =
+            queue_steer_message_with_mode(&db, "thr_s", "Remove me", true).unwrap();
+
+        // Simulate checkout_key drift on promoted/auto-drained rows.
+        db.with(|c| {
+            c.execute(
+                "UPDATE steering_queue SET checkout_key = 'old-drifted-checkout' WHERE thread_id = 'thr_s'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        // Delete removes only the targeted pending row.
+        assert!(delete_queued_steer(&db, "thr_s", &doomed.id).unwrap());
+        assert!(!delete_queued_steer(&db, "thr_s", &doomed.id).unwrap());
+
+        // Take atomically promotes one note regardless of checkout_key drift.
+        let promoted = take_queued_steer(&db, "thr_s", &ui_one.id)
+            .unwrap()
+            .expect("expected promoted steer");
+        assert_eq!(promoted.content, "Auto follow-up 1");
+        assert_eq!(promoted.status, "delivered");
+        assert!(take_queued_steer(&db, "thr_s", &ui_one.id).unwrap().is_none());
+
+        // Auto-drain consumes only auto_drain=1 rows for matching worktree and preserves legacy auto_drain=0.
+        assert!(take_all_auto_drain_steers(&db, "thr_s", "other-wt").unwrap().is_empty());
+        let drained = take_all_auto_drain_steers(&db, "thr_s", "main").unwrap();
+        assert_eq!(drained.len(), 1);
+        assert_eq!(drained[0].id, ui_two.id);
+        assert_eq!(drained[0].content, "Auto follow-up 2");
+
+        // Legacy note remains queued for manual next turn.
+        let remaining = list_queued_steers(&db, "thr_s");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, legacy.id);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

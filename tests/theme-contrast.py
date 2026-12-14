@@ -11,7 +11,7 @@ audit = Path(__file__).with_name("render-contrast.js").read_text()
 
 
 def load_tests(loader, tests, pattern):
-    return unittest.TestSuite([Themes("test_team_goal"), Themes("test_saved_themes")])
+    return unittest.TestSuite([Themes("test_team_goal"), Themes("test_saved_themes"), Themes("test_all_20_heritage_presets")])
 
 
 class Themes(Menu):
@@ -33,6 +33,61 @@ class Themes(Menu):
         self.choose("a")
         self.matrix(True)
 
+    def test_all_20_heritage_presets(self):
+        p = self.page
+        chats = [dict(id="a", title="Heritage check", worktree="main", gear="Quick",
+                      projectId="one", shieldMode="Balanced", model="alpha")]
+        content = "## Theme check\n\nCheck **contrast** on `code` and [links](https://example.org)."
+        self.fixture({"/api/threads/a/messages": dict(messages=[
+            dict(id="q", role="user", kind="chat", content="Verify all 20 coding heritage themes."),
+            dict(id="r", role="assistant", kind="chat", content=content)
+        ])}, threads=chats)
+        self.choose("a")
+        expect(p.locator(".lead-text").last).to_contain_text("contrast")
+        p.evaluate("document.fonts.ready")
+        p.add_style_tag(content="* { transition:none!important }")
+        presets = [
+            ("dark", "Platinum", "#0B0C0E", "#EEF2F6", "#D4E0ED"),
+            ("dark", "Graphite", "#1B1C21", "#F5F7FA", "#BEC9D6"),
+            ("dark", "Black", "#000000", "#FFFFFF", "#FFFFFF"),
+            ("dark", "VT100 Phosphor", "#07110A", "#D9F6E0", "#4ADE80"),
+            ("dark", "Amber CRT", "#140D06", "#F7E8D0", "#F5A524"),
+            ("dark", "Lisp Machine", "#14111D", "#F2EEFA", "#C084FC"),
+            ("dark", "Blueprint", "#0B1B2E", "#EDF5FF", "#38BDF8"),
+            ("dark", "Gruvbox", "#1D2021", "#F2E5BC", "#FABD2F"),
+            ("dark", "Solarized", "#002B36", "#DFECEC", "#2AA198"),
+            ("dark", "Tokyo Night", "#1A1B26", "#E2E8FF", "#7AA2F7"),
+            ("light", "Paper", "#F7F9FB", "#181B21", "#54677E"),
+            ("light", "Mist", "#EEEEEE", "#181818", "#228461"),
+            ("light", "White", "#FFFFFF", "#101010", "#222222"),
+            ("light", "Punch Card", "#F6EEDB", "#231B12", "#9A3412"),
+            ("light", "Xerox Alto", "#F3F1EA", "#191815", "#2563EB"),
+            ("light", "NeXTSTEP", "#E8EAEE", "#14161A", "#2B579A"),
+            ("light", "Solarized Light", "#FDF6E3", "#1E353B", "#268BD2"),
+            ("light", "Gruvbox Light", "#FBF1C7", "#282828", "#B57614"),
+            ("light", "Nord Snow", "#ECEFF4", "#242933", "#3B6EA5"),
+            ("light", "Blueprint Paper", "#EEF5FC", "#0F243D", "#0369A1"),
+        ]
+        errors = {}
+        p.set_viewport_size(dict(width=1440, height=900))
+        for mode, name, bg, fg, ac in presets:
+            for contrast in ("default", "strong"):
+                pref = dict(mode=mode, font="Inter", size=14, contrast=contrast,
+                            steps="default", reduced=True, seasonal=False,
+                            light=dict(background="#F7F9FB", foreground="#181B21", accent="#54677E"),
+                            dark=dict(background="#0B0C0E", foreground="#EEF2F6", accent="#D4E0ED"))
+                pref[mode] = dict(background=bg, foreground=fg, accent=ac)
+                p.evaluate("""pref => {
+                  localStorage.setItem("vc.appearance.v1",JSON.stringify(pref));
+                  window.dispatchEvent(new StorageEvent("storage",{key:"vc.appearance.v1"}));
+                  if (document.documentElement.dataset.vcAppearance!==pref.mode) throw Error("Theme rejected");
+                }""", pref)
+                data = p.evaluate(audit)
+                for issue in data["failures"]:
+                    errors.setdefault(f"{name}/{contrast}/{issue}", f"{name} ({mode}, {contrast}): {issue}")
+        print(f"All 20 heritage presets x 2 contrast modes = 40 rendered checks, failures={len(errors)}")
+        self.assertFalse(errors, "\n" + "\n".join(errors.values()))
+
     def matrix(self, team):
         p = self.page
         p.evaluate("document.fonts.ready")
@@ -45,6 +100,10 @@ class Themes(Menu):
             if team:
                 p.locator("#gear-btn").click()
                 self.action("pick-gear",'[data-id="VectoHive"]').click()
+                if p.locator('[data-act="guided-dismiss"]:visible').count():
+                    self.action("guided-dismiss").click()
+                if p.locator('[data-act="guided-expand"]:visible').count():
+                    self.action("guided-expand").click()
                 expect(p.locator(".field-mic:visible")).to_have_count(1)
                 expect(p.locator("#fleet-goal")).to_have_value("")
             p.mouse.move(0, 0)
@@ -86,7 +145,10 @@ class Themes(Menu):
                         key = issue.split(" rgb")[0].split(" < ")[-1]
                         errors.setdefault(key, f"{width} {bg} {accent} {issue}")
             if team:
-                p.keyboard.press("Escape")
+                if p.locator('[data-act="modes-close"]:visible').count():
+                    self.action("modes-close").click()
+                else:
+                    p.keyboard.press("Escape")
                 expect(p.locator("#fleet-goal")).to_be_hidden()
         self.assertGreater(counts["text"], total*5)
         print(f"{total} combinations, {dict(counts)}")

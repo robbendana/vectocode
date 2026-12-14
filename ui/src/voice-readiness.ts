@@ -1,3 +1,4 @@
+import { audioArbiter, type AudioLease } from "./audio-arbiter";
 import { micOn, micOff, micLevel } from "./mic-feedback";
 import { acts } from "./actions";
 import { icon } from "./dom";
@@ -10,6 +11,8 @@ import { state } from "./state";
 interface Check {
   kind: "mic" | "tone";
   context: AudioContext;
+  ownsContext: boolean;
+  lease: AudioLease;
   stream?: MediaStream;
   timeout?: number;
   timer?: number;
@@ -62,7 +65,10 @@ function finish(message = ""): void {
   clearInterval(test?.timer);
   if (test?.stream) micOff("device");
   test?.stream?.getTracks().forEach(t => t.stop());
-  if (test) void Promise.resolve(test.context.close()).catch(() => {});
+  if (test?.ownsContext) {
+    void Promise.resolve(test.context.close()).catch((err) => console.warn("[voice-readiness] close mic check context:", err));
+  }
+  test?.lease.release();
   feedback = message;
   update();
 }
@@ -86,10 +92,39 @@ function denied(error: unknown): string {
 
 async function start(kind: Check["kind"]): Promise<void> {
   if (!open() || current || unavailable() || (kind === "mic" && !canListen())) return;
+  const lease = audioArbiter.acquire("preview", () => {
+    if (current) finish("Test stopped.");
+  });
+  if (!lease) return;
   let context: AudioContext;
-  try { context = new AudioContext(); }
-  catch { finish("Can’t open the audio device. Check Sound settings and try again."); return; }
-  const test: Check = current = { kind, context };
+  let ownsContext = false;
+  if (kind === "tone") {
+    const shared = audioArbiter.getPlaybackContext({ requireDecode: true });
+    if (shared) {
+      context = shared;
+    } else {
+      try {
+        context = new AudioContext();
+        ownsContext = true;
+      } catch (err) {
+        console.warn("[voice-readiness] create tone check AudioContext:", err);
+        lease.release();
+        finish("Can’t open the audio device. Check Sound settings and try again.");
+        return;
+      }
+    }
+  } else {
+    try {
+      context = new AudioContext();
+      ownsContext = true;
+    } catch (err) {
+      console.warn("[voice-readiness] create mic check AudioContext:", err);
+      lease.release();
+      finish("Can’t open the audio device. Check Sound settings and try again.");
+      return;
+    }
+  }
+  const test: Check = current = { kind, context, ownsContext, lease };
   feedback = kind === "mic" ? "Waiting for microphone access…" : "Playing a short tone…";
   update();
   panel()?.querySelector<HTMLElement>("[data-act=voice-device-stop]")?.focus();

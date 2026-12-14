@@ -169,6 +169,8 @@ async fn ask(
         session_id: None,
         state_dir: db.data_dir.join("adapter-state"),
         local_endpoint_url: endpoint,
+        system_prompt: None,
+        thread_id: None,
     };
     let step = format!("review-{}", uuid::Uuid::new_v4());
     if fleet {

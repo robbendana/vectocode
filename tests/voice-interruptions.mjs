@@ -56,6 +56,24 @@ function samples(turn, count) {
   return pcm;
 }
 
+// Match synthesized 24 kHz PCM against a turn signature, tolerating the
+// 6 ms (144-sample) anti-click edge fade-in/out and 1-LSB float rounding.
+function matchTurnSamples(pcm) {
+  if (pcm.length !== 2400 * 2) return undefined;
+  for (const n of [1, 2, 3, 4]) {
+    const ref = samples(n, 2400);
+    let ok = true;
+    for (let i = 200; i < 2200; i++) {
+      if (Math.abs(pcm.readInt16LE(i * 2) - ref.readInt16LE(i * 2)) > 2) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return n;
+  }
+  return undefined;
+}
+
 function wav(pcm, rate) {
   const header = Buffer.alloc(44);
   header.write("RIFF");
@@ -182,8 +200,8 @@ async function replay() {
       try {
         if (typeof data !== "string") {
           const pcm = Buffer.from(data);
-          const turn = [1, 2, 3, 4].find(n => samples(n, 2400).equals(pcm));
-          assert.ok(turn, "Unexpected speech payload");
+          const turn = matchTurnSamples(pcm);
+          assert.ok(turn, `Unexpected speech payload (${pcm.length} bytes)`);
           assert.equal(turn % 2, 0, `Interrupted turn ${turn} reached playback`);
           assert.ok(!delivered.includes(turn), `Duplicate playback of turn ${turn}`);
           delivered.push(turn);

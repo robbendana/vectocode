@@ -14,10 +14,10 @@ export const isDesktop = (): boolean => inTauri() || native.caps?.mode === "desk
 export const canBrowse = (): boolean => inTauri() || !!native.caps?.nativeDialog;
 
 // Opens the operating system's own folder picker. The desktop app asks its window; the web build asks the local engine.
-export async function pickFolder(): Promise<string | null> {
+export async function pickFolder(title = "Choose project folder"): Promise<string | null> {
   if (inTauri()) {
     try {
-      const res = await (window as any).__TAURI_INTERNALS__.invoke("pick_project_folder", { title: "Choose project folder" });
+      const res = await (window as any).__TAURI_INTERNALS__.invoke("pick_project_folder", { title });
       if (typeof res === "string" && res) return res;
       if (res && typeof res === "object" && "canceled" in res) {
         return res.canceled ? null : (typeof res.path === "string" && res.path ? res.path : null);
@@ -26,7 +26,7 @@ export async function pickFolder(): Promise<string | null> {
     } catch { /* fall through to the engine */ }
   }
   try {
-    const r = await post<{ canceled: boolean; path: string | null }>("/api/system/pick-folder", { title: "Choose project folder" });
+    const r = await post<{ canceled: boolean; path: string | null }>("/api/system/pick-folder", { title });
     return r.canceled ? null : r.path;
   } catch (e) { toast((e as Error).message || "The folder picker is not available here. Type the path instead.", true); return null; }
 }

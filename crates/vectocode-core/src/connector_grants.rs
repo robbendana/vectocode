@@ -71,6 +71,31 @@ pub struct Entry {
     detail: String,
     transport: String,
     source_enabled: bool,
+    inherited_from: Option<String>,
+    auth_status: String,
+}
+
+fn cli_auth_status(home: &Path, provider: &str) -> &'static str {
+    if is_test_adapter_mode() {
+        return "signed_in";
+    }
+    let has_auth = match provider {
+        "claude" => {
+            home.join(".claude").join(".credentials.json").is_file()
+                || home.join(".claude.json").is_file()
+        }
+        "codex" => codex_home(home).join("auth.json").is_file(),
+        "agy" => {
+            home.join(".gemini").join("antigravity").is_dir()
+                || home.join(".gemini").join("config").is_dir()
+        }
+        _ => false,
+    };
+    if has_auth {
+        "signed_in"
+    } else {
+        "not_signed_in"
+    }
 }
 
 #[derive(Serialize)]
@@ -524,6 +549,7 @@ fn evaluate(
     model: &str,
 ) -> Result<(Report, Access), String> {
     let pid = project_id(settings);
+    let home = profile_home(&db.data_dir);
     let catalog = Catalog::discover(db, root);
     let rules = rules(db, pid)?;
     let target = format!("{provider}:{}", strip_provider_prefix(model));
@@ -639,6 +665,12 @@ fn evaluate(
             detail: detail.into(),
             transport: transport.into(),
             source_enabled,
+            inherited_from: d.owner.clone(),
+            auth_status: match owner {
+                Some(p) => cli_auth_status(&home, p).into(),
+                None if d.enabled => "configured".into(),
+                None => "disabled".into(),
+            },
         });
     }
     for e in &mut entries {

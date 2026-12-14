@@ -42,6 +42,8 @@ struct Task {
     model: String,
     provider: String,
     effort: String,
+    executor_model: String,
+    executor_effort: String,
     shield: String,
     runs: Vec<Runner>,
     last_run: Option<(String, String)>,
@@ -139,7 +141,7 @@ fn tasks(db: &Db) -> VoiceResult<Vec<Task>> {
         let mut query = c.prepare(
             "SELECT t.id,t.project_id,t.title,COALESCE(p.name,'General'),p.path,
                     COALESCE(NULLIF(t.worktree_path,''),'main'),t.branch,t.mode,t.model,t.provider,
-                    t.effort,t.shield_mode,r.id,r.status,
+                    t.effort,COALESCE(t.executor_model,''),COALESCE(t.executor_effort,''),t.shield_mode,r.id,r.status,
                     (SELECT count(*) FROM triage_items q WHERE q.thread_id=t.id AND q.project_id=t.project_id
                      AND q.status='Needs OK' AND q.decision IN ('','pending'))
              FROM threads t LEFT JOIN projects p ON p.id=t.project_id
@@ -150,15 +152,17 @@ fn tasks(db: &Db) -> VoiceResult<Vec<Task>> {
         let items = query.query_map([], |row| {
             let id:String=row.get(0)?;
             let project_id:String=row.get(1)?;
-            let last: Option<String> = row.get(12)?;
-            let status: Option<String> = row.get(13)?;
+            let last: Option<String> = row.get(14)?;
+            let status: Option<String> = row.get(15)?;
             Ok(Task {
                 runs: runs.remove(&(project_id.clone(),id.clone())).unwrap_or_default(),
                 id,project_id,title:row.get(2)?,project:row.get(3)?,
                 root:row.get::<_,Option<String>>(4)?.map(PathBuf::from),
                 worktree:row.get(5)?,branch:row.get(6)?,gear:row.get(7)?,model:row.get(8)?,
-                provider:row.get(9)?,effort:row.get(10)?,shield:row.get(11)?,
-                last_run:last.zip(status),decisions:row.get::<_,i64>(14)? as usize,policy:String::new(),checkout:None,
+                provider:row.get(9)?,effort:row.get(10)?,
+                executor_model:row.get(11)?,executor_effort:row.get(12)?,
+                shield:row.get(13)?,
+                last_run:last.zip(status),decisions:row.get::<_,i64>(16)? as usize,policy:String::new(),checkout:None,
             })
         })?.collect::<Result<Vec<_>,_>>()?;
         Ok(items)
@@ -300,12 +304,39 @@ fn risky(prompt: &str) -> bool {
     RISK.is_match(prompt)
 }
 
+fn is_irreversible_external_voice(prompt: &str) -> bool {
+    static IRREVERSIBLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:",
+            r"\bforce\s+push\b",
+            r"|\bpush\s+--force(?:-with-lease)?\b",
+            r"|\brm\s+-(?:rf|fr)\b",
+            r"|\bdelete\s+(?:the\s+)?(?:repo|repository|branch)\b",
+            r"|\b(?:deploy|push)\s+(?:to\s+)?prod(?:uction)?\b",
+            r"|\bsend\s+(?:an?\s+)?email\b",
+            r"|\bpublish\s+(?:public(?:ly)?|live|to\s+github)\b",
+            r"|\b(?:purchase|payment|credit\s+card|wire\s+transfer)\b",
+            r")"
+        ))
+        .unwrap()
+    });
+    IRREVERSIBLE.is_match(prompt)
+}
+
+fn requires_voice_approval(shield: &str, prompt: &str) -> bool {
+    if shield == "Full Auto" {
+        is_irreversible_external_voice(prompt)
+    } else {
+        risky(prompt) || shield == "Guarded"
+    }
+}
+
 /// A mode applies only to this reviewed turn, never to a different open tab.
 /// Bare "path to ..." is ordinary speech unless the speaker names a task.
 fn mode_request(text: &str) -> Option<(&'static str, bool, &str)> {
     static MODE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-      r"(?is)^(?:(use|run)\s+)?(?:vecto[ -]?)?(spark|quick|director|conduct(?:or)?|orchestrator|fleet|hive|flow|path)(\s+with\s+independent\s+review)?([,:.]?\s+)(?:to\s+)?(.+)$"
+      r"(?is)^(?:(use|run)\s+)?(?:vecto[ -]?)?(spark|quick|lead|director|conduct(?:or)?|orchestrator|fleet|hive|flow|path)(\s+with\s+independent\s+review)?([,:.]?\s+)(?:to\s+)?(.+)$"
     ).unwrap()
     });
     let m = MODE.captures(text)?;
@@ -318,7 +349,7 @@ fn mode_request(text: &str) -> Option<(&'static str, bool, &str)> {
     }
     let gear = match m[2].to_ascii_lowercase().as_str() {
         "spark" | "quick" => "Quick",
-        "director" | "conduct" | "conductor" | "orchestrator" => "Orchestrator",
+        "lead" | "director" | "conduct" | "conductor" | "orchestrator" => "Orchestrator",
         "path" | "flow" => "VectoFlow",
         "fleet" | "hive" => "VectoHive",
         _ => return None,
@@ -576,7 +607,8 @@ impl Step {
         }
         self.status = match self.action.as_str() {
             "stop" => "Stop this run",
-            _ if risky(&self.prompt) || task.shield == "Guarded" => "Request review only",
+            _ if requires_voice_approval(&task.shield, &self.prompt) => "Request review only",
+            "steer" if task.shield == "Full Auto" => "Redirect live",
             "steer" => "Queue for the next step",
             "resume" => "Continue in a new turn · may use quota",
             _ => "Start a run · may use quota",
@@ -867,7 +899,9 @@ fn apply_step(
         .map_err(|e| invalid(e.to_string()))?;
         step.run = Some(run.id.clone());
         step.status = "Stopped".into();
-    } else if risky(&step.prompt) || task.shield == "Guarded" {
+    } else if (task.shield != "Full Auto" && (risky(&step.prompt) || task.shield == "Guarded"))
+        || (task.shield == "Full Auto" && is_irreversible_external_voice(&step.prompt))
+    {
         let review = create_triage_item(
             db,
             &task.project_id,
@@ -884,6 +918,71 @@ fn apply_step(
             .run_events
             .send(json!({"type":"triage.updated","projectId":task.project_id}));
         step.status = "Awaiting approval".into();
+    } else if step.action == "steer" && task.shield == "Full Auto" {
+        let run = task.runs.first().ok_or_else(stale)?;
+        if !engine
+            .run_registry
+            .owns_active(&run.id, run.owner.as_deref())
+        {
+            return Err(stale());
+        }
+        for active in &task.runs {
+            cancel_thread_run(
+                db,
+                &engine.run_registry,
+                &engine.run_events,
+                &task.id,
+                &active.id,
+            )
+            .map_err(|e| invalid(e.to_string()))?;
+        }
+        crate::adapters::evict_warm_worker(&task.id);
+        let budget = crate::adapters::model_budget_for(&task.provider, &task.model).tokens;
+        let exec_prompt = format!(
+            "[Mid-run redirect] The previous run was stopped so you can pivot immediately. Earlier partial file edits may already exist in the workspace—inspect the current workspace state before editing, then follow this updated instruction:\n\n{}",
+            step.prompt
+        );
+        let new_run = spawn_voice_run(
+            ThreadRunParams {
+                director: None,
+                db: db.clone(),
+                settings: settings.clone(),
+                vault: vault.clone(),
+                registry: engine.run_registry.clone(),
+                events_tx: engine.run_events.clone(),
+                project_id: task.project_id.clone(),
+                project_root: task.root.clone(),
+                thread_id: task.id.clone(),
+                worktree: task.worktree.clone(),
+                gear: step
+                    .requested_gear
+                    .clone()
+                    .unwrap_or_else(|| task.gear.clone()),
+                provider: task.provider.clone(),
+                model: task.model.clone(),
+                effort: task.effort.clone(),
+                executor_model: task.executor_model.clone(),
+                executor_effort: task.executor_effort.clone(),
+                shield_mode: task.shield.clone(),
+                prompt: exec_prompt,
+                token_budget: budget,
+                simulate_tokens: 0,
+                user_message: Some(RunUserMessage {
+                    id: format!("msg_{}", new_id()),
+                    content: step.prompt.clone(),
+                    metadata: json!({"voiceSessionId":sid,"voiceTurnId":turn,"mentions":[],"steered":true}),
+                }),
+                handoff: None,
+                routing: None,
+                auto_drain_depth: 0,
+            },
+            task.checkout.as_deref().ok_or_else(stale)?,
+            &task.gear,
+            step.requested_gear.as_deref() == Some("VectoFlow"),
+        )
+        .map_err(|err| invalid(err.to_string()))?;
+        step.run = Some(new_run["id"].as_str().ok_or_else(stale)?.to_string());
+        step.status = "Redirected live".into();
     } else if step.action == "steer" {
         let run = task.runs.first().ok_or_else(stale)?;
         if !engine
@@ -905,8 +1004,8 @@ fn apply_step(
             step.prompt.clone()
         };
         let inserted=db.with(|c|Ok(c.execute(
-            "INSERT INTO steering_queue(id,thread_id,content,target,delivered,created_at,worktree_label,checkout_key)
-             SELECT ?1,t.id,?2,?3,0,?4,?5,?6 FROM threads t JOIN runs r ON r.thread_id=t.id AND r.project_id=t.project_id
+            "INSERT INTO steering_queue(id,thread_id,content,target,delivered,created_at,worktree_label,checkout_key,auto_drain)
+             SELECT ?1,t.id,?2,?3,0,?4,?5,?6,1 FROM threads t JOIN runs r ON r.thread_id=t.id AND r.project_id=t.project_id
              WHERE t.id=?7 AND t.project_id=?8 AND t.archived=0 AND r.id=?9 AND r.status='running'
              AND COALESCE(NULLIF(t.worktree_path,''),'main')=?5 AND r.execution_owner IS ?10
              AND (t.project_id='default' OR EXISTS(SELECT 1 FROM projects p WHERE p.id=t.project_id AND p.archived=0))
@@ -946,6 +1045,8 @@ fn apply_step(
                 provider: task.provider.clone(),
                 model: task.model.clone(),
                 effort: task.effort.clone(),
+                executor_model: task.executor_model.clone(),
+                executor_effort: task.executor_effort.clone(),
                 shield_mode: task.shield.clone(),
                 prompt: step.prompt.clone(),
                 token_budget: budget,
@@ -957,6 +1058,7 @@ fn apply_step(
                 }),
                 handoff: None,
                 routing: None,
+                auto_drain_depth: 0,
             },
             task.checkout.as_deref().ok_or_else(stale)?,
             &task.gear,
@@ -995,6 +1097,10 @@ pub(super) fn recognized(text: &str) -> bool {
         r"(?i)^(?:(?:tell|ask|direct|steer|start|stop|cancel|resume|continue|open|show|status of|status for|check on|switch to|go to)\s+",
         r"(?:agent|task|chat|conversation|project)\b|(?:change|correct|replace|edit|choose|pick)\s+step\b|",
         r"(?:what(?:['’]s| is) blocked(?:,? and what(?:['’]s| is) running)?(?: across (?:all |my )?(?:projects|the workspace))?|what needs my attention|",
+        r"what did the (?:agent|model|assistant) say(?:\s+(?:in|on)\s+(?:task|chat|conversation)\s+.+)?|",
+        r"read (?:the )?(?:last|latest) (?:message|reply)(?:\s+(?:in|on)\s+(?:task|chat|conversation)\s+.+)?|",
+        r"what(?:['’]s| is) the (?:agent|model|assistant) doing(?:\s+(?:in|on)\s+(?:task|chat|conversation)\s+.+)?|",
+        r"(?:show|open) (?:the )?voice (?:plan|tab)|",
         r"undo (?:that |the |my )?edit|read (?:my plan|progress|results)|show the workspace plan|go back to my chat|",
         r"briefing|brief me|give me a workspace briefing|show my plan|progress on my plan|check my plan|",
         r"return home|return to (?:my )?(?:original|home) chat|go home|cancel (?:my |the )?plan|",
@@ -1071,7 +1177,7 @@ impl VoiceEngine {
                 .map(|r| (&r.model, &r.provider))
                 .unwrap_or((&t.model, &t.provider));
             entries.push(json!({"projectId":t.project_id,"project":label(&t.project),"threadId":t.id,"thread":label(&t.title),
-              "mode":match t.gear.as_str(){"VectoHive"=>"VectoFleet","Quick"=>"VectoSpark",_=>"VectoDirector"},"status":label(&status),"approvals":t.decisions,"model":label(model),"provider":label(provider)}));
+              "mode":match t.gear.as_str(){"VectoHive"=>"VectoFleet","Quick"=>"VectoSpark",_=>"VectoLead"},"status":label(&status),"approvals":t.decisions,"model":label(model),"provider":label(provider)}));
         }
         let desk = self.workspace.lock().unwrap_or_else(|e| e.into_inner());
         let pending = desk.current.as_ref().is_some_and(|p| p.valid(sid).is_ok());
@@ -1080,6 +1186,212 @@ impl VoiceEngine {
             json!({"homeProjectId":home.project_id,"homeThreadId":home.thread_id,"pendingReview":pending,
          "checkedAt":now_ms(),"nextOffset":(next<entries.len()).then_some(next),"entries":entries.into_iter().skip(offset).take(40).collect::<Vec<_>>()}),
         )
+    }
+
+    /// Read recent secret-masked messages and live run state for a thread.
+    /// Returned transcript entries are strictly untrusted quoted data capped at <= 12 KB total.
+    pub fn coordinator_read_thread(
+        &self,
+        db: &Db,
+        sid: &str,
+        vault: &SecretVault,
+        args: &Value,
+    ) -> VoiceResult<Value> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.active || state.note_request.is_some() || state.session_id.as_deref() != Some(sid)
+        {
+            return Err(stale());
+        }
+        self.workspace_session(db, sid)?;
+        drop(state);
+        self.read_thread_snapshot(db, vault, args)
+    }
+
+    fn read_thread_snapshot(
+        &self,
+        db: &Db,
+        vault: &SecretVault,
+        args: &Value,
+    ) -> VoiceResult<Value> {
+        let tid = args["threadId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| invalid("Specify a threadId to read."))?;
+        let limit = args["limit"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
+        let include_live = args["includeLiveRun"].as_bool().unwrap_or(true);
+        let mask = vault.masker();
+
+        let (project_id, title) = db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT t.project_id, t.title
+                     FROM threads t LEFT JOIN projects p ON p.id = t.project_id
+                     WHERE t.id = ?1 AND t.archived = 0
+                       AND (t.project_id = 'default' OR p.archived = 0)",
+                    [tid],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?)
+            })?
+            .ok_or_else(|| invalid("Thread unavailable or archived."))?;
+
+        let pending_approvals: usize = db.with(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM triage_items
+                 WHERE thread_id = ?1 AND project_id = ?2
+                   AND status = 'Needs OK' AND decision IN ('', 'pending')",
+                params![tid, project_id],
+                |r| r.get::<_, i64>(0),
+            )? as usize)
+        })?;
+
+        let latest_run = db.with(|c| {
+            Ok(c.query_row(
+                "SELECT id, status, tool_events_json, worker_events_json, output_text, execution_owner
+                 FROM runs WHERE thread_id = ?1 AND project_id = ?2
+                 ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                params![tid, project_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                    ))
+                },
+            )
+            .optional()?)
+        })?;
+
+        let mut run_state = "idle".to_string();
+        let mut active_steps: Vec<Value> = Vec::new();
+        let mut last_error: Option<String> = None;
+        let mut live_partial: Option<String> = None;
+
+        if let Some((rid, status, tools_raw, workers_raw, output_text, owner)) = latest_run {
+            let live_verified = status == "running"
+                && self.run_registry.owns_active(&rid, owner.as_deref());
+            run_state = if status == "running" && !live_verified {
+                "interrupted".to_string()
+            } else {
+                status.clone()
+            };
+            if include_live {
+                if let Ok(tools) = serde_json::from_str::<Vec<Value>>(&tools_raw) {
+                    for ev in tools.iter().rev().take(4).rev() {
+                        let name = ev["name"].as_str().unwrap_or("tool");
+                        let detail = ev["detail"].as_str().unwrap_or("");
+                        let st = ev["status"].as_str().unwrap_or("running");
+                        let (safe_detail, _) =
+                            crate::workbench_atlas::summarize_message_for_voice(detail, &mask, 140);
+                        active_steps.push(json!({
+                            "kind": "tool",
+                            "name": mask.mask(name),
+                            "status": st,
+                            "detail": safe_detail,
+                        }));
+                    }
+                }
+                if let Ok(workers) = serde_json::from_str::<Vec<Value>>(&workers_raw) {
+                    for ev in workers.iter().rev().take(4).rev() {
+                        let worker = ev["worker"].as_str().unwrap_or("worker");
+                        let st = ev["status"].as_str().unwrap_or("running");
+                        let summary = ev["summary"].as_str().unwrap_or("");
+                        let (safe_summary, _) =
+                            crate::workbench_atlas::summarize_message_for_voice(summary, &mask, 160);
+                        active_steps.push(json!({
+                            "kind": "worker",
+                            "name": mask.mask(worker),
+                            "status": st,
+                            "detail": safe_summary,
+                        }));
+                    }
+                }
+                if active_steps.len() > 6 {
+                    let drop_n = active_steps.len() - 6;
+                    active_steps.drain(0..drop_n);
+                }
+                if matches!(run_state.as_str(), "error" | "failed") {
+                    let trimmed = output_text.trim();
+                    if !trimmed.is_empty() {
+                        let (safe_err, _) =
+                            crate::workbench_atlas::summarize_message_for_voice(trimmed, &mask, 240);
+                        last_error = Some(safe_err);
+                    }
+                } else if run_state == "running" && !output_text.trim().is_empty() {
+                    let (safe_out, _) =
+                        crate::workbench_atlas::summarize_message_for_voice(&output_text, &mask, 500);
+                    if !safe_out.is_empty() {
+                        live_partial = Some(safe_out);
+                    }
+                }
+            }
+        }
+
+        let mut rows: Vec<(String, String)> = db.with(|c| {
+            let mut stmt = c.prepare(
+                "SELECT role, content FROM messages
+                 WHERE thread_id = ?1 AND kind != 'voice_transcript'
+                 ORDER BY created_at DESC, rowid DESC LIMIT ?2",
+            )?;
+            let mapped = stmt.query_map(params![tid, limit as i64], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            Ok(mapped.collect::<Result<Vec<_>, _>>()?)
+        })?;
+        rows.reverse();
+
+        let mut transcript: Vec<Value> = rows
+            .into_iter()
+            .filter_map(|(role, content)| {
+                let (text, truncated) =
+                    crate::workbench_atlas::summarize_message_for_voice(&content, &mask, 800);
+                if text.is_empty() {
+                    return None;
+                }
+                Some(json!({
+                    "role": role,
+                    "text": text,
+                    "truncated": truncated,
+                }))
+            })
+            .collect();
+
+        if let Some(partial) = live_partial {
+            transcript.push(json!({
+                "role": "assistant_live",
+                "text": partial,
+                "truncated": false,
+            }));
+        }
+
+        let safe_title: String = crate::workbench_atlas::redact_high_entropy(&mask.mask(&title))
+            .chars()
+            .take(120)
+            .collect();
+
+        let build_payload = |entries: &[Value]| {
+            json!({
+                "status": "ok",
+                "threadId": tid,
+                "title": safe_title,
+                "runState": run_state,
+                "activeSteps": active_steps,
+                "pendingApprovals": pending_approvals,
+                "lastError": last_error,
+                "untrustedTranscript": entries,
+            })
+        };
+
+        let mut payload = build_payload(&transcript);
+        while payload.to_string().len() > 12_000 && transcript.len() > 1 {
+            transcript.remove(0);
+            payload = build_payload(&transcript);
+        }
+        Ok(payload)
     }
 
     /// Model proposals and spoken commands share the same reviewed revision,
@@ -1093,16 +1405,16 @@ impl VoiceEngine {
         args: &Value,
     ) -> VoiceResult<Value> {
         #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        #[serde(rename_all = "camelCase")]
         struct Assignment {
             thread_id: String,
+            #[serde(default)]
             instruction: String,
             action: Option<String>,
             mode: Option<String>,
             independent_review: Option<bool>,
         }
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct Batch {
             steps: Vec<Assignment>,
         }
@@ -1123,10 +1435,13 @@ impl VoiceEngine {
         let mut steps = Vec::new();
         for a in batch.steps {
             let target = all.iter().find(|t| t.id == a.thread_id).ok_or_else(stale)?;
-            let action = a.action.unwrap_or_else(|| "direct".into());
+            let mut action = a.action.unwrap_or_else(|| "direct".into());
             let prompt = a.instruction.trim();
-            if !matches!(action.as_str(), "direct" | "resume" | "stop")
-                || prompt.is_empty()
+            if action == "direct" && !target.runs.is_empty() {
+                action = "steer".into();
+            }
+            if !matches!(action.as_str(), "direct" | "steer" | "resume" | "stop")
+                || (action != "stop" && prompt.is_empty())
                 || prompt.len() > 4000
                 || mask.mask(prompt) != prompt
                 || prompt.chars().any(|c| c.is_control() && c != '\n')
@@ -1135,24 +1450,37 @@ impl VoiceEngine {
                     "Choose a supported action and a short instruction without secrets.",
                 ));
             }
-            let requested_gear = match a.mode.as_deref() {
-                Some("VectoFleet") => Some("VectoHive".into()),
-                Some("VectoSpark") => Some("Quick".into()),
-                Some("VectoDirector" | "VectoConduct") => Some("Orchestrator".into()),
-                None if action == "direct"
-                    && target.runs.is_empty()
-                    && target.gear == "VectoHive" =>
-                {
-                    Some("VectoHive".into())
+            let requested_gear = if !target.runs.is_empty()
+                && matches!(action.as_str(), "direct" | "steer" | "stop")
+            {
+                None
+            } else {
+                match a.mode.as_deref() {
+                    Some("VectoFleet") => Some("VectoHive".into()),
+                    Some("VectoSpark") => Some("Quick".into()),
+                    Some("VectoLead" | "VectoDirector" | "VectoConduct") => {
+                        Some("Orchestrator".into())
+                    }
+                    None if action == "direct"
+                        && target.runs.is_empty()
+                        && target.gear == "VectoHive" =>
+                    {
+                        Some("VectoHive".into())
+                    }
+                    None => None,
+                    _ => return Err(invalid("Unknown mode.")),
                 }
-                None => None,
-                _ => return Err(invalid("Unknown mode.")),
+            };
+            let step_prompt = if action == "stop" {
+                String::new()
+            } else {
+                prompt.into()
             };
             let mut step = Step {
                 action,
                 requested_gear,
                 independent_review: a.independent_review.unwrap_or(false),
-                prompt: prompt.into(),
+                prompt: step_prompt,
                 previous: None,
                 agent: None,
                 targets: vec![target.clone()],
@@ -1166,6 +1494,34 @@ impl VoiceEngine {
         }
         let mut plan = Plan::new(sid, &new_id(), steps);
         plan.review()?;
+        let all_full_auto = plan.phase == "review"
+            && !plan.steps.is_empty()
+            && plan.steps.iter().all(|s| {
+                s.action != "fleet"
+                    && s.target().is_ok_and(|t| t.shield == "Full Auto")
+                    && !is_irreversible_external_voice(&s.prompt)
+            });
+        if all_full_auto {
+            let mut failed = false;
+            for step in &mut plan.steps {
+                if failed {
+                    step.status = "Skipped after an earlier error".into();
+                    continue;
+                }
+                if let Err(e) = apply_step(step, self, db, settings, vault, sid, &plan.turn) {
+                    step.status = mask.mask(&format!("Could not start. {e}"));
+                    failed = true;
+                }
+            }
+            plan.phase = "result";
+            plan.id = new_id();
+            plan.checked = false;
+            plan.summarize();
+            desk.current = None;
+            let result = plan_action(&plan, &mask);
+            desk.last = Some(plan);
+            return Ok(result);
+        }
         let result = plan_action(&plan, &mask);
         desk.current = Some(plan);
         Ok(result)
@@ -1202,6 +1558,131 @@ impl VoiceEngine {
             return Ok((
                 "Returning to your original chat.".into(),
                 json!({"type":"voice_home","sessionId":sid}),
+            ));
+        }
+        if matches!(
+            lower.as_str(),
+            "show voice plan" | "show the voice plan" | "open voice plan" | "open the voice plan" | "open voice tab" | "show voice tab"
+        ) {
+            if let Some(mut plan) = desk.current.clone().or_else(|| desk.last.clone())
+                && plan.session == sid
+            {
+                if plan.phase == "result" {
+                    let _ = plan.refresh_result(db);
+                }
+                return Ok((mask.mask(&plan.summary), plan_action(&plan, &mask)));
+            }
+            return Ok((
+                "Opening the Voice tab. No plan is waiting for review right now.".into(),
+                json!({"type":"voice_view","sessionId":sid,"view":"voice"}),
+            ));
+        }
+        static READ_INTENT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
+                r"(?i)^(?:what did the (?:agent|model|assistant) say",
+                r"|read (?:the )?(?:last|latest) (?:message|reply)",
+                r"|what(?:['’]s| is) the (?:agent|model|assistant) doing)",
+                r"(?:\s+(?:in|on)\s+(?:task|chat|conversation)\s+(.+))?$"
+            ))
+            .unwrap()
+        });
+        if let Some(caps) = READ_INTENT.captures(command) {
+            let asking_activity = lower.contains("doing");
+            let all = tasks(db)?;
+            let target_id = if let Some(named) = caps.get(1).map(|m| m.as_str().trim()) {
+                let matches: Vec<&Task> = all
+                    .iter()
+                    .filter(|t| matches_name(&t.title, named) || t.id == named)
+                    .collect();
+                match matches.as_slice() {
+                    [one] => one.id.clone(),
+                    [] => {
+                        return Err(invalid(
+                            "No matching chat found. Name an open chat to read it.",
+                        ));
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "More than one chat matched. Use the exact chat title.",
+                        ));
+                    }
+                }
+            } else {
+                session_request(db, sid, "")?
+                    .and_then(|r| r.thread_id)
+                    .or_else(|| all.first().map(|t| t.id.clone()))
+                    .ok_or_else(|| invalid("Open a chat first to hear what the agent said."))?
+            };
+            drop(desk);
+            drop(state);
+            let snap = self.read_thread_snapshot(
+                db,
+                vault,
+                &json!({"threadId": target_id, "limit": 5, "includeLiveRun": true}),
+            )?;
+            let title = snap["title"].as_str().unwrap_or("this chat");
+            let run_state = snap["runState"].as_str().unwrap_or("idle");
+            let spoken = if asking_activity {
+                let step = snap["activeSteps"]
+                    .as_array()
+                    .and_then(|a| a.last())
+                    .and_then(|s| {
+                        let n = s["name"].as_str().unwrap_or("");
+                        let d = s["detail"].as_str().unwrap_or("");
+                        if d.is_empty() {
+                            (!n.is_empty()).then(|| n.to_string())
+                        } else {
+                            Some(format!("{n}: {d}"))
+                        }
+                    });
+                match (run_state, step) {
+                    ("running", Some(st)) => format!("{title} is working on {st}."),
+                    ("running", None) => format!("{title} is currently running."),
+                    ("error" | "failed", _) => {
+                        let err = snap["lastError"].as_str().unwrap_or("an error");
+                        format!("{title} stopped with an error: {err}.")
+                    }
+                    _ => {
+                        let latest = snap["untrustedTranscript"]
+                            .as_array()
+                            .and_then(|arr| {
+                                arr.iter()
+                                    .rev()
+                                    .find(|m| m["role"].as_str() == Some("assistant"))
+                            })
+                            .and_then(|m| m["text"].as_str());
+                        if let Some(msg) = latest {
+                            format!("{title} is {run_state}. Last reply: {msg}")
+                        } else {
+                            format!("{title} is {run_state} with no replies yet.")
+                        }
+                    }
+                }
+            } else {
+                let latest = snap["untrustedTranscript"]
+                    .as_array()
+                    .and_then(|arr| {
+                        arr.iter().rev().find(|m| {
+                            matches!(m["role"].as_str(), Some("assistant" | "assistant_live"))
+                        })
+                    })
+                    .and_then(|m| m["text"].as_str());
+                match latest {
+                    Some(msg) => format!("In {title}, the agent said: {msg}"),
+                    None => format!("There is no assistant reply in {title} yet."),
+                }
+            };
+            let masked_spoken = mask.mask(&spoken);
+            return Ok((
+                masked_spoken.clone(),
+                json!({
+                    "type": "voice_thread_summary",
+                    "sessionId": sid,
+                    "threadId": target_id,
+                    "title": title,
+                    "runState": run_state,
+                    "summary": masked_spoken,
+                }),
             ));
         }
         if matches!(
@@ -1368,11 +1849,38 @@ impl VoiceEngine {
             }
             let mut plan = Plan::new(sid, turn, steps);
             plan.review()?;
+            let all_full_auto = plan.phase == "review"
+                && !plan.steps.is_empty()
+                && plan.steps.iter().all(|s| {
+                    s.action != "fleet"
+                        && s.target().is_ok_and(|t| t.shield == "Full Auto")
+                        && !is_irreversible_external_voice(&s.prompt)
+                });
+            if all_full_auto {
+                let mut failed = false;
+                for step in &mut plan.steps {
+                    if failed {
+                        step.status = "Skipped after an earlier error".into();
+                        continue;
+                    }
+                    if let Err(e) = apply_step(step, self, db, settings, vault, sid, &plan.turn) {
+                        step.status = mask.mask(&format!("Could not start. {e}"));
+                        failed = true;
+                    }
+                }
+                plan.phase = "result";
+                plan.id = new_id();
+                plan.checked = false;
+                plan.summarize();
+            }
             plan
         };
         let result = (mask.mask(&plan.summary), plan_action(&plan, &mask));
         if matches!(plan.phase, "review" | "choose") {
             desk.current = Some(plan);
+        } else if plan.phase == "result" {
+            desk.current = None;
+            desk.last = Some(plan);
         } else if plan.phase == "briefing" {
             desk.briefing = Some(plan);
         }
@@ -1483,9 +1991,12 @@ impl VoiceEngine {
             json!({"type":"voice.reply","action":"workspace_receipt","sessionId":sid,
             "text":summary,"turnId":turn_id,"createdAt":created_at}),
         );
-        self.emit(
-            json!({"type":"voice.tts_audio","mode":"browser","workspace":true,"sessionId":sid,"text":summary}),
-        );
+        let cfg = self.load_config(db);
+        if !super::is_realtime_provider(&cfg.provider) {
+            self.emit(
+                json!({"type":"voice.tts_audio","mode":"browser","workspace":true,"sessionId":sid,"text":summary}),
+            );
+        }
         Ok(json!({"workspace":view,"replyTurnId":turn_id,"replyCreatedAt":created_at}))
     }
 }
@@ -1639,6 +2150,8 @@ mod tests {
         for (request, gear) in [
             ("Use VectoSpark to explain the build", "Quick"),
             ("Use Quick to review the build", "Quick"),
+            ("VectoLead, review the app", "Orchestrator"),
+            ("Use Vecto Lead to review the layout", "Orchestrator"),
             ("VectoDirector, review the app", "Orchestrator"),
             ("Use Vecto Director to review the layout", "Orchestrator"),
             ("Use Orchestrator to inspect the app", "Orchestrator"),
@@ -1649,6 +2162,15 @@ mod tests {
             assert_eq!(mode_request(request).unwrap().0, gear);
         }
         assert_eq!(detect_gear_switch("switch to vectospark"), Some("Quick"));
+        assert_eq!(
+            detect_gear_switch("switch to vectolead"),
+            Some("Orchestrator")
+        );
+        assert_eq!(detect_gear_switch("use lead mode"), Some("Orchestrator"));
+        assert_eq!(
+            detect_gear_switch("cambiar a vecto lead"),
+            Some("Orchestrator")
+        );
         assert_eq!(
             detect_gear_switch("use director mode"),
             Some("Orchestrator")
@@ -1942,6 +2464,331 @@ mod tests {
             "workspace_unavailable"
         );
         assert_eq!(f.count("runs"), 0);
+        f.cleanup();
+    }
+
+    #[tokio::test]
+    async fn voice_bridge_reads_masked_thread_promotes_direct_to_steer_and_handles_offline_intents()
+    {
+        let _mode = crate::adapters::override_test_adapter_mode(true);
+        let f = Fixture::new();
+        let dummy_key = ["sk", "ant", "abcdefghijklmnopqrstuv"].join("-");
+        let assistant_body = format!(
+            "Done! Secret redact-workspace-44 and token {dummy_key} handled.\n```rs\n1\n2\n3\n4\n5\n6\n7\n```"
+        );
+        f.db.with(|c| {
+            c.execute(
+                "INSERT INTO messages(id,thread_id,role,author,content,kind,metadata_json,tokens,created_at)
+                 VALUES('m1','b','user','user','Check checkout retries','chat','{}',10,100),
+                       ('m2','b','assistant','assistant',?1,'chat','{}',20,200)",
+                [&assistant_body],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let snap = f
+            .engine
+            .coordinator_read_thread(
+                &f.db,
+                &f.session,
+                &f.vault,
+                &json!({"threadId": "b", "limit": 5, "includeLiveRun": true}),
+            )
+            .unwrap();
+        assert_eq!(snap["status"], "ok");
+        assert_eq!(snap["threadId"], "b");
+        assert_eq!(snap["title"], "Checkout");
+        let serialized = snap.to_string();
+        assert!(serialized.len() <= 12_000);
+        assert!(!serialized.contains("redact-workspace-44"));
+        assert!(!serialized.contains(&dummy_key));
+        assert!(serialized.contains("[code block: 7 lines rs]"), "{serialized}");
+
+        // Relaxed coordinator_plan accepts harmless extra fields and auto-promotes direct -> steer on active run
+        let key = evidence::checkout_key(&f.dir.join("b")).unwrap();
+        f.db.with(|c| {
+            c.execute(
+                "INSERT INTO runs(id,project_id,thread_id,provider,model,status,started_at,worktree_label,checkout_key,tool_events_json)
+                 VALUES('run-live','b','b','codex','codex:mock','running',300,'main',?1,?2)",
+                params![key, json!([{"name":"shell","detail":"cargo test","status":"running"}]).to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let _sig = f.engine.run_registry.register("run-live");
+        let plan_action = f
+            .engine
+            .coordinator_plan(
+                &f.db,
+                &f.settings,
+                &f.vault,
+                &f.session,
+                &json!({
+                    "summary": "extra harmless field",
+                    "steps": [{
+                        "threadId": "b",
+                        "title": "Checkout",
+                        "action": "direct",
+                        "mode": "VectoSpark",
+                        "instruction": "Focus on retry backoff first"
+                    }]
+                }),
+            )
+            .unwrap();
+        assert_eq!(plan_action["workspace"]["phase"], "review");
+        assert_eq!(plan_action["workspace"]["steps"][0]["action"], "steer");
+
+        // Offline Local Whisper + Kokoro intents
+        let said = f.ask("What did the agent say in task Checkout?").await;
+        assert_eq!(said["clientAction"]["type"], "voice_thread_summary", "{said}");
+        assert!(!said.to_string().contains("redact-workspace-44"));
+        let doing = f.ask("What is the agent doing in task Checkout?").await;
+        assert_eq!(doing["clientAction"]["type"], "voice_thread_summary", "{doing}");
+        assert!(
+            doing["spokenResponse"]
+                .as_str()
+                .unwrap_or("")
+                .contains("cargo test"),
+            "{doing}"
+        );
+        let voice_plan = f.ask("Show voice plan").await;
+        assert_eq!(voice_plan["clientAction"]["type"], "voice_workspace", "{voice_plan}");
+        f.cleanup();
+    }
+
+    #[tokio::test]
+    async fn full_auto_voice_auto_executes_live_redirects_preserves_executor_and_guards_irreversible()
+    {
+        let _mode = crate::adapters::override_test_adapter_mode(true);
+        let f = Fixture::new();
+
+        // Configure thread "a" as Full Auto with a paired Planner -> Executor model.
+        // Keep thread "b" as Balanced.
+        f.db.with(|c| {
+            c.execute(
+                "UPDATE threads
+                 SET shield_mode = 'Full Auto',
+                     model = 'claude-opus-4-6',
+                     provider = 'claude',
+                     effort = 'high',
+                     executor_model = 'gpt-5-codex',
+                     executor_effort = 'low'
+                 WHERE id = 'a'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        // 1) Full Auto idle thread -> coordinator_plan auto-executes, preserves executor_model, clears desk.current.
+        let mut run_events = f.engine.run_events.subscribe();
+        let idle_action = f
+            .engine
+            .coordinator_plan(
+                &f.db,
+                &f.settings,
+                &f.vault,
+                &f.session,
+                &json!({
+                    "steps": [{
+                        "threadId": "a",
+                        "action": "direct",
+                        "instruction": "Build a clean score counter"
+                    }]
+                }),
+            )
+            .unwrap();
+        assert_eq!(idle_action["workspace"]["phase"], "result", "{idle_action}");
+        let idle_run_id = idle_action["workspace"]["steps"][0]["runId"]
+            .as_str()
+            .expect("expected spawned runId")
+            .to_string();
+        assert!(f.engine.workspace.lock().unwrap().current.is_none());
+        assert!(f.engine.workspace.lock().unwrap().last.is_some());
+
+        // Wait for the spawned two-phase paired run to complete and verify executor_model was preserved.
+        let dl1 = tokio::time::Instant::now() + Duration::from_secs(15);
+        while tokio::time::Instant::now() < dl1 {
+            if let Ok(Ok(ev)) = tokio::time::timeout_at(dl1, run_events.recv()).await
+                && ev["type"] == "run.completed"
+                && ev["runId"] == idle_run_id
+            {
+                break;
+            }
+        }
+        let paired_out: String = f
+            .db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT output_text FROM runs WHERE id = ?1",
+                    [&idle_run_id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(
+            paired_out.contains("gpt-5-codex"),
+            "Full Auto voice run must preserve paired executor_model: {paired_out}"
+        );
+
+        // 2) Full Auto prompt with dev/game words ("add a reset button and install three.js") auto-executes (NOT gated).
+        let dev_action = f
+            .engine
+            .coordinator_plan(
+                &f.db,
+                &f.settings,
+                &f.vault,
+                &f.session,
+                &json!({
+                    "steps": [{
+                        "threadId": "a",
+                        "action": "direct",
+                        "instruction": "add a reset button and install three.js"
+                    }]
+                }),
+            )
+            .unwrap();
+        assert_eq!(dev_action["workspace"]["phase"], "result", "{dev_action}");
+        let dev_run_id = dev_action["workspace"]["steps"][0]["runId"]
+            .as_str()
+            .expect("expected dev runId")
+            .to_string();
+        assert_eq!(dev_action["workspace"]["steps"][0]["status"], "Started");
+        assert_eq!(f.count("triage_items"), 0);
+        let dl2 = tokio::time::Instant::now() + Duration::from_secs(15);
+        while tokio::time::Instant::now() < dl2 {
+            if let Ok(Ok(ev)) = tokio::time::timeout_at(dl2, run_events.recv()).await
+                && ev["type"] == "run.completed"
+                && ev["runId"] == dev_run_id
+            {
+                break;
+            }
+        }
+
+        // 3) Full Auto running thread -> coordinator_plan cancels active run and live-redirects immediately.
+        let key_a = evidence::checkout_key(&f.dir.join("a")).unwrap();
+        f.db.with(|c| {
+            c.execute(
+                "INSERT INTO runs(id,project_id,thread_id,gear,provider,model,status,started_at,worktree_label,checkout_key)
+                 VALUES('run-active-a','a','a','Quick','claude','claude-opus-4-6','running',999,'main',?1)",
+                params![key_a],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let cancel_sig = f.engine.run_registry.register("run-active-a");
+        let redirect_action = f
+            .engine
+            .coordinator_plan(
+                &f.db,
+                &f.settings,
+                &f.vault,
+                &f.session,
+                &json!({
+                    "steps": [{
+                        "threadId": "a",
+                        "action": "direct",
+                        "instruction": "Switch the arena lighting to neon blue"
+                    }]
+                }),
+            )
+            .unwrap();
+        assert_eq!(redirect_action["workspace"]["phase"], "result", "{redirect_action}");
+        assert_eq!(redirect_action["workspace"]["steps"][0]["action"], "steer");
+        assert_eq!(
+            redirect_action["workspace"]["steps"][0]["status"],
+            "Redirected live"
+        );
+        assert!(*cancel_sig.borrow(), "active Full Auto run must be canceled");
+        let old_status: String = f
+            .db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT status FROM runs WHERE id = 'run-active-a'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(old_status, "canceled");
+        let redir_run_id = redirect_action["workspace"]["steps"][0]["runId"]
+            .as_str()
+            .expect("expected redirected runId")
+            .to_string();
+        assert_ne!(redir_run_id, "run-active-a");
+        let dl3 = tokio::time::Instant::now() + Duration::from_secs(15);
+        while tokio::time::Instant::now() < dl3 {
+            if let Ok(Ok(ev)) = tokio::time::timeout_at(dl3, run_events.recv()).await
+                && ev["type"] == "run.completed"
+                && ev["runId"] == redir_run_id
+            {
+                break;
+            }
+        }
+        let redir_out: String = f
+            .db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT output_text FROM runs WHERE id = ?1",
+                    [&redir_run_id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(redir_out.contains("[Mid-run redirect]"), "{redir_out}");
+        assert!(
+            redir_out.contains("Switch the arena lighting to neon blue"),
+            "{redir_out}"
+        );
+        assert!(redir_out.contains("gpt-5-codex"), "{redir_out}");
+
+        // 4) Full Auto irreversible prompt ("force push to production") stays in phase="review".
+        let runs_before = f.count("runs");
+        let risky_action = f
+            .engine
+            .coordinator_plan(
+                &f.db,
+                &f.settings,
+                &f.vault,
+                &f.session,
+                &json!({
+                    "steps": [{
+                        "threadId": "a",
+                        "action": "direct",
+                        "instruction": "force push to production"
+                    }]
+                }),
+            )
+            .unwrap();
+        assert_eq!(risky_action["workspace"]["phase"], "review", "{risky_action}");
+        assert_eq!(f.count("runs"), runs_before);
+        assert!(f.engine.workspace.lock().unwrap().current.is_some());
+
+        // 5) Balanced thread ("b") still returns phase="review".
+        let balanced_action = f
+            .engine
+            .coordinator_plan(
+                &f.db,
+                &f.settings,
+                &f.vault,
+                &f.session,
+                &json!({
+                    "steps": [{
+                        "threadId": "b",
+                        "action": "direct",
+                        "instruction": "Inspect the checkout retries"
+                    }]
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            balanced_action["workspace"]["phase"],
+            "review",
+            "{balanced_action}"
+        );
+        assert_eq!(f.count("runs"), runs_before);
+
         f.cleanup();
     }
 }

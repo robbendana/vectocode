@@ -121,16 +121,29 @@ pub fn run_git(dir: &Path, args: &[&str]) -> GitResult<String> {
 }
 
 fn run_git_index(dir: &Path, args: &[&str], index: Option<&Path>) -> GitResult<String> {
+    run_git_raw(dir, args, index, true)
+}
+
+fn run_git_respecting_autocrlf(dir: &Path, args: &[&str]) -> GitResult<String> {
+    run_git_raw(dir, args, None, false)
+}
+
+fn run_git_raw(
+    dir: &Path,
+    args: &[&str],
+    index: Option<&Path>,
+    force_no_autocrlf: bool,
+) -> GitResult<String> {
     let mut cmd = Command::new("git");
     crate::adapters::no_window_std(&mut cmd);
     if let Some(index) = index {
         cmd.env("GIT_INDEX_FILE", index);
     }
+    cmd.arg("-c").arg("diff.external=");
+    if force_no_autocrlf {
+        cmd.arg("-c").arg("core.autocrlf=false");
+    }
     let out = cmd
-        .arg("-c")
-        .arg("diff.external=")
-        .arg("-c")
-        .arg("core.autocrlf=false")
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -1426,7 +1439,8 @@ pub fn ensure_checkout_idle(db: &Db, project: &str, dir: &Path) -> GitResult<()>
     Ok(())
 }
 
-/// Runs `git diff --no-ext-diff -c diff.external= -c core.autocrlf=false` and parses unified hunks.
+/// Runs `git diff --no-ext-diff -c diff.external=` respecting repo/user `core.autocrlf`
+/// and parses unified hunks.
 pub fn get_diff(
     wt_dir: &Path,
     worktree_name: &str,
@@ -1513,7 +1527,7 @@ fn diff_text(dir: &Path, staged: bool, path: &str) -> GitResult<String> {
         args.push("--cached");
     }
     args.extend(["--", path]);
-    run_git(dir, &args)
+    run_git_respecting_autocrlf(dir, &args)
 }
 
 pub fn parse_unified_diff(raw: &str, staged: bool) -> Vec<DiffFile> {
@@ -1684,6 +1698,7 @@ pub fn stage_hunk(wt_dir: &Path, path: &str, patch: &str) -> GitResult<()> {
         wt_dir,
         &["apply", "--cached", "--whitespace=nowarn", "-"],
         &current,
+        false,
     )
 }
 
@@ -1693,26 +1708,40 @@ pub fn unstage_hunk(wt_dir: &Path, path: &str, patch: &str) -> GitResult<()> {
         wt_dir,
         &["apply", "--cached", "-R", "--whitespace=nowarn", "-"],
         &current,
+        false,
     )
 }
 
 pub fn revert_hunk(wt_dir: &Path, path: &str, patch: &str) -> GitResult<()> {
     let current = current_hunk(wt_dir, path, patch, false)?;
+    // Preserve an existing LF-only file on Windows repos with core.autocrlf=true:
+    // if the working-tree file currently contains LF without CRLF, disable autocrlf
+    // during reverse apply so reverting a hunk never converts LF lines into CRLF.
+    let preserve_lf = workspace_child(wt_dir, path)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .is_some_and(|bytes| bytes.contains(&b'\n') && !bytes.windows(2).any(|w| w == b"\r\n"));
     run_git_with_stdin(
         wt_dir,
         &["apply", "-R", "--whitespace=nowarn", "-"],
         &current,
+        preserve_lf,
     )
 }
 
-fn run_git_with_stdin(dir: &Path, args: &[&str], input: &str) -> GitResult<()> {
+fn run_git_with_stdin(
+    dir: &Path,
+    args: &[&str],
+    input: &str,
+    force_no_autocrlf: bool,
+) -> GitResult<()> {
     let mut cmd = Command::new("git");
     crate::adapters::no_window_std(&mut cmd);
+    cmd.arg("-c").arg("diff.external=");
+    if force_no_autocrlf {
+        cmd.arg("-c").arg("core.autocrlf=false");
+    }
     let mut child = cmd
-        .arg("-c")
-        .arg("diff.external=")
-        .arg("-c")
-        .arg("core.autocrlf=false")
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::piped())
@@ -2356,6 +2385,42 @@ mod tests {
         revert_hunk(&dir, path, patch).unwrap();
         assert_eq!(std::fs::read(dir.join(path)).unwrap(), b"first\r\nlast\r\n");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn autocrlf_true_repo_reports_only_changed_lines_and_preserves_crlf_on_hunk_actions() {
+        let dir = init_temp_repo("vc-autocrlf-true");
+        run_git(&dir, &["config", "core.autocrlf", "true"]).unwrap();
+        let file = dir.join("app.js");
+        std::fs::write(&file, b"// demo\r\n").unwrap();
+        // Stage and commit respecting core.autocrlf=true (LF stored in index, CRLF on disk).
+        run_git_respecting_autocrlf(&dir, &["add", "app.js"]).unwrap();
+        run_git_respecting_autocrlf(&dir, &["commit", "-m", "Initial autocrlf"]).unwrap();
+
+        let edited = b"// demo\r\ndebugger;\r\nconst ok = true;\r\n";
+        std::fs::write(&file, edited).unwrap();
+
+        let report = get_diff(&dir, "main", &SecretMasker::new()).unwrap();
+        assert_eq!(report.files.len(), 1);
+        assert_eq!(report.files[0].path, "app.js");
+        assert_eq!(
+            report.files[0].added, 2,
+            "untouched CRLF line must not be reported as changed"
+        );
+        assert_eq!(report.files[0].removed, 0);
+
+        let patch = report.files[0].hunks[0].patch.clone();
+        stage_hunk(&dir, "app.js", &patch).unwrap();
+        let staged = get_diff(&dir, "main", &SecretMasker::new()).unwrap();
+        assert_eq!(staged.files[0].added, 2);
+        assert!(staged.files[0].hunks[0].staged);
+
+        unstage_hunk(&dir, "app.js", &staged.files[0].hunks[0].patch).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), edited);
+
+        revert_hunk(&dir, "app.js", &patch).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"// demo\r\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

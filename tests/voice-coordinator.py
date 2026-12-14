@@ -63,7 +63,7 @@ def run(provider):
             else:
                 assert session["voice"]
         assert {tool["name"] for tool in tools}=={
-            "workspace_status","workspace_plan","workspace_new_thread","workspace_models",
+            "workspace_status","workspace_read_thread","workspace_plan","workspace_new_thread","workspace_models",
             "workspace_configure","workspace_open_thread","workspace_controls","workspace_use",
             "workspace_check","workspace_view",
         }
@@ -98,7 +98,7 @@ def run(provider):
         assert result(3)["status"]=="desktop_required"
         call(4,"workspace_plan",{"steps":[dict(threadId="missing",instruction="Test")]})
         assert result(4)["status"]=="not_started"
-        steps=[dict(threadId=t,instruction="Check the saved draft",mode=m) for t,m in zip(threads,["VectoSpark","VectoDirector","VectoFleet"])]
+        steps=[dict(threadId=t,instruction="Check the saved draft",mode=m) for t,m in zip(threads,["VectoSpark","VectoLead","VectoFleet"])]
         call(5,"workspace_plan",{"steps":steps})
         assert result(5)["status"]=="pending_user_review"
         draft=receive(app,"voice.dispatch")["clientAction"]["workspace"]
@@ -158,7 +158,8 @@ with tempfile.TemporaryDirectory() as tmp,serve(provider,"127.0.0.1",0) as doubl
         probe.bind(("127.0.0.1",0))
         port=probe.getsockname()[1]
     base=f"http://127.0.0.1:{port}"
-    env=dict(PATH=os.environ["PATH"],HOME=tmp,USERPROFILE=tmp,XDG_CONFIG_HOME=tmp,
+    env={k:os.environ[k] for k in ("PATH","SystemRoot","WINDIR","TEMP","TMP","TMPDIR") if k in os.environ}
+    env.update(HOME=tmp,USERPROFILE=tmp,XDG_CONFIG_HOME=tmp,
         VECTOCODE_PORT=str(port),VECTOCODE_DATA_DIR=str(home/"data"),VECTOCODE_TEST_ADAPTER="1",
         VECTOCODE_VOICE_UPSTREAM_URL=f"ws://127.0.0.1:{double.socket.getsockname()[1]}")
     server=subprocess.Popen([os.environ["VECTOCODE_SERVER_BIN"]],cwd=tmp,env=env,stdout=subprocess.DEVNULL)

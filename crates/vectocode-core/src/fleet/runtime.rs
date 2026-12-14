@@ -156,6 +156,9 @@ impl Dispatch {
     }
     pub(crate) fn goal_followup(&self) -> Option<(Target, Value, String)> {
         let p = &self.plan;
+        if p.goal_proof.is_empty() {
+            return None;
+        }
         let lead = p.goal_lead.as_ref()?.clone();
         let scopes = p
             .workers

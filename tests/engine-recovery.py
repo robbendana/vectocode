@@ -1,5 +1,7 @@
 """Exercise the real local HTTP server and child process lifecycle with isolated POSIX CLI fixtures."""
+import contextlib
 import datetime
+import io
 import json
 import os
 import shutil
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -25,6 +28,116 @@ def wait_for(read, timeout=10):
     raise AssertionError("Timed out waiting for " + repr(read))
 
 
+def _write_win_exe_shim(exe_path, script_name):
+    from pip._vendor.distlib.scripts import ScriptMaker
+    launcher = ScriptMaker(None, str(exe_path.parent))._get_launcher("t")
+    # Execute the sibling plain-text script at runtime so tests that rewrite
+    # bin/<name> in place (e.g. director-engine.py) take effect immediately.
+    runner = (
+        "import os, runpy, sys\n"
+        "from pathlib import Path\n"
+        f"script = Path(sys.argv[0]).resolve().parent / {script_name!r}\n"
+        "runpy.run_path(str(script), run_name='__main__')\n"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("__main__.py", runner)
+    shebang = f'#!"{sys.executable}" -B\r\n'.encode("utf-8")
+    exe_path.write_bytes(launcher + shebang + buf.getvalue())
+
+
+def link_tool(bin_dir, name, target):
+    if not target:
+        raise FileNotFoundError(f"Required test tool not found on PATH: {name}")
+    target_path = Path(target).resolve()
+    target_str = str(target_path)
+    if os.name == "nt":
+        if name in ("ffmpeg", "ffprobe") and target_path.suffix.lower() == ".exe":
+            dest_exe = bin_dir / f"{name}.exe"
+            if dest_exe.exists() or dest_exe.is_symlink():
+                dest_exe.unlink()
+            try:
+                os.link(target_str, dest_exe)
+            except OSError:
+                shutil.copy2(target_str, dest_exe)
+            return
+        if name == "git":
+            # Git locates sibling libexec/mingw64 relative to its install dir;
+            # isolated_path() includes Git's cmd folder (git tools only).
+            return
+        shim = f'@"{target_str}" %*\r\n'
+        (bin_dir / f"{name}.cmd").write_text(shim, encoding="ascii")
+        if name == "python3":
+            (bin_dir / "python.cmd").write_text(shim, encoding="ascii")
+    else:
+        dest = bin_dir / name
+        if dest.exists() or dest.is_symlink():
+            dest.unlink()
+        dest.symlink_to(target_str)
+
+
+def install_py_shim(bin_dir, name, script_body):
+    remove_tool(bin_dir, name)
+    dest = bin_dir / name
+    dest.write_text(script_body, encoding="utf-8")
+    if os.name == "nt":
+        _write_win_exe_shim(bin_dir / f"{name}.exe", name)
+        if name == "python3":
+            _write_win_exe_shim(bin_dir / "python.exe", name)
+    else:
+        dest.chmod(0o700)
+
+
+def remove_tool(bin_dir, name):
+    for suffix in ("", ".exe", ".cmd", ".bat"):
+        p = bin_dir / f"{name}{suffix}"
+        if p.exists() or p.is_symlink():
+            p.unlink()
+    if name == "python3":
+        for suffix in ("", ".exe", ".cmd", ".bat"):
+            p = bin_dir / f"python{suffix}"
+            if p.exists() or p.is_symlink():
+                p.unlink()
+
+
+def link_dir(link_path, target_path):
+    target_resolved = Path(target_path).resolve()
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link_path), str(target_resolved)],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    else:
+        link_path.symlink_to(target_resolved)
+
+
+def isolated_path(bin_dir):
+    if os.name == "nt":
+        parts = [str(bin_dir)]
+        git_exe = shutil.which("git")
+        if git_exe:
+            parts.append(str(Path(git_exe).resolve().parent))
+        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        parts.append(sys32)
+        return ";".join(parts)
+    return str(bin_dir)
+
+
+def base_env(bin_dir, home_dir):
+    env = {
+        "PATH": isolated_path(bin_dir),
+        "HOME": str(home_dir),
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    if os.name == "nt":
+        env["USERPROFILE"] = str(home_dir)
+        for key in ("SystemRoot", "COMSPEC", "TEMP", "TMP", "PATHEXT", "WINDIR"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        env.setdefault("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    return env
+
+
 class Fixture:
     def __init__(self, root, binary):
         self.root = root
@@ -32,26 +145,46 @@ class Fixture:
         self.proc = None
         self.bin = root / "bin"
         self.bin.mkdir()
-        (self.bin / "git").symlink_to(shutil.which("git"))
-        (self.bin / "python3").symlink_to(sys.executable)
+        link_tool(self.bin, "git", shutil.which("git"))
+        link_tool(self.bin, "python3", sys.executable)
         (root / ".claude").mkdir()
         (root / ".codex").mkdir()
-        (root / ".codex/config.toml").write_text('model = "gpt-fixture"\n')
-        (root / ".codex/auth.json").write_text("{}")
+        (root / ".codex/config.toml").write_text('model = "gpt-fixture"\n', encoding="utf-8")
+        (root / ".codex/auth.json").write_text("{}", encoding="utf-8")
         # The fake CLI holds open a worktree until the harness signals it.
         # Its own home, search path and credentials are fully isolated.
         for name in ("claude", "codex"):
-            cli = self.bin / name
-            cli.write_text("""#!/usr/bin/env python3
+            install_py_shim(self.bin, name, """#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
 root = Path.home()
-name = Path(sys.argv[0]).name
+name = Path(sys.argv[0]).stem
 assert not os.environ.get("ANTHROPIC_API_KEY")
 assert not os.environ.get("OPENAI_API_KEY")
-log = root / (name + ".jsonl")
-with log.open("a") as out:
-    print(json.dumps({"path": str(Path.cwd()), "args":sys.argv[1:]}), file=out)
+if "--input-format" in sys.argv:
+    # Let warm-pool workers fall back cleanly to one-shot invocations so each
+    # turn logs one deterministic process entry matching the POSIX harness.
+    raise SystemExit(1)
+stdin_text = ""
+if not sys.stdin.isatty():
+    try:
+        stdin_text = sys.stdin.read()
+    except Exception:
+        stdin_text = ""
+if stdin_text:
+    if sys.argv and sys.argv[-1] == "-":
+        sys.argv[-1] = stdin_text
+    elif "-p" in sys.argv or "exec" in sys.argv:
+        sys.argv.append(stdin_text)
+cwd_str = str(Path.cwd())
+if cwd_str.startswith("\\\\\\\\?\\\\"):
+    cwd_str = cwd_str[4:]
+is_probe = Path(cwd_str).name == "quota-probe"
+log = root / (name + (".probe.jsonl" if is_probe else ".jsonl"))
+with log.open("a", encoding="utf-8") as out:
+    print(json.dumps({"path": cwd_str, "args":sys.argv[1:]}), file=out)
+if is_probe:
+    raise SystemExit(1)
 if (root / "hold").exists():
     for _ in range(500):
         if not (root / "hold").exists(): break
@@ -68,23 +201,25 @@ else:
         print("Look for the stale label in hello.txt.")
     elif "Follow the plan fixture" in sys.argv[-1]:
         assert "stale label" in sys.argv[-1]
-        Path("hello.txt").write_text("corrected label"+chr(10))
+        Path("hello.txt").write_text("corrected label"+chr(10), encoding="utf-8", newline="\\n")
         print("Applied the correction.")
     else:
         print("Finished local fixture work.")
 """)
-            cli.chmod(0o700)
         self.repo = root / "repo"
         self.repo.mkdir()
         self.git("init", "-b", "main")
-        (self.repo / "hello.txt").write_text("first version\n")
+        (self.repo / "hello.txt").write_text("first version\n", encoding="utf-8", newline="\n")
         self.git("add", "hello.txt")
         self.git("-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-m", "fixture")
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.repo, env={
-            "PATH":str(self.bin), "HOME":str(self.root), "GIT_CONFIG_NOSYSTEM":"1"
-        }, stderr=subprocess.PIPE, text=True).strip()
+        git_bin = shutil.which("git") or "git"
+        return subprocess.check_output(
+            [git_bin, *args],
+            cwd=self.repo, env=base_env(self.bin, self.root),
+            stderr=subprocess.PIPE, text=True,
+        ).strip()
 
     def api(self, endpoint, data=None, status=None):
         request = Request(self.base + "/api/" + endpoint,
@@ -107,11 +242,14 @@ else:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         self.base = f"http://127.0.0.1:{port}"
-        env = {
-            "PATH":str(self.bin), "HOME":str(self.root), "GIT_CONFIG_NOSYSTEM":"1",
+        env = base_env(self.bin, self.root)
+        env.update({
             "VECTOCODE_PORT":str(port), "VECTOCODE_DATA_DIR":str(self.root / "data"),
             "VECTOCODE_TEST_ADAPTER":"0", "VECTOCODE_API_URL":self.base,
-        }
+        })
+        ui_dist = self.root / "ui" / "dist"
+        if ui_dist.exists():
+            env["VECTOCODE_UI_DIR"] = str(ui_dist)
         self.proc = subprocess.Popen([self.binary], env=env, cwd=self.root, stdout=subprocess.DEVNULL)
 
         def ready():
@@ -131,10 +269,16 @@ else:
         log = self.root / (provider + ".jsonl")
         if not log.exists():
             return []
-        return [json.loads(line) for line in log.read_text().splitlines()]
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    def probe_calls(self, provider):
+        log = self.root / (provider + ".probe.jsonl")
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
     def db(self):
-        return sqlite3.connect(self.root / "data" / "vectocode.sqlite")
+        return contextlib.closing(sqlite3.connect(self.root / "data" / "vectocode.sqlite"))
 
 
 def check_recovery(f):
@@ -143,9 +287,12 @@ def check_recovery(f):
     tid = f.api("threads", {"title":"Recovery", "projectId":pid, "model":"sonnet"})["thread"]["id"]
     endpoint = f"threads/{tid}/runs"
     hold = f.root / "hold"
+    # Let any one-time startup warm-probe settle, then confirm GET /api/quota never prompts Claude.
+    time.sleep(.25)
+    probes_before = len(f.probe_calls("claude"))
     f.api("quota")
     time.sleep(.15)
-    assert not f.calls("claude"), "Reading usage must not prompt a provider."
+    assert not f.calls("claude") and len(f.probe_calls("claude")) == probes_before, "Reading usage must not prompt a provider."
     hold.touch()
     original = f.api(endpoint, {"content":"Inspect hello.txt", "provider":"claude",
                                 "model":"sonnet", "gear":"VectoFlow"})["run"]["id"]
@@ -186,7 +333,7 @@ def check_recovery(f):
     assert len(runs) == 2 and runs[0]["status"] == "completed" and runs[1]["status"] == "interrupted", runs
     assert runs[0]["gitEvidence"]["status"] == "passed", runs
     calls = f.calls("codex")
-    assert len(calls) == 1 and calls[0]["path"] == str(f.repo)
+    assert len(calls) == 1 and Path(calls[0]["path"]).resolve() == f.repo.resolve()
     prompt = calls[0]["args"][-1]
     assert "Inspect hello.txt" in prompt and "planning" in prompt
     assert "resume" not in calls[0]["args"]
@@ -201,7 +348,8 @@ def check_recovery(f):
     assert len(f.api(f"hive/leases?project_id={pid}")["leases"]) == 2
     paths = [f.root / "data" / "worktrees" / pid / worker["worktree"] for worker in team["workers"]]
     assert len(set(paths)) == 2 and all((path / ".git").is_file() for path in paths)
-    assert all(Path(call["path"]) in paths for call in f.calls("claude")[first_count:])
+    resolved_paths = {p.resolve() for p in paths}
+    assert all(Path(call["path"]).resolve() in resolved_paths for call in f.calls("claude")[first_count:])
     f.stop()
     hold.unlink()
     f.start()
@@ -285,7 +433,7 @@ def check_routing(f):
     result = f.api(endpoint)["runs"][0]
     assert result["status"] == "completed", result
     assert result["gitEvidence"]["changedFiles"] == ["hello.txt"], result
-    assert result["gitEvidence"]["status"] == "passed"
+    assert result["gitEvidence"]["status"] == "passed", result["gitEvidence"]
     assert (f.repo / "hello.txt").read_text().strip() == "corrected label"
     assert [w["provider"] for w in result["workerEvents"] if w["status"]=="completed"] == [
         "claude","codex","local-check"

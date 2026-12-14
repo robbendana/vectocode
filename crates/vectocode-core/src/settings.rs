@@ -244,6 +244,8 @@ impl SettingsStore {
             "respectGitignore": true,
             "autoMemoryEnabled": true,
             "includeGitInstructions": true,
+            "injectWorkbenchContext": true,
+            "runSendMode": "steer",
             "cleanupPeriodDays": 30,
             "workspaceDensity": "engineering",
             "keepAwake": false,
@@ -653,6 +655,15 @@ pub fn validate_settings_patch(patch: &Value) -> SettingsResult<()> {
         )));
     }
 
+    if let Some(run_mode) = obj.get("runSendMode")
+        && !run_mode.is_null()
+        && !matches!(run_mode.as_str(), Some("steer" | "queue"))
+    {
+        return Err(SettingsError::Invalid(
+            "Choose either 'steer' or 'queue' for While a model is working.".into(),
+        ));
+    }
+
     if let Some(shield) = obj.get("shieldMode").and_then(Value::as_str)
         && !matches!(shield, "Guarded" | "Balanced" | "Full Auto" | "Plan")
     {
@@ -930,6 +941,21 @@ mod tests {
         assert_eq!(
             allow,
             vec!["Bash(cargo test *)", "Bash(git status)", "Bash(npm test)"]
+        );
+
+        // Reject invalid runSendMode and accept steer/queue
+        assert!(
+            store
+                .update_scope("global", None, None, &json!({ "runSendMode": "invalid" }))
+                .is_err()
+        );
+        let with_queue = store
+            .update_scope("global", None, None, &json!({ "runSendMode": "queue" }))
+            .unwrap();
+        assert_eq!(with_queue.effective["runSendMode"], "queue");
+        assert_eq!(
+            with_queue.provenance.get("runSendMode").map(String::as_str),
+            Some("global")
         );
 
         // RAM scaling check

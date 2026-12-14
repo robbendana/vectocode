@@ -38,7 +38,7 @@ The [field guide](DESKTOP-FIELD-GUIDE.md) describes what is implemented. See [Li
 
 | ID | State | Requirement | Check before closing |
 | --- | --- | --- | --- |
-| M01 | Active | VectoSpark handles direct work. VectoDirector coordinates one goal. VectoFleet coordinates independent assignments. | Preserve saved routes and older sessions. Keep Careful, Balanced, Full Auto and Plan only separate. |
+| M01 | Active | VectoSpark handles direct work. VectoLead coordinates one goal. VectoFleet coordinates independent assignments. | Preserve saved routes and older sessions. Keep Careful, Balanced, Full Auto and Plan only separate. |
 | M02 | Active | Director can follow an approved plan or adapt within the agreed scope. Path means hold the plan before editing. | Test initial planning, explicit approval, plan changes and cancellation. Verify no edits before acceptance. |
 | M03 | Active | Let the Director lead ask one or several approved helpers for evidence. The lead owns the edit. | Verify scope, model identity, duplicate questions, usage limits, rejection and single-writer behavior. |
 

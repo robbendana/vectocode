@@ -2,6 +2,7 @@ import { spokenField } from "./field-mic";
 import "./plugins.css";
 import { acts } from "./actions";
 import { ApiError, get, post, q } from "./api";
+import { brandIcon } from "./brand-icons";
 import { loadCommands } from "./data";
 import { esc, icon } from "./dom";
 import { askText, confirmBox } from "./overlays";
@@ -14,13 +15,24 @@ interface Manifest {
   commands?: Entry[]; skills?: Entry[];
 }
 type PluginScope = "workspace" | "project";
+type PluginDetailTab = "overview" | "accounts" | "skills" | "permissions" | "usage";
 interface Installed { scope: PluginScope; excluded: boolean; manifest: Manifest; revision: string; enabled: boolean }
 interface Editor { scope: PluginScope; source: string; previous?: Installed; preview?: Manifest; error?: string; simple?: boolean }
+
 const endpoint = "/api/extensions/plugins";
 const limit = 65536;
+const DETAIL_TABS: [PluginDetailTab, string][] = [
+  ["overview", "Overview"],
+  ["accounts", "Accounts"],
+  ["skills", "Skills & Commands"],
+  ["permissions", "Permissions"],
+  ["usage", "Usage"],
+];
+
 let owner: string | null = null;
 let rows: Installed[] = [];
 let selected = "";
+let detailTab: PluginDetailTab = "overview";
 let shownScope: PluginScope = "workspace";
 let editor: Editor | undefined;
 let loading = false;
@@ -32,7 +44,9 @@ let request = 0;
 // the same plugin in the same conversation must not revive a canceled request.
 let invocation = 0;
 export function cancelPluginDraft(): void { ++invocation; }
+export function installedPluginCount(): number { return rows.length; }
 
+const inPluginsSurface = () => state.view === "extensions" && (state.extTab === "plugins" || state.extTab === "installed");
 const scopeName = (scope: PluginScope) => scope === "workspace" ? "Workspace" : "This project · " + (activeProject()?.name ?? "");
 function scopeIntro(scope: PluginScope): string {
   if (scope === "workspace") {
@@ -44,7 +58,7 @@ function scopeIntro(scope: PluginScope): string {
 function sameProject(pid: string, start: number): boolean {
   return owner === pid && (state.projectId || "default") === pid && epoch === start;
 }
-function show(): void { if (state.view === "extensions" && state.extTab === "plugins") emit("plugins"); }
+function show(): void { if (inPluginsSurface()) emit("plugins"); }
 function switchProject(): void {
   const next = state.projectId || "default";
   if (next === owner) return;
@@ -52,6 +66,7 @@ function switchProject(): void {
   ++request;
   owner = next;
   selected = error = "";
+  detailTab = "overview";
   shownScope = "workspace";
   loading = saving = false;
   rows = [];
@@ -108,16 +123,134 @@ const initial = (): Manifest => ({
   commands: [{ name: "check", description: "Review a change", prompt: "Check $ARGUMENTS for regressions. List the evidence and any open questions." }],
 });
 function useButton(m: Manifest, entry: Entry): string {
-  return `<button class="btn-cta btn-sm" data-act="plugin-use" data-id="${esc(m.id)}" data-entry="${esc(entry.name)}">Use in chat ${icon("up",15)}</button>`;
+  return `<button type="button" class="btn-cta btn-sm" data-act="plugin-use" data-id="${esc(m.id)}" data-entry="${esc(entry.name)}">Use in chat ${icon("up",15)}</button>`;
 }
 function details(m: Manifest, enabled = false): string {
   return `<p class="plugin-description">${esc(m.description || m.name)}</p>` +
     (["commands", "skills"] as const).flatMap((kind) => (m[kind] ?? []).map((entry) =>
       `<div class="hrow stack plugin-entry"><div class="txt"><div class="t">${kind === "skills" ? "Skill" : "Command"} · /${esc(m.id)}:${esc(entry.name)}</div>
       <div class="s">${esc(entry.description)}</div></div>
-      <div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(entry.prompt)}</div>
+      <div class="plugin-entry-prompt">${esc(entry.prompt)}</div>
       ${enabled ? useButton(m,entry) : ""}</div>`)).join("");
 }
+
+function detailPanelHtml(x: Installed, inherited: boolean): string {
+  const m = x.manifest;
+  const id = esc(m.id);
+  const project = activeProject()?.name;
+  const cmds = m.commands ?? [];
+  const sks = m.skills ?? [];
+  const allEntries = [
+    ...cmds.map((e) => ({ kind: "Command" as const, entry: e })),
+    ...sks.map((e) => ({ kind: "Skill" as const, entry: e })),
+  ];
+  const available = x.enabled && !x.excluded;
+  const status = !x.enabled ? "Disabled" : x.excluded && inherited ? "Disabled here" : "Enabled";
+  const statusDot = available ? "green" : "dim";
+  const exception = x.excluded ? `Disabled in ${project}.` : inherited ? `${project} follows the workspace setting.` : "";
+  const activeTab: PluginDetailTab = detailTab;
+
+  const tabsHtml = `<div class="plugin-detail-tabs" role="tablist" aria-label="${esc(m.name)} details">
+    ${DETAIL_TABS.map(([tabId, label]) =>
+      `<button type="button" role="tab" aria-selected="${activeTab === tabId}" class="${activeTab === tabId ? "on" : ""}" data-act="plugin-detail-tab" data-tab="${tabId}">${esc(label)}</button>`
+    ).join("")}
+  </div>`;
+
+  let tabBody = "";
+  if (activeTab === "overview") {
+    tabBody = `<div class="plugin-detail-body">
+      <p class="plugin-description">${esc(m.description || m.name)}</p>
+      <div class="plugin-meta-grid">
+        <div class="plugin-meta-row"><span>Status</span><strong><span class="dot6 ${statusDot}" aria-hidden="true"></span> ${esc(status)}</strong></div>
+        <div class="plugin-meta-row"><span>Scope</span><strong>${esc(x.scope === "workspace" ? "Workspace" : (project || "This project"))}</strong></div>
+        <div class="plugin-meta-row"><span>Contents</span><strong>${cmds.length} ${cmds.length === 1 ? "command" : "commands"} · ${sks.length} ${sks.length === 1 ? "skill" : "skills"}</strong></div>
+      </div>
+      ${exception ? `<p class="plugin-help">${esc(exception)}</p>` : ""}
+      <div class="plugin-quick-entries">
+        ${allEntries.map(({ kind, entry }) => `<div class="hrow stack plugin-entry">
+          <div class="txt">
+            <div class="t">${kind} · /${id}:${esc(entry.name)}</div>
+            <div class="s">${esc(entry.description)}</div>
+          </div>
+          ${available ? useButton(m, entry) : ""}
+        </div>`).join("")}
+      </div>
+    </div>`;
+  } else if (activeTab === "accounts") {
+    const signedIn = state.providers.filter((p) => p.authenticated);
+    tabBody = `<div class="plugin-detail-body">
+      <p class="plugin-description">Plugins run through your active signed-in AI provider or encrypted keychain. Credentials are never stored inside plugin JSON files.</p>
+      <div class="plugin-meta-grid">
+        ${signedIn.length ? signedIn.map((p) => `<div class="plugin-meta-row">
+          <span class="plugin-acct-id">${brandIcon(p.id, 18)}<span>${esc(p.name)}</span></span>
+          <strong><span class="dot6 green" aria-hidden="true"></span> Signed in</strong>
+        </div>`).join("") : `<div class="plugin-meta-row"><span>AI accounts</span><strong>Connect a provider in AI Plans &amp; Usage</strong></div>`}
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button type="button" class="btn-sec btn-sm" data-act="open-set-sec" data-sec="connectors">Connected apps ${icon("arrowr", 13)}</button>
+        <button type="button" class="btn-sec btn-sm" data-act="open-set-sec" data-sec="vault">Vault &amp; Passwords ${icon("arrowr", 13)}</button>
+      </div>
+    </div>`;
+  } else if (activeTab === "skills") {
+    tabBody = `<div class="plugin-detail-body">
+      ${allEntries.map(({ kind, entry }) => `<div class="hrow stack plugin-entry">
+        <div class="txt">
+          <div class="t">${kind} · /${id}:${esc(entry.name)}${entry.prompt.includes("$ARGUMENTS") ? " · accepts arguments" : ""}</div>
+          <div class="s">${esc(entry.description)}</div>
+        </div>
+        <div class="plugin-entry-prompt">${esc(entry.prompt)}</div>
+        ${available ? useButton(m, entry) : ""}
+      </div>`).join("")}
+      <div class="btn-row" style="margin-top:12px">
+        <button type="button" class="btn-sec btn-sm" data-act="chat-create-flow" data-kind="plugin" data-subject="${esc(m.name)}">${icon("compose", 14)} Refine in chat</button>
+      </div>
+    </div>`;
+  } else if (activeTab === "permissions") {
+    tabBody = `<div class="plugin-detail-body">
+      <p class="plugin-description">Every command and skill in this plugin prepares an editable draft in chat. Plugins cannot run shell commands or background scripts on their own.</p>
+      <div class="plugin-meta-grid">
+        <div class="plugin-meta-row"><span>Execution mode</span><strong>Editable chat draft (manual send)</strong></div>
+        <div class="plugin-meta-row"><span>Bundle format</span><strong>Manifest v${esc(m.format)} · JSON only</strong></div>
+        <div class="plugin-meta-row"><span>Scope rule</span><strong>${esc(exception || (x.scope === "workspace" ? "Shared across all workspace projects" : `Local to ${project || "this project"}`))}</strong></div>
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button type="button" class="btn-sec btn-sm" data-act="ext-tab" data-tab="access">Manage Model access ${icon("arrowr", 13)}</button>
+      </div>
+    </div>`;
+  } else {
+    tabBody = `<div class="plugin-detail-body">
+      <p class="plugin-description">Type any slash command below in chat, or click Use in chat to prepare a draft immediately.</p>
+      <div class="plugin-usage-list">
+        ${allEntries.map(({ kind, entry }) => `<div class="plugin-usage-row">
+          <div>
+            <code>/${id}:${esc(entry.name)}${entry.prompt.includes("$ARGUMENTS") ? " &lt;details&gt;" : ""}</code>
+            <p class="s">${esc(kind)} · ${esc(entry.description)}</p>
+          </div>
+          ${available ? useButton(m, entry) : `<span class="s">Enable plugin to use</span>`}
+        </div>`).join("")}
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button type="button" class="btn-sec btn-sm" data-act="chat-create-flow" data-kind="plugin" data-subject="${esc(m.name)}">${icon("compose", 14)} Customize in chat</button>
+      </div>
+    </div>`;
+  }
+
+  const actionsHtml = `<div class="btn-row plugin-detail-actions">
+    ${inherited
+      ? `<button type="button" class="btn-sec" data-act="plugin-override" data-id="${id}">${x.excluded ? "Restore inheritance" : "Disable here"}</button>`
+      : `<button type="button" class="btn-sec" data-act="plugin-toggle" data-id="${id}">${x.enabled ? "Disable" : "Enable"}${x.scope === "workspace" ? " for workspace" : ""}</button>
+         <button type="button" class="btn-sec" data-act="plugin-edit" data-id="${id}">Edit JSON</button>
+         <button type="button" class="btn-sec" data-act="plugin-export" data-id="${id}">Export JSON</button>
+         <button type="button" class="btn-ghost btn-danger" data-act="plugin-remove" data-id="${id}">Remove</button>`}
+  </div>`;
+
+  return `<div class="plugin-expanded plugin-detail-panel" data-testid="plugin-detail-panel" data-plugin-id="${id}">
+    ${tabsHtml}
+    ${tabBody}
+    ${actionsHtml}
+  </div>`;
+}
+
 function editorHtml(ed: Editor): string {
   const m = ed.preview;
   const simple = ed.simple && !m ? JSON.parse(ed.source) as Manifest : undefined;
@@ -141,67 +274,65 @@ function editorHtml(ed: Editor): string {
       <p class="s">Format 1 supports commands and skills with a name, description and prompt. Keep credentials out of the bundle.</p>`;
   return `<div class="hline-card plugin-editor"><div class="hrow stack" style="align-items:stretch">${scope}<p class="s">${esc(scopeIntro(ed.scope))}</p>${body}
     ${ed.error ? `<div role="alert">${esc(ed.error)}</div>` : ""}
-    <div class="btn-row">${m ? `<button class="btn-cta" data-act="plugin-save" ${saving ? "disabled" : ""}>${ed.previous ? "Save and disable" : "Save disabled"} · ${ed.scope==="workspace"?"Workspace":"This project"}</button>
-      <button class="btn-sec" data-act="plugin-edit">Edit</button>` :
-      `<button class="btn-cta" data-act="plugin-review">Review plugin</button>
-       ${simple ? '<button class="btn-sec" data-act="plugin-json">Edit JSON</button>' : ""}`}
-      <button class="btn-ghost" data-act="plugin-cancel">Cancel</button></div></div></div>`;
-}
-function pluginRows(entries: Installed[], title: string, inherited = false): string {
-  const project=activeProject()?.name;
-  return `<section class="plugin-group">
-    <h3>${esc(title)} <span>${entries.length}</span></h3>${entries.length ? entries.map((x) => {
-      const m=x.manifest;
-      const id=esc(m.id);
-      const entries=[...(m.commands??[]),...(m.skills??[])];
-      const first=entries[0];
-      const available=x.enabled && !x.excluded;
-      const expanded=selected===m.id;
-      const status=!x.enabled ? "Disabled" : x.excluded && inherited ? "Disabled here" : "Enabled";
-      const exception=x.excluded?`Disabled in ${project}.`:inherited?`${project} follows the workspace setting.`:"";
-      return `<div class="plugin-item">
-        <button class="plugin-line" data-act="plugin-open" data-id="${id}" aria-expanded="${expanded}">
-          ${icon("chev",14)}<strong>${esc(m.name)}</strong>${first ? `<code>/${id}:${esc(first.name)}</code>` : ""}
-          <span>${status==="Enabled"?icon("check",14):""}${status}</span>
-        </button>
-        ${expanded ? `<div class="plugin-expanded">
-          ${details(m,available && entries.length>1)}
-          ${exception ? `<p class="plugin-help">${esc(exception)}</p>` : ""}
-          <div class="btn-row">${available && entries.length===1 ? useButton(m,first) : ""}${inherited ?
-            `<button class="btn-sec" data-act="plugin-override" data-id="${id}">${x.excluded?"Restore inheritance":"Disable here"}</button>` :
-            `<button class="btn-sec" data-act="plugin-toggle" data-id="${id}">${x.enabled?"Disable":"Enable"}${x.scope==="workspace"?" for workspace":""}</button>
-             <button class="btn-sec" data-act="plugin-edit" data-id="${id}">Edit JSON</button>
-             <button class="btn-sec" data-act="plugin-export" data-id="${id}">Export JSON</button>
-             <button class="btn-ghost btn-danger" data-act="plugin-remove" data-id="${id}">Remove</button>`}
-          </div></div>` : ""}
-      </div>`;
-    }).join("") : '<p class="plugin-help">No plugins saved here yet.</p>'}</section>`;
+    <div class="btn-row">${m ? `<button type="button" class="btn-cta" data-act="plugin-save" ${saving ? "disabled" : ""}>${ed.previous ? "Save and disable" : "Save disabled"} · ${ed.scope==="workspace"?"Workspace":"This project"}</button>
+      <button type="button" class="btn-sec" data-act="plugin-edit">Edit</button>` :
+      `<button type="button" class="btn-cta" data-act="plugin-review">Review plugin</button>
+       ${simple ? '<button type="button" class="btn-sec" data-act="plugin-json">Edit JSON</button>' : ""}`}
+      <button type="button" class="btn-ghost" data-act="plugin-cancel">Cancel</button></div></div></div>`;
 }
 
-export function pluginsHtml(): string {
+function pluginRows(entries: Installed[], title: string, inherited = false): string {
+  return `<section class="plugin-group">
+    <h3>${esc(title)} <span>${entries.length}</span></h3>${entries.length ? `<div class="plugin-list">${entries.map((x) => {
+      const m = x.manifest;
+      const id = esc(m.id);
+      const list = [...(m.commands ?? []), ...(m.skills ?? [])];
+      const first = list[0];
+      const expanded = selected === m.id;
+      const status = !x.enabled ? "Disabled" : x.excluded && inherited ? "Disabled here" : "Enabled";
+      return `<div class="plugin-item${expanded ? " is-open" : ""}">
+        <button type="button" class="plugin-line" data-act="plugin-open" data-id="${id}" aria-expanded="${expanded}">
+          <span class="ext-plinth" aria-hidden="true">${brandIcon(m.id, 20, "plug")}</span>
+          <span class="plugin-line-info">
+            <span class="plugin-line-top"><strong>${esc(m.name)}</strong>${first ? `<code>/${id}:${esc(first.name)}</code>` : ""}</span>
+            <span class="plugin-line-desc">${esc(m.description || `${list.length} ${list.length === 1 ? "entry" : "entries"}`)}</span>
+          </span>
+          <span class="plugin-line-meta"><span class="dot6 ${status === "Enabled" ? "green" : "dim"}" aria-hidden="true"></span>${esc(status)}${icon("chev",14)}</span>
+        </button>
+        ${expanded ? detailPanelHtml(x, inherited) : ""}
+      </div>`;
+    }).join("")}</div>` : '<p class="plugin-help">No plugins saved here yet.</p>'}</section>`;
+}
+
+export function pluginsHtml(embedded = false): string {
   switchProject();
   const project = activeProject();
   if (owner !== "default" && (!project || project.archived)) return '<p class="view-lead">Reopen the project to manage its plugins.</p>';
-  const toolbar = `<div class="plugin-header"><h2>${editor ? editor.preview ? "Review plugin" : editor.previous ? "Edit plugin" : "Create plugin" : "Plugins"}</h2>
+  const headingTag = embedded ? "h3" : "h2";
+  const headingEl = embedded && !editor
+    ? `<span class="s">Manage workspace and project plugin bundles.</span>`
+    : `<${headingTag}>${editor ? editor.preview ? "Review plugin" : editor.previous ? "Edit plugin" : "Create plugin" : "Plugins"}</${headingTag}>`;
+  const toolbar = `<div class="plugin-header">${headingEl}
     ${!editor && !error && !loading ? `<div class="btn-row">
-      <button class="btn-sec" data-act="plugin-import">Import JSON</button>
+      <button type="button" class="btn-sec" data-act="chat-create-flow" data-kind="plugin">${icon("compose", 14)} Create Plugin in Chat</button>
+      <button type="button" class="btn-sec" data-act="plugin-import">Import JSON</button>
       <input hidden id="plugin-file" type="file" accept=".json,application/json">
-      <button class="btn-cta" data-act="plugin-create">${icon("plus",16)} Create plugin</button></div>` : ""}
+      <button type="button" class="btn-cta" data-act="plugin-create">${icon("plus",16)} Create plugin</button></div>` : ""}
     </div>${!editor ? `<p class="plugin-help">Commands and skills prepare an editable draft. Manage tool permissions in <button type="button" class="plugin-link" data-act="ext-tab" data-tab="access">Model access</button>.</p>` : ""}`;
   const controls = `<div class="plugin-scopes" role="group" aria-label="Plugin scope">
-    <button data-act="plugin-scope" aria-pressed="${shownScope==="workspace"}" data-scope="workspace">${icon("monitor",15)} Workspace</button>
-    ${project ? `<button data-act="plugin-scope" aria-pressed="${shownScope==="project"}" data-scope="project">${icon("folder",15)} This project · ${esc(project.name)}</button>` : ""}
+    <button type="button" data-act="plugin-scope" aria-pressed="${shownScope==="workspace"}" data-scope="workspace">${icon("monitor",15)} Workspace</button>
+    ${project ? `<button type="button" data-act="plugin-scope" aria-pressed="${shownScope==="project"}" data-scope="project">${icon("folder",15)} This project · ${esc(project.name)}</button>` : ""}
     </div><p class="plugin-help">${shownScope==="workspace"?
       "Applies to every project in this workspace, including future projects and chats without a project.":
       `Local plugins apply only to ${esc(project?.name)}. Disable inherited plugins here without changing other projects.`}</p>`;
-  const workspace=rows.filter(x=>x.scope==="workspace");
-  const local=rows.filter(x=>x.scope==="project");
-  let body=controls+(shownScope==="workspace" ? pluginRows(workspace,"Workspace plugins") :
-    pluginRows(local,"Only in "+project?.name)+pluginRows(workspace,"Inherited from workspace",true))+
-    '<button class="btn-ghost btn-sm" data-act="plugin-refresh">Refresh plugins</button>';
-  if(loading)body='<p role="status">Reading local plugins…</p>';
-  if(error)body=`<p role="alert">${esc(error)}</p><button class="btn-sec btn-sm" data-act="plugin-refresh">Retry</button>`;
-  if(editor)body=editorHtml(editor);
+  const workspace = rows.filter(x => x.scope === "workspace");
+  const local = rows.filter(x => x.scope === "project");
+  let body = controls + (shownScope === "workspace" ? pluginRows(workspace, "Workspace plugins") :
+    pluginRows(local, "Only in " + project?.name) + pluginRows(workspace, "Inherited from workspace", true)) +
+    '<button type="button" class="btn-ghost btn-sm" data-act="plugin-refresh">Refresh plugins</button>';
+  if (loading) body = '<p role="status">Reading local plugins…</p>';
+  if (error) body = `<p role="alert">${esc(error)}</p><button type="button" class="btn-sec btn-sm" data-act="plugin-refresh">Retry</button>`;
+  if (editor) body = editorHtml(editor);
   return `<div class="plugin-manager">${toolbar}${body}</div>`;
 }
 
@@ -217,7 +348,10 @@ async function change(action: string, manifest: Manifest, previous?: Installed):
     if (!sameProject(pid, start)) return;
     editor = undefined;
     selected = action === "remove" ? "" : manifest.id;
-    if (action==="save") shownScope=scope;
+    if (action === "save") {
+      shownScope = scope;
+      detailTab = "overview";
+    }
     toast(({save:"Saved disabled. Review and enable when ready.",enable:"Plugin enabled.",disable:"Plugin disabled.",exclude:"Disabled for this project.",inherit:"Project follows the workspace setting.",remove:"Plugin removed."} as Record<string,string>)[action]);
     await Promise.all([refresh(),loadCommands()]);
   } catch (e) {
@@ -265,7 +399,7 @@ export function initPlugins(): void {
     if (file.size>limit) {toast("Choose a JSON bundle up to 64 KiB.",true);return;}
     try {
       const source=await file.text();
-      if (!sameProject(pid,start)||state.view!=="extensions"||state.extTab!=="plugins"||editor)return;
+      if (!sameProject(pid,start)||!inPluginsSurface()||editor)return;
       const m=validate(source);
       if (rows.some(x=>x.manifest.id===m.id)) {toast("That ID already exists. Open its JSON editor to replace it explicitly.",true);return;}
       editor={scope:"workspace",source,preview:m}; show();
@@ -275,7 +409,19 @@ export function initPlugins(): void {
   acts["plugin-refresh"]=()=>refresh();
   acts["plugin-create"]=()=>{editor={scope:"workspace",simple:true,source:JSON.stringify(initial(),null,2)};show();};
   acts["plugin-import"]=()=>document.getElementById("plugin-file")?.click();
-  acts["plugin-open"]=(b)=>{selected=selected===b.dataset.id?"":b.dataset.id!;show();};
+  acts["plugin-open"]=(b)=>{
+    const next = selected === b.dataset.id ? "" : (b.dataset.id ?? "");
+    if (next !== selected) detailTab = "overview";
+    selected = next;
+    show();
+  };
+  acts["plugin-detail-tab"]=(b)=>{
+    const t = b.dataset.tab as PluginDetailTab;
+    if (DETAIL_TABS.some(([id]) => id === t)) {
+      detailTab = t;
+      show();
+    }
+  };
   acts["plugin-json"]=()=>{if(editor)editor.simple=false;show();};
   acts["plugin-review"]=()=>{
     if(!editor)return;
@@ -328,7 +474,7 @@ export function initPlugins(): void {
     const m=x.manifest;
     const item=[...(m.commands??[]),...(m.skills??[])].find(v=>v.name===b.dataset.entry);
     if(!item)return;
-    const current=()=>token===invocation&&sameProject(pid,start)&&state.threadId===thread&&state.worktree===copy&&state.view==="extensions"&&state.extTab==="plugins";
+    const current=()=>token===invocation&&sameProject(pid,start)&&state.threadId===thread&&state.worktree===copy&&inPluginsSurface();
     const args=item.prompt.includes("$ARGUMENTS")?await askText(item.description,"Details for this request",{multiline:true,okLabel:"Prepare draft"}):"";
     if(args===null||!current())return;
     try{

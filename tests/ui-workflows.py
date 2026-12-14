@@ -619,12 +619,12 @@ class Workbench(unittest.TestCase):
         expect(speed).to_have_attribute("aria-valuetext","0.75×")
         selected.press("ArrowUp")
         expect(p.get_by_test_id("voice-provider-gemini_live")).to_be_focused()
-        p.get_by_test_id("voice-lang-filter").select_option("es-MX")
+        p.get_by_test_id("voice-lang-filter").click()
+        pane.locator('[data-act="voice-lang-pick"][data-lang="es-MX"]').click()
         pane.locator("#voice-search").fill("not-in-list")
         expect(speaker).to_contain_text("No matching voices")
         pane.locator("#voice-search").fill("Regional 27")
-        expect(speaker).to_have_value("")
-        speaker.select_option("Regional-27")
+        pane.locator('[data-act="voice-pick"][data-v="Regional-27"]').click()
         expect(pane.locator(".sv-signature strong")).to_have_text("Regional 27")
         p.get_by_test_id("voice-provider-gemini_live").press("End")
         expect(pane.get_by_label("Local Whisper address")).to_be_visible()
@@ -3059,7 +3059,7 @@ class Workbench(unittest.TestCase):
         p.locator("#voice-in").fill("Fleet with independent review, tell task Release verification to run the solver suite.")
         p.locator("#voice-in").press("Enter")
         panel=p.get_by_test_id("voice-plan")
-        for label in ("VectoSpark","VectoDirector","Follow my plan","Adapt as needed","VectoFleet",
+        for label in ("VectoSpark","Follow my plan","Adapt as needed","VectoFleet",
                       "Independent review requested","Plan only","Careful","Full Auto","Balanced"):
             expect(panel).to_contain_text(label)
         self.assertFalse(any("/fleet" in path for path,_ in posts))
@@ -3525,23 +3525,28 @@ class Workbench(unittest.TestCase):
             route.fulfill(json=dict(reports=[report]))
         routes = {"/api/threads/a/runs":run_api, "/api/threads/a/runs/path/plan":plan_api,
                   "/api/runs/path/verification":verification,
+                  "/api/commands/execute":dict(ok=True,command="/path",
+                      uiAction=dict(type="set_gear",gear="VectoFlow",requirePlanApproval=True)),
                   "/api/threads/a":lambda route: route.fulfill(json={"thread":dict(id="a",title="Task",projectId="one",
                       gear=route.request.post_data_json.get("gear","Quick"),worktree="main",shieldMode="Balanced")}),
                   "/api/providers":dict(providers=[dict(id="local",name="Fixture",models=["local:mock-model"],installed=True)])}
         posts = self.fixture(routes)
         self.choose("a")
         p.locator("#gear-btn").click()
-        p.locator("#menu-gear [data-id=Orchestrator]").click()
+        gear_items = p.locator('#menu-gear [data-act="pick-gear"]')
+        expect(gear_items).to_have_count(2)
+        expect(p.locator("#menu-gear [data-id=Quick]")).to_contain_text("VectoSpark")
+        expect(p.locator("#menu-gear [data-id=VectoHive]")).to_contain_text("VectoFleet")
+        expect(p.locator("#menu-gear [data-id=Orchestrator]")).to_have_count(0)
         expect(p.locator("#mode-hold")).to_have_count(0)
-        self.action("pick-gear",'[data-id="VectoFlow"]').click()
-        p.locator("#mode-hold").check()
-        p.locator("#mode-review").check()
-        self.action("modes-compose").click()
+        p.keyboard.press("Escape")
+        self.prompt.fill("/path")
+        self.action("send").click()
         self.prompt.fill("Check the UI")
         self.action("send").click()
         expect(p.locator(".vc-proof-text")).to_contain_text("before editing")
         run_posts = [b for url,b in posts if url.endswith("/runs")]
-        self.assertEqual(("VectoFlow",True,True), tuple(run_posts[0][k] for k in ("gear","requirePlanApproval","independentReview")))
+        self.assertEqual(("VectoFlow",True), tuple(run_posts[0][k] for k in ("gear","requirePlanApproval")))
         self.assertFalse(any(url.endswith("/plan") for url,_ in posts))
         self.action("plan-approve").click()
         expect(p.locator("#rp-body")).to_contain_text("Plan approved")
@@ -3573,8 +3578,8 @@ class Workbench(unittest.TestCase):
         expect(p.locator(".vc-report")).to_contain_text("Previous results only")
         expect(self.action("check-decision")).to_have_count(0)
         p.locator("#gear-btn").click()
-        expect(p.locator("#mode-review")).not_to_be_checked()
-        expect(p.locator("#mode-hold")).not_to_be_checked()
+        expect(p.locator('#menu-gear [data-act="pick-gear"]')).to_have_count(2)
+        expect(p.locator("#mode-hold")).to_have_count(0)
 
     def test_fleet_spanish_cleanup_and_local_controls(self):
         p = self.page

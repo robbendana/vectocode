@@ -91,7 +91,7 @@
 #review-board #rb-page { width:60px; padding:3px 6px; text-align:center; font-variant-numeric:tabular-nums }
 #review-board #rb-page::-webkit-inner-spin-button { appearance:none }
 #review-board [data-act=board-region] { color:var(--text); background:var(--interaction); font-weight:525 }
-#review-board [data-act=board-region][aria-pressed=true] { background:var(--vc-accent); color:var(--vc-on-accent); border-color:var(--vc-accent-edge) }
+#review-board [data-act=board-region][aria-pressed=true] { background:var(--vc-cta-bg); color:var(--vc-cta-fg); border-color:var(--vc-cta-border); box-shadow:var(--vc-cta-bevel) }
 #review-board .rb-plus-dot { display:grid; place-items:center; width:16px; height:16px; border:1.4px solid currentColor; border-radius:50% }
 #review-board .rb-comments-toggle { display:flex; margin-left:5px; background:var(--vecto-wash); border-radius:6px }
 #review-board .rb-comments-toggle button { color:var(--vecto) }
@@ -116,7 +116,7 @@
   padding:clamp(20px,4vw,60px); white-space:pre-wrap; overflow-wrap:anywhere; background:var(--panel); line-height:1.75;
   font-size:1.07em; border-radius:7px; min-height:230px; user-select:text; cursor:text
 }
-#review-board .rb-text::selection,#review-board .rb-text ::selection { background:var(--vc-accent); color:var(--vc-on-accent) }
+#review-board .rb-text::selection,#review-board .rb-text ::selection { background:var(--vc-highlight); color:var(--vc-highlight-text) }
 #review-board .rb-code { font-family:var(--mono); font-size:.94em; padding:18px 12px; letter-spacing:0 }
 #review-board .rb-code [data-rb-line] { display:flex; gap:16px }
 #review-board .rb-code [data-rb-line]::before { content:attr(data-rb-line); flex:0 0 3ch; text-align:right; color:var(--text-3); user-select:none }

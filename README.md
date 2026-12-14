@@ -85,7 +85,7 @@ Computer actions require an individual desktop decision. Check the foreground wi
 | Mode | Who does what | Try it on the signup form |
 | --- | --- | --- |
 | **VectoSpark** | One model works directly in your selected copy. | `/spark Fix the form and test it at 320 pixels.` |
-| **VectoDirector** | You pick the lead and any helpers it may consult. The lead can ask several specialists, change direction after a reply and make the edits itself. | `/director Find why the button disappears. Have someone check keyboard access too.` |
+| **VectoLead** | You pick the lead and any helpers it may consult. The lead can ask several specialists, change direction after a reply and make the edits itself. | `/lead Find why the button disappears. Have someone check keyboard access too.` |
 | **VectoFleet** | Review a team before it starts. Workers with independent assignments can work at the same time in their own copies. A worker can wait for another worker’s report. | `/fleet Fix the form in src and add phone coverage in tests. Check the combined result.` |
 
 Open **Helpers for this request** in Director to allow other models. A helper can read the request and project and propose a change. The lead owns the final edit. If you want to approve the plan before the first edit, use `/path`.

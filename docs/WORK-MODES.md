@@ -1,6 +1,6 @@
 # Choose who works on the task
 
-For a change you can describe in one sentence, try **VectoSpark**. Choose **VectoDirector** when a lead should ask other models for help as questions come up. Choose **VectoFleet** when different parts of the job can proceed at the same time. The mode belongs to the chat. A goal gives that mode a result to work toward.
+For a change you can describe in one sentence, try **VectoSpark**. Choose **VectoLead** when a lead should ask other models for help as questions come up. Choose **VectoFleet** when different parts of the job can proceed at the same time. The mode belongs to the chat. A goal gives that mode a result to work toward.
 
 [Work modes](assets/readme/vectocode-modes.png) · [The command menu](#the-command-menu) · [Live Voice](DESKTOP-REVIEWS.md#one-live-conversation) · [Test evidence](DESKTOP-VERIFICATION.md)
 
@@ -14,7 +14,7 @@ Try the [signup example](examples/signup.html). On a narrow phone the button sho
 | One person responsible for the edit, with help | Select Director, expand **Helpers for this request**, choose the specialists and send the task. | The lead can ask a layout specialist to trace the overflow, read the answer and ask another specialist about keyboard access. The lead can also finish directly. |
 | Separate changes to the page and tests | Enter `/fleet Update the signup layout in src and add phone tests in tests.` in a Git project with those folders. | Review the proposed owners and folders. Independent assignments run in separate copies. Inspect the combined copy and its checks before accepting it. |
 
-### VectoDirector
+### VectoLead
 
 Approve the lead, the allowed models, and the project they will see for this request. Check provider names carefully. A provider may charge for each consultation. **Optional assignment limit** starts blank. It counts helper assignments. A provider may make additional internal requests.
 
@@ -47,7 +47,7 @@ submission and recovery after an invalid email. Run the project tests.
 
 VectoCode shows which checks it can run. Review them before allowing project scripts to execute. For repeated work, use an editable Git checkout, supported project tests and a connected provider that supports read-only planning. Review these scripts in unfamiliar projects. A normal goal has no preset duration. For a time limit, put a whole number from `1h` through `24h` before the outcome. The workbench and computer must stay running.
 
-Each round plans a change, works on the selected copy, runs the approved checks and asks for a fresh read-only review against the goal and edge cases. A failed test overrides a positive model report. VectoSpark uses its own model. VectoDirector can gather approved advice first. VectoFleet performs this work on its combined candidate after the team finishes.
+Each round plans a change, works on the selected copy, runs the approved checks and asks for a fresh read-only review against the goal and edge cases. A failed test overrides a positive model report. VectoSpark uses its own model. VectoLead can gather approved advice first. VectoFleet performs this work on its combined candidate after the team finishes.
 
 The loop can stop on sufficient evidence, repeated lack of progress, a blocker, changed checks or permissions, cancellation, or a selected limit. If repeated checks are unavailable, an untimed goal can still run once with the selected mode. A timed goal requires checks. Inspect the result yourself for any requirement the tests cannot measure.
 
@@ -67,7 +67,7 @@ Type `/` to see these fifteen actions. Select a work mode on its own to change m
 | --- | --- |
 | `/goal` | Show the goal, or add an outcome to start one with the current mode. |
 | `/spark` | Give one model the task. |
-| `/director` | Let the lead decide which approved helpers to consult. |
+| `/lead` | Let the lead decide which approved helpers to consult (`/director` and `/vectodirector` remain compatibility aliases). |
 | `/path` | Ask Director to prepare a plan for review before editing. |
 | `/fleet` | Prepare a team for this project and chat. |
 | `/pulse` | List active work and pending approvals across open projects. |

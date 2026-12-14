@@ -419,7 +419,24 @@ pub(crate) fn execute_check(
 ) -> Result<(i32, u128, String), String> {
     let mut args = command.split_whitespace();
     let bin = args.next().ok_or("Missing project check.")?;
-    let mut cmd = std::process::Command::new(bin);
+    let resolved = crate::adapters::resolve_bin_path(bin)
+        .ok_or("The project tool could not be started or monitored. Check the installation.")?;
+    #[cfg(windows)]
+    let mut cmd = {
+        let is_batch = resolved
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+        if is_batch {
+            let mut c = std::process::Command::new("cmd.exe");
+            c.arg("/D").arg("/C").arg(&resolved);
+            c
+        } else {
+            std::process::Command::new(&resolved)
+        }
+    };
+    #[cfg(not(windows))]
+    let mut cmd = std::process::Command::new(&resolved);
     crate::adapters::no_window_std(&mut cmd);
     cmd.args(args)
         .current_dir(dir)
@@ -428,10 +445,13 @@ pub(crate) fn execute_check(
     // Do not bring API keys, project variables or vault entries into checks.
     for k in [
         "PATH",
+        "SystemDrive",
         "SystemRoot",
         "WINDIR",
         "ComSpec",
         "PATHEXT",
+        "APPDATA",
+        "LOCALAPPDATA",
         "TEMP",
         "TMP",
         "TMPDIR",

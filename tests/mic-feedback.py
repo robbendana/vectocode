@@ -80,6 +80,11 @@ class Microphone(Workbench):
         p = self.page
         p.locator("#gear-btn").click()
         self.action("pick-gear",'[data-id="VectoHive"]').click()
+        if p.locator('[data-act="guided-dismiss"]:visible').count():
+            self.action("guided-dismiss").click()
+        if p.locator('[data-act="guided-expand"]:visible').count():
+            self.action("guided-expand").click()
+        p.wait_for_timeout(260)
         goal = p.locator("#fleet-goal")
         mic = p.locator(".spoken-field:has(#fleet-goal) .field-mic")
         pending = p.locator(".spoken-field:has(#fleet-goal) .mic-pending")

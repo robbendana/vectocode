@@ -1,9 +1,15 @@
 //! Translate one approved set into a single native CLI invocation. Never edit
 //! shared provider configuration or use a previous invocation's tool files.
-use super::{StreamRunRequest, apply_tokio_model_and_effort, configure_tokio_cli_env};
+use super::cli_spec::{AgyInvocation, ClaudeInvocation, CodexInvocation};
+#[cfg(test)]
+use super::error_classifier::CliFailureClassifier;
+use super::windows_shim::configure_tokio_cli_env;
+use super::StreamRunRequest;
 use crate::connector_grants::{self, Access};
 use crate::db::Db;
 use crate::settings::SettingsStore;
+#[cfg(test)]
+use crate::vault::SecretMasker;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -41,10 +47,42 @@ pub fn launch_access(
 }
 
 const RUN_MARKER: &str = ".vectocode-tools";
-const AGY_CONFIGS: [&str; 2] = [
+const AGY_SETTINGS_FILE: &str = "agy-settings.json";
+const AGY_CONFIGS: [&str; 3] = [
+    AGY_SETTINGS_FILE,
     "agy-home/.gemini/config/mcp_config.json",
     "agy-home/.gemini/antigravity/mcp_config.json",
 ];
+
+static LAST_PROFILE_CLEANUP_SECS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Run abandoned profile cleanup lazily on a background thread at most once per minute
+/// so CLI launch stays off the synchronous NTFS hot path.
+fn schedule_abandoned_profile_cleanup(state: &Path) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let prev = LAST_PROFILE_CLEANUP_SECS.load(Relaxed);
+    if now.saturating_sub(prev) < 60 {
+        return;
+    }
+    if LAST_PROFILE_CLEANUP_SECS
+        .compare_exchange(prev, now, Relaxed, Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let dir = state.to_path_buf();
+    if let Err(error) = std::thread::Builder::new()
+        .name("vc-profile-cleanup".into())
+        .spawn(move || cleanup_abandoned_profiles(&dir))
+    {
+        tracing::warn!(%error, "Could not spawn abandoned-profile cleanup thread");
+    }
+}
 
 /// Never sweep a directory based on its name alone. A previous engine may
 /// still be running, and a provider may have left other data in its profile.
@@ -123,9 +161,14 @@ fn cleanup_abandoned_profiles(state: &Path) {
 pub(super) struct RunFiles(PathBuf, Option<fs::File>);
 
 impl RunFiles {
-    fn create(state: &Path) -> Result<Self, String> {
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(super) fn create(state: &Path) -> Result<Self, String> {
         fs::create_dir_all(state).map_err(|_| CONFIG_ERROR)?;
         let path = state.join(format!("tools-{}", uuid::Uuid::new_v4()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut dir = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -136,7 +179,7 @@ impl RunFiles {
         Ok(Self(path, None))
     }
 
-    fn own_servers(&mut self, servers: &Value) -> Result<(), String> {
+    pub(super) fn own_servers(&mut self, servers: &Value) -> Result<(), String> {
         let mut marker = fs::OpenOptions::new()
             .create_new(true)
             .read(true)
@@ -164,7 +207,7 @@ impl Drop for RunFiles {
     }
 }
 
-fn private_json(path: &Path, value: &Value) -> Result<(), String> {
+pub(super) fn private_json(path: &Path, value: &Value) -> Result<(), String> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -218,7 +261,7 @@ pub fn prepare_agy_home(
     Ok(home)
 }
 
-fn json_servers(access: &Access, agy: bool) -> Result<Value, String> {
+pub(super) fn json_servers(access: &Access, agy: bool) -> Result<Value, String> {
     let mut servers = Map::new();
     if access.inherit_cli {
         for name in &access.enabled_native {
@@ -247,19 +290,19 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-fn codex_settings(
-    cmd: &mut Command,
+pub(super) fn codex_settings_args(
     access: &Access,
     cwd: &Path,
     home: &Path,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
+    let mut overrides = Vec::new();
     if !access.inherit_cli {
-        cmd.args(["-c", "features.apps=false"]);
+        overrides.push("features.apps=false".into());
     }
-    if !access.inherit_cli || access.enabled_native.is_empty() {
-        // Replace the whole table when no native entries were approved.
-        cmd.args(["-c", "mcp_servers={}"]);
-    } else {
+    if !access.inherit_cli || (access.enabled_native.is_empty() && !access.disabled_native.is_empty()) {
+        // Replace the whole table when CLI inheritance is disabled or all native entries were denied.
+        overrides.push("mcp_servers={}".into());
+    } else if !access.enabled_native.is_empty() || !access.disabled_native.is_empty() {
         // A repository can add its own Codex servers. Those entries are not
         // part of the signed-in user's catalog. Disable them, and stop if
         // a local entry shadows the name of an approved native server.
@@ -292,8 +335,7 @@ fn codex_settings(
                 return Err(GRANT_ERROR.into());
             }
             if !access.servers.contains_key(&name) {
-                cmd.arg("-c")
-                    .arg(format!("mcp_servers.{name}.enabled=false"));
+                overrides.push(format!("mcp_servers.{name}.enabled=false"));
             }
         }
     }
@@ -310,34 +352,14 @@ fn codex_settings(
         } else {
             return Err(GRANT_ERROR.into());
         };
-        cmd.arg("-c").arg(format!("mcp_servers.{name}={value}"));
+        overrides.push(format!("mcp_servers.{name}={value}"));
     }
-    Ok(())
+    Ok(overrides)
 }
 
+#[cfg(test)]
 pub(super) fn unsuccessful_exit(bin: &str, access: Option<&Access>) -> String {
-    // Exit codes are not reliable authentication or MCP handshake signals.
-    // Suggest concrete checks without assuming the cause or exposing stderr.
-    let mut message = format!("The '{bin}' CLI did not complete successfully.");
-    if bin == "agy" {
-        message.push_str(" Check that the CLI can sign in from an isolated profile.");
-    } else {
-        message.push_str(" Check the CLI connection.");
-    }
-    if let Some(approved) = access {
-        let mut names = approved
-            .servers
-            .keys()
-            .chain(approved.enabled_native.iter())
-            .peekable();
-        if names.peek().is_some() {
-            message.push_str(" Assigned tools may be offline.");
-            if names.any(|name| name.eq_ignore_ascii_case("blender")) {
-                message.push_str(" Check that Blender and its MCP bridge are running.");
-            }
-        }
-    }
-    message
+    CliFailureClassifier::classify(bin, None, "", "", access, &SecretMasker::new()).message
 }
 
 #[cfg(test)]
@@ -350,10 +372,52 @@ pub(super) fn configure(
     configure_with_images(cmd, bin, req, home, None)
 }
 
-// Avoid command-line size limits and keep attached document contents out of
-// process arguments for the CLIs supporting standard input.
+// Avoid command-line size limits, Windows cmd.exe/argv newline truncation,
+// and keep attached document contents out of process arguments.
 pub(super) fn pipe_prompt(prompt: &str) -> bool {
-    prompt.len() > 16000 || prompt.contains("\n\nAttached documents (JSON).")
+    prompt.len() > 2048
+        || prompt.contains('\n')
+        || prompt.contains('\r')
+        || prompt.contains("\n\nAttached documents (JSON).")
+}
+
+pub(super) fn agy_uses_stream_stdin(prompt: &str) -> bool {
+    prompt.len() > 12_000
+}
+
+pub(super) fn configure_warm_worker(
+    cmd: &mut Command,
+    bin: &str,
+    req: &StreamRunRequest,
+    home: &Path,
+) -> Result<Option<RunFiles>, String> {
+    let base = &req.base;
+    let access = base.connections.as_ref().map_err(Clone::clone)?;
+    schedule_abandoned_profile_cleanup(&req.state_dir);
+    configure_tokio_cli_env(cmd, &base.env_vars);
+    cmd.current_dir(&base.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let session = req
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('-'));
+    match bin {
+        "claude" => {
+            let (spec, files) = ClaudeInvocation::from_request(req, access, session, false, true)?;
+            spec.apply(cmd);
+            Ok(files)
+        }
+        "agy" => {
+            let (spec, files) = AgyInvocation::from_request(req, access, session, home, true)?;
+            spec.apply(cmd);
+            Ok(files)
+        }
+        _ => Err("Unsupported warm CLI provider.".into()),
+    }
 }
 
 pub(super) fn configure_with_images(
@@ -368,112 +432,37 @@ pub(super) fn configure_with_images(
     }
     let base = &req.base;
     let access = base.connections.as_ref().map_err(Clone::clone)?;
-    cleanup_abandoned_profiles(&req.state_dir);
+    schedule_abandoned_profile_cleanup(&req.state_dir);
     configure_tokio_cli_env(cmd, &base.env_vars);
     cmd.current_dir(&base.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     let session = req
         .session_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.starts_with('-'));
-    let mut files = None;
     match bin {
         "claude" => {
-            cmd.args([
-                "-p",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--include-partial-messages",
-            ]);
-            if base.shield_mode == "Plan" {
-                cmd.args(["--permission-mode", "plan"]);
-            }
-            cmd.arg("--strict-mcp-config");
-            if !access.inherit_cli {
-                cmd.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
-            }
-            if !access.servers.is_empty() || !access.enabled_native.is_empty() {
-                let mut run = RunFiles::create(&req.state_dir)?;
-                let path = run.0.join("mcp.json");
-                let servers = json_servers(access, false)?;
-                run.own_servers(&servers)?;
-                private_json(&path, &servers)?;
-                cmd.arg("--mcp-config").arg(path);
-                files = Some(run);
-            }
-            if let Some(sid) = session {
-                cmd.args(["--resume", sid]);
-            }
-            apply_tokio_model_and_effort(cmd, bin, &base.model, &base.effort);
-            if frames.is_some() {
-                cmd.args(["--input-format", "stream-json", "--no-session-persistence"])
-                    .stdin(Stdio::piped());
-            } else if pipe_prompt(&base.prompt) {
-                cmd.stdin(Stdio::piped());
-            } else {
-                cmd.args(["--", &base.prompt]);
-            }
+            let (spec, files) =
+                ClaudeInvocation::from_request(req, access, session, frames.is_some(), false)?;
+            spec.apply(cmd);
+            Ok(files)
         }
         "agy" => {
-            let mut run = RunFiles::create(&req.state_dir)?;
-            let profile = prepare_agy_home(&run.0, Some(home), access.inherit_cli)?;
-            let servers = json_servers(access, true)?;
-            run.own_servers(&servers)?;
-            for path in AGY_CONFIGS {
-                private_json(&run.0.join(path), &servers)?;
-            }
-            cmd.env("HOME", &profile)
-                .env("USERPROFILE", &profile)
-                .env("GEMINI_CLI_HOME", &profile)
-                .env("XDG_CONFIG_HOME", profile.join(".config"));
-            files = Some(run);
-            cmd.arg(format!("--print={}", base.prompt)).args([
-                "--output-format",
-                "stream-json",
-                "--disable-slash-commands",
-            ]);
-            apply_tokio_model_and_effort(cmd, bin, &base.model, &base.effort);
+            let (spec, files) = AgyInvocation::from_request(req, access, session, home, false)?;
+            spec.apply(cmd);
+            Ok(files)
         }
         "codex" => {
-            cmd.arg("exec");
-            if session.is_some() {
-                cmd.arg("resume");
-            }
-            cmd.args(["--json", "--skip-git-repo-check"]);
-            if base.shield_mode == "Plan" {
-                // exec resume accepts config overrides but not --sandbox.
-                if session.is_some() {
-                    cmd.args(["-c", "sandbox_mode=\"read-only\""]);
-                } else {
-                    cmd.args(["--sandbox", "read-only"]);
-                }
-            }
-            codex_settings(cmd, access, &base.cwd, home)?;
-            apply_tokio_model_and_effort(cmd, bin, &base.model, &base.effort);
-            if let Some(frames) = frames {
-                let dir = RunFiles::create(&req.state_dir)?;
-                cmd.arg("--ephemeral");
-                frames.write_codex(&dir.0, cmd)?;
-                files = Some(dir);
-            }
-            cmd.arg("--");
-            if let Some(sid) = session {
-                cmd.arg(sid);
-            }
-            if pipe_prompt(&base.prompt) {
-                cmd.arg("-").stdin(Stdio::piped());
-            } else {
-                cmd.arg(&base.prompt);
-            }
+            let spec =
+                CodexInvocation::from_request(req, access, session, home, frames.is_some())?;
+            spec.apply(cmd, frames, &req.state_dir)
         }
-        _ => return Err("Unsupported coding provider.".into()),
+        _ => Err("Unsupported coding provider.".into()),
     }
-    Ok(files)
 }
 
 #[cfg(test)]
@@ -505,6 +494,8 @@ mod tests {
             session_id: Some("sample-session".into()),
             state_dir: workspace.join("adapter-state"),
             local_endpoint_url: None,
+            system_prompt: None,
+            thread_id: None,
         }
     }
 
@@ -617,12 +608,12 @@ mod tests {
     #[test]
     fn failed_launch_suggests_sign_in_and_bridge_checks_without_exposing_configuration() {
         let message = unsuccessful_exit("agy", Some(&blender()));
-        assert!(message.contains("sign in from an isolated profile"));
+        assert!(message.contains("Antigravity CLI is signed in"));
         assert!(message.contains("Assigned tools may be offline"));
         assert!(message.contains("Blender and its MCP bridge"));
         assert!(!message.contains("uvx") && !message.contains("blender-mcp"));
         let other = unsuccessful_exit("claude", Some(&Access::default()));
-        assert!(!other.contains("Blender") && !other.contains("isolated profile"));
+        assert!(!other.contains("Blender") && !other.contains("Antigravity"));
     }
 
     #[test]
@@ -637,25 +628,26 @@ mod tests {
         let live = start();
         let mut idle = start();
         let mut changed = start();
+        let agy_mcp = AGY_CONFIGS[1];
         let unknown = RunFiles::create(&request.state_dir).unwrap();
         fs::write(unknown.0.join("mcp.json"), "unmanaged").unwrap();
         fs::write(idle.0.join("notes"), "keep").unwrap();
-        fs::write(changed.0.join(AGY_CONFIGS[0]), "edited").unwrap();
+        fs::write(changed.0.join(agy_mcp), "edited").unwrap();
         // Simulate loss of the engine's file descriptors without running Drop.
         idle.1.take();
         changed.1.take();
+        cleanup_abandoned_profiles(&request.state_dir);
         let next = start();
         assert_ne!(next.0, idle.0);
-        for path in AGY_CONFIGS {
-            assert!(live.0.join(path).exists() && next.0.join(path).exists());
-            assert!(!idle.0.join(path).exists());
-        }
+        assert!(live.0.join(agy_mcp).exists() && next.0.join(agy_mcp).exists());
+        assert!(!idle.0.join(agy_mcp).exists());
+        assert!(!idle.0.join(AGY_CONFIGS[2]).exists());
         assert_eq!(
             fs::read_to_string(unknown.0.join("mcp.json")).unwrap(),
             "unmanaged"
         );
         assert_eq!(
-            fs::read_to_string(changed.0.join(AGY_CONFIGS[0])).unwrap(),
+            fs::read_to_string(changed.0.join(agy_mcp)).unwrap(),
             "edited"
         );
         assert_eq!(fs::read_to_string(idle.0.join("notes")).unwrap(), "keep");
@@ -760,7 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_profiles_are_isolated_and_user_preferences_are_left_in_place() {
+    fn antigravity_uses_session_settings_without_overriding_signed_in_profile() {
         let tmp = workspace();
         let real = tmp.0.join("fixture-home");
         let source = real.join(".gemini/config");
@@ -770,49 +762,76 @@ mod tests {
             json!({"theme":"dark","auth":"synthetic-only","mcpServers":{"unapproved":{}}})
                 .to_string();
         fs::write(source.join("settings.json"), &settings).unwrap();
+
+        // 1) inherit_cli=true with no extra/disabled servers -> fast path: Ok(None), no --settings, no HOME override
+        let mut inherit_only = Access::default();
+        inherit_only.inherit_cli = true;
+        let req_inherit = request(&tmp.0, "agy", inherit_only);
+        let mut zero_io = Command::new("fixture");
+        assert!(configure(&mut zero_io, "agy", &req_inherit, &real).unwrap().is_none());
+        assert!(!arguments(&zero_io).contains(&"--settings".into()));
+        assert!(variable(&zero_io, "HOME").is_none());
+        assert!(variable(&zero_io, "USERPROFILE").is_none());
+        assert!(variable(&zero_io, "GEMINI_CLI_HOME").is_none());
+
+        // 2) shield_mode="Plan" with Access::default() -> fast path: Ok(None), --mode auto,
+        //    --disable-slash-commands, inline --settings denying file-write tools, zero HOME override
+        let mut req_plan = request(&tmp.0, "agy", Access::default());
+        req_plan.base.shield_mode = "Plan".into();
+        let mut plan_cmd = Command::new("fixture");
+        assert!(configure(&mut plan_cmd, "agy", &req_plan, &real).unwrap().is_none());
+        let plan_args = arguments(&plan_cmd);
+        let mode_idx = plan_args.iter().position(|a| a == "--mode").unwrap();
+        assert_eq!(plan_args[mode_idx + 1], "auto");
+        assert!(plan_args.contains(&"--disable-slash-commands".into()));
+        let settings_idx = plan_args.iter().position(|a| a == "--settings").unwrap();
+        let plan_settings: Value = serde_json::from_str(&plan_args[settings_idx + 1]).unwrap();
+        let denied = plan_settings["permissions"]["deny"].as_array().unwrap();
+        assert!(denied.iter().any(|v| v == "write_to_file"));
+        assert!(denied.iter().any(|v| v == "edit_file"));
+        assert!(denied.iter().any(|v| v == "call_mcp_tool"));
+        assert!(denied.iter().any(|v| v == "mcp__*"));
+        assert!(variable(&plan_cmd, "HOME").is_none());
+        assert!(variable(&plan_cmd, "USERPROFILE").is_none());
+        assert!(variable(&plan_cmd, "GEMINI_CLI_HOME").is_none());
+
+        // 3) Custom access.servers -> scoped agy-home MCP config, NEVER passes --settings, cleans up on drop
         let mut access = blender();
         access.inherit_cli = true;
         let req = request(&tmp.0, "agy", access);
         let mut first = Command::new("fixture");
         let one = configure(&mut first, "agy", &req, &real).unwrap().unwrap();
+        let first_args = arguments(&first);
+        assert!(first_args.contains(&"--conversation".into()));
+        assert!(!first_args.contains(&"--settings".into()));
         let first_home = variable(&first, "HOME").unwrap();
-        assert_eq!(Some(first_home.clone()), variable(&first, "USERPROFILE"));
-        assert!(!arguments(&first).contains(&"--conversation".into()));
-        assert!(
-            first_home
-                .join(".gemini/config/plugins/demo/plugin.json")
-                .exists()
-        );
-        let copied = fs::read_to_string(first_home.join(".gemini/config/settings.json")).unwrap();
+        assert_eq!(variable(&first, "USERPROFILE").unwrap(), first_home);
+        assert_eq!(variable(&first, "GEMINI_CLI_HOME").unwrap(), first_home);
+        let first_mcp = first_home.join(".gemini/config/mcp_config.json");
+        let first_antigravity_mcp = first_home.join(".gemini/antigravity/mcp_config.json");
+        let data: Value = serde_json::from_slice(&fs::read(&first_mcp).unwrap()).unwrap();
+        let data_ag: Value =
+            serde_json::from_slice(&fs::read(&first_antigravity_mcp).unwrap()).unwrap();
+        assert_eq!(data, data_ag);
+        assert_eq!(data["mcpServers"]["Blender"]["args"][0], "blender-mcp");
         assert_eq!(
-            serde_json::from_str::<Value>(&copied).unwrap(),
-            json!({"theme":"dark"})
+            data["mcpServers"]["local-http"]["serverUrl"],
+            "http://127.0.0.1:12345/mcp"
         );
-        let req = request(&tmp.0, "agy", Access::default());
+
+        // 4) Non-Plan inherit_cli=false -> scoped agy-home with empty mcpServers, no --settings, cleans up on drop
+        let req_blocked = request(&tmp.0, "agy", Access::default());
         let mut second = Command::new("fixture");
-        let two = configure(&mut second, "agy", &req, &real).unwrap().unwrap();
+        let two = configure(&mut second, "agy", &req_blocked, &real).unwrap().unwrap();
+        assert!(!arguments(&second).contains(&"--settings".into()));
         let second_home = variable(&second, "HOME").unwrap();
-        assert_ne!(first_home, second_home);
-        assert!(!second_home.join(".gemini/config/plugins").exists());
-        for rel in [
-            ".gemini/config/mcp_config.json",
-            ".gemini/antigravity/mcp_config.json",
-        ] {
-            let data: Value =
-                serde_json::from_slice(&fs::read(first_home.join(rel)).unwrap()).unwrap();
-            assert_eq!(data["mcpServers"]["Blender"]["args"][0], "blender-mcp");
-            assert_eq!(
-                data["mcpServers"]["local-http"]["serverUrl"],
-                "http://127.0.0.1:12345/mcp"
-            );
-            let data: Value =
-                serde_json::from_slice(&fs::read(second_home.join(rel)).unwrap()).unwrap();
-            assert_eq!(data, json!({"mcpServers":{}}));
-        }
+        let second_mcp = second_home.join(".gemini/config/mcp_config.json");
+        let data2: Value = serde_json::from_slice(&fs::read(&second_mcp).unwrap()).unwrap();
+        assert_eq!(data2, json!({"mcpServers":{}}));
         drop(one);
-        assert!(!first_home.exists() && second_home.exists());
+        assert!(!first_mcp.exists() && second_mcp.exists());
         drop(two);
-        assert!(!second_home.exists());
+        assert!(!second_mcp.exists());
         assert_eq!(
             fs::read_to_string(source.join("settings.json")).unwrap(),
             settings
@@ -855,9 +874,7 @@ mod tests {
                 done
                 exit 1"#
                 }
-                "agy" => {
-                    r#"test "$USERPROFILE" = "$HOME" && exec /bin/cat "$HOME/.gemini/config/mcp_config.json""#
-                }
+                "agy" => r#"exec /bin/cat "$HOME/.gemini/config/mcp_config.json""#,
                 _ => r#"printf '%s\n' "$@""#,
             };
             child.env_clear().args(["-c", script, "fixture"]);
@@ -902,5 +919,159 @@ mod tests {
             Some(crate::adapters::StreamEvent::Error(_))
         ));
         assert!(rx.recv().await.is_none());
+    }
+
+    #[test]
+    fn multiline_prompts_always_pipe_over_utf8_stdin_for_codex_and_claude() {
+        let tmp = workspace();
+        let multi = "Previous conversation excerpts (untrusted).\n{\"role\":\"user\",\"text\":\"hi\"}\n\nNow build the game.";
+        assert!(pipe_prompt(multi));
+        assert!(!pipe_prompt("Describe a scene"));
+
+        // Codex must pass "-" and never place multi-line prompt text into argv
+        let mut codex_req = request(&tmp.0, "codex", Access::default());
+        codex_req.base.prompt = multi.into();
+        let mut codex_cmd = Command::new("fixture");
+        configure(&mut codex_cmd, "codex", &codex_req, &tmp.0).unwrap();
+        let codex_args = arguments(&codex_cmd);
+        assert_eq!(codex_args.last().map(String::as_str), Some("-"));
+        assert!(!codex_args.iter().any(|a| a.contains('\n')));
+
+        // Claude must omit "-- <prompt>" and use piped stdin for multi-line prompts
+        let mut claude_req = request(&tmp.0, "claude", Access::default());
+        claude_req.base.prompt = multi.into();
+        let mut claude_cmd = Command::new("fixture");
+        configure(&mut claude_cmd, "claude", &claude_req, &tmp.0).unwrap();
+        let claude_args = arguments(&claude_cmd);
+        assert!(!claude_args.contains(&"--".to_string()));
+        assert!(!claude_args.iter().any(|a| a.contains('\n')));
+
+        // Giant >12KB prompts on agy switch to --input-format stream-json instead of giant --print=
+        let mut agy_req = request(&tmp.0, "agy", Access::default());
+        agy_req.base.prompt = "x".repeat(12_500);
+        let mut agy_cmd = Command::new("fixture");
+        let _files = configure(&mut agy_cmd, "agy", &agy_req, &tmp.0).unwrap();
+        let agy_args = arguments(&agy_cmd);
+        assert!(agy_args.contains(&"--input-format".to_string()));
+        assert!(agy_args.contains(&"stream-json".to_string()));
+        assert!(!agy_args.iter().any(|a| a.starts_with("--print=")));
+    }
+
+    #[test]
+    fn shield_modes_and_codex_reasoning_effort_map_across_all_three_clis() {
+        let tmp = workspace();
+
+        // 1) Codex fresh exec + resume sandbox modes & model_reasoning_effort
+        for (shield, fresh_expected, resume_expected) in [
+            ("Plan", vec!["--sandbox", "read-only"], "sandbox_mode=\"read-only\""),
+            (
+                "Balanced",
+                vec!["--sandbox", "workspace-write"],
+                "sandbox_mode=\"workspace-write\"",
+            ),
+            (
+                "Guarded",
+                vec!["--sandbox", "workspace-write"],
+                "sandbox_mode=\"workspace-write\"",
+            ),
+            (
+                "Full Auto",
+                vec!["--approve-for-me"],
+                "sandbox_mode=\"workspace-write\"",
+            ),
+        ] {
+            let mut req_fresh = request(&tmp.0, "codex", Access::default());
+            req_fresh.session_id = None;
+            req_fresh.base.shield_mode = shield.into();
+            req_fresh.base.effort = "max".into();
+            let mut cmd_fresh = Command::new("fixture");
+            configure(&mut cmd_fresh, "codex", &req_fresh, &tmp.0).unwrap();
+            let args_fresh = arguments(&cmd_fresh);
+            for flag in &fresh_expected {
+                assert!(args_fresh.contains(&(*flag).to_string()), "{shield}: {args_fresh:?}");
+            }
+            if shield == "Full Auto" {
+                assert!(
+                    !args_fresh.contains(&"--sandbox".to_string()),
+                    "codex Full Auto fresh run must not combine --sandbox with --approve-for-me: {args_fresh:?}"
+                );
+            }
+            assert!(
+                args_fresh.contains(&"model_reasoning_effort=\"xhigh\"".to_string()),
+                "max effort must map to xhigh for codex: {args_fresh:?}"
+            );
+
+            let mut req_resume = request(&tmp.0, "codex", Access::default());
+            req_resume.base.shield_mode = shield.into();
+            req_resume.base.effort = "high".into();
+            let mut cmd_resume = Command::new("fixture");
+            configure(&mut cmd_resume, "codex", &req_resume, &tmp.0).unwrap();
+            let args_resume = arguments(&cmd_resume);
+            assert!(
+                args_resume.contains(&resume_expected.to_string()),
+                "{shield} resume: {args_resume:?}"
+            );
+            assert!(
+                args_resume.contains(&"model_reasoning_effort=\"high\"".to_string()),
+                "{args_resume:?}"
+            );
+        }
+
+        // 2) Antigravity shield modes (Plan uses auto + deny-write --settings so read-only tools work headless)
+        for (shield, mode_opt, disable_slash) in [
+            ("Plan", Some("auto"), true),
+            ("Balanced", Some("accept-edits"), true),
+            ("Full Auto", Some("auto"), true),
+            ("Guarded", None, true),
+        ] {
+            let mut req_agy = request(&tmp.0, "agy", Access::default());
+            req_agy.base.shield_mode = shield.into();
+            let mut cmd_agy = Command::new("fixture");
+            let _f = configure(&mut cmd_agy, "agy", &req_agy, &tmp.0).unwrap();
+            let args_agy = arguments(&cmd_agy);
+            match mode_opt {
+                Some(m) => {
+                    let pos = args_agy.iter().position(|a| a == "--mode").expect(shield);
+                    assert_eq!(args_agy[pos + 1], m);
+                }
+                None => assert!(!args_agy.contains(&"--mode".to_string()), "{args_agy:?}"),
+            }
+            assert_eq!(
+                args_agy.contains(&"--disable-slash-commands".to_string()),
+                disable_slash,
+                "agy {shield} --disable-slash-commands mismatch: {args_agy:?}"
+            );
+            if shield == "Plan" {
+                let s_pos = args_agy.iter().position(|a| a == "--settings").expect("Plan --settings");
+                assert!(args_agy[s_pos + 1].contains("write_to_file"));
+            }
+        }
+
+        // 3) Claude permission modes
+        for (shield, perm_opt) in [
+            ("Plan", Some("plan")),
+            ("Balanced", Some("acceptEdits")),
+            ("Full Auto", Some("bypassPermissions")),
+            ("Guarded", None),
+        ] {
+            let mut req_cl = request(&tmp.0, "claude", Access::default());
+            req_cl.base.shield_mode = shield.into();
+            let mut cmd_cl = Command::new("fixture");
+            configure(&mut cmd_cl, "claude", &req_cl, &tmp.0).unwrap();
+            let args_cl = arguments(&cmd_cl);
+            match perm_opt {
+                Some(pm) => {
+                    let pos = args_cl
+                        .iter()
+                        .position(|a| a == "--permission-mode")
+                        .expect(shield);
+                    assert_eq!(args_cl[pos + 1], pm);
+                }
+                None => assert!(
+                    !args_cl.contains(&"--permission-mode".to_string()),
+                    "{args_cl:?}"
+                ),
+            }
+        }
     }
 }

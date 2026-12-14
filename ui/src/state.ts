@@ -11,7 +11,7 @@ export type SbGroup = "Project" | "Repo" | "Environment" | "Status" | "None";
 export type SbSort = "Last updated" | "Last prompt" | "Manual";
 
 export interface SbPrefs {
-  group: SbGroup; sort: SbSort; archivedOnly: boolean; subtitles: boolean; quotaWindow: "week" | "5h"; v?: number;
+  group: SbGroup; sort: SbSort; archivedOnly: boolean; subtitles: boolean; decorations?: boolean; quotaWindow: "week" | "5h"; v?: number;
   filterStatus: string[]; autoPinNeedsOk: boolean; autoPinRunning: boolean; collapsed: Record<string, boolean>; projectsOpen: boolean; extOpen: boolean;
 }
 
@@ -45,6 +45,8 @@ export interface State {
   shield: Shield;
   model: string;
   effort: string;
+  executorModel: string;
+  executorEffort: string;
   chips: { kind: string; label: string; value: string; text?: string }[];
   rpTab: RpTab;
   workPage: "modes" | "fleet" | "plan" | "checks" | null;
@@ -62,7 +64,7 @@ export interface State {
 }
 
 const defaultSb: SbPrefs = {
-  group: "Project", sort: "Last updated", archivedOnly: false, subtitles: false, quotaWindow: "week", v: 2, filterStatus: [],
+  group: "Project", sort: "Last updated", archivedOnly: false, subtitles: false, decorations: true, quotaWindow: "week", v: 2, filterStatus: [],
   autoPinNeedsOk: true, autoPinRunning: false, collapsed: {}, projectsOpen: true, extOpen: false,
 };
 
@@ -84,10 +86,24 @@ const initialPanelWidth = lsGet<number>("vc.rpWidth", defaultPanelWidth());
 export const state: State = {
   view: "chat", settingsSection: "general", extTab: "inherit",
   live: false, demo: false,
-  projects: [], projectList: "loading", projectId: lsGet<string | null>("vc.project", null), worktree: lsGet("vc.worktree", "main"), worktrees: [], busy: false,
+  projects: [], projectList: "loading", projectId: lsGet<string | null>("vc.project", null), worktree: lsGet("vc.worktree", "main"), worktrees: [],
+  get busy(): boolean {
+    return isThreadRunning();
+  },
+  set busy(value: boolean) {
+    // Compatibility shim for legacy callers outside composer/center.
+    // Authoritative running state derives from state.runs, active thread status, and pendingSubmitThread.
+    if (!value) {
+      if (pendingSubmitThread && pendingSubmitThread === state.threadId) {
+        pendingSubmitThread = null;
+      }
+      reconcileThreadIdleStatus(state.threadId);
+    }
+  },
   threads: [], threadId: null, messages: [], notes: [], steers: [], runs: [], runExpanded: {}, transcriptViewer: null, triage: [], quota: null, sys: null, providers: [], artifacts: [], commands: [],
   gear: "Quick", shield: "Balanced",
   model: "claude-sonnet-4-6", effort: "medium",
+  executorModel: "", executorEffort: "",
   chips: [],
   rpTab: lsGet<RpTab>("vc.rpTab", "work"), workPage: null, rpOpen: lsGet("vc.rpOpen", true), rpExpanded: false,
   rpWidth: Number.isFinite(initialPanelWidth) ? Math.max(300, initialPanelWidth) : defaultPanelWidth(),
@@ -113,6 +129,7 @@ export function projectTriage(): TriageItem[] {
 }
 
 export function needsAttention(item: TriageItem): boolean {
+  if (item.status === "dismissed" || item.bucket === "Dismissed") return false;
   return (!item.status || item.status === "pending") && (item.bucket === "Needs OK" || item.bucket === "Ready to Ship");
 }
 
@@ -134,6 +151,38 @@ export function persist(): void {
   lsSet("vc.rpWidth", state.rpWidth);
   lsSet("vc.sbOpen", state.sbOpen); lsSet("vc.underHood", state.underHood); lsSet("vc.sb", state.sb);
   lsSet("vc.lastPrompt", state.lastPrompt); lsSet("vc.manualOrder", state.manualOrder);
+}
+
+let pendingSubmitThread: string | null = null;
+
+function reconcileThreadIdleStatus(threadId: string | null): void {
+  if (!threadId) return;
+  const threadRuns = state.runs.filter((r) => !r.threadId || r.threadId === threadId);
+  if (threadRuns.length > 0 && !threadRuns.some((r) => r.status === "running")) {
+    const t = state.threads.find((x) => x.id === threadId);
+    if (t && t.status === "running") t.status = "idle";
+  }
+}
+
+export function setPendingSubmit(threadId: string | null): void {
+  pendingSubmitThread = threadId;
+}
+
+export function isThreadRunning(threadId: string | null = state.threadId): boolean {
+  if (!threadId) return false;
+  if (pendingSubmitThread === threadId) return true;
+  if (state.runs.some((r) => r.status === "running" && (!r.threadId || r.threadId === threadId))) return true;
+  const t = state.threads.find((x) => x.id === threadId);
+  return t?.status === "running";
+}
+
+export function syncBusyState(): boolean {
+  if (pendingSubmitThread && pendingSubmitThread === state.threadId) {
+    const hasRunning = state.runs.some((r) => r.status === "running" && (!r.threadId || r.threadId === state.threadId));
+    if (hasRunning) pendingSubmitThread = null;
+  }
+  reconcileThreadIdleStatus(state.threadId);
+  return isThreadRunning();
 }
 
 export const activeThread = (): Thread | undefined => state.threads.find((t) => t.id === state.threadId);

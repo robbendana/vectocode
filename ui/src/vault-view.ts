@@ -1,5 +1,6 @@
 import { spokenField } from "./field-mic";
 import { esc, icon, timeAgo, $, $$ } from "./dom";
+import { brandIcon } from "./brand-icons";
 import { state, emit, on, toast } from "./state";
 import { get, post, put, del, q, tryGet, ApiError } from "./api";
 import { acts } from "./actions";
@@ -344,7 +345,7 @@ function passwordListHtml(): string {
           <div class="t" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:500">
             ${icon("lock", 13)}
             <span>${esc(p.name)}</span>
-            ${showSubHost ? `<span class="mono" style="font-size:11px;color:var(--text-3);font-weight:400">${esc(host)}</span>` : ""}
+            ${showSubHost ? `<span class="mono" style="font-size:12px;color:var(--text-3);font-weight:400">${esc(host)}</span>` : ""}
             ${!p.reviewed ? `<span class="badge vecto">Needs review</span>` : ""}
           </div>
           <div class="s" style="font-size:12px;color:var(--text-3);margin-top:2px">
@@ -400,7 +401,7 @@ function keysListHtml(): string {
             ${icon("key", 13)}
             <span class="mono" style="font-size:12.5px">${esc(s.name)}</span>
             <span class="badge ${scopeCls}">${esc(scopeTxt)}</span>
-            ${when ? `<span class="s" style="font-size:11.5px;color:var(--text-3);font-weight:400">${esc(when)}</span>` : ""}
+            ${when ? `<span class="s" style="font-size:12px;color:var(--text-3);font-weight:400">${esc(when)}</span>` : ""}
           </div>
           <div class="secret-mask">••••••••••••</div>
           ${vr ? `<div class="btn-row" style="margin-top:4px"><span class="badge ${verifyCls}">${esc(verifyLbl)}</span><span class="s" style="font-size:12px;color:var(--text-3)">${esc(vr.detail)}</span></div>` : ""}
@@ -422,10 +423,10 @@ function passwordsPaneHtml(): string {
     <div class="vp-vault-toolbar btn-row" style="justify-content:space-between">
       <div class="btn-row" style="flex:1;min-width:200px">
         <label class="sr" for="vp-pw-search">Search saved logins</label>
-        <input class="field" type="search" id="vp-pw-search" placeholder="Search logins by site or username" value="${esc(v.search)}" style="flex:1;min-width:170px">
+        <input class="field" type="search" id="vp-pw-search" placeholder="Search logins by site or username" autocomplete="off" spellcheck="false" value="${esc(v.search)}" style="flex:1;min-width:170px">
       </div>
       <div class="btn-row">
-        <span class="s mono" style="font-size:11.5px;color:var(--text-3)">${esc(countText)}</span>
+        <span class="s mono" style="font-size:12px;color:var(--text-3)">${esc(countText)}</span>
         <button type="button" class="btn-sec btn-sm" data-act="vp-import-open" data-testid="vault-import-open">Import CSV</button>
         <button type="button" class="btn-cta btn-sm" data-act="vp-add-open" data-testid="vault-add-login">${icon("plus", 13)} Add login</button>
       </div>
@@ -460,9 +461,12 @@ function keysPaneHtml(): string {
           const saved = savedNames.has(p.envName);
           const picked = v.quickProvider === p.id;
           return `<div class="catalog-card ${saved || picked ? "on" : ""}" data-testid="vault-quick-${esc(p.id)}">
-            <div class="txt">
-              <div class="t">${esc(p.label)} ${saved ? '<span class="badge green">Saved</span>' : ""}</div>
-              <div class="s">${esc(p.desc)}</div>
+            <div class="cli-share-row" style="flex:1;min-width:0">
+              ${brandIcon(p.id, 20)}
+              <div class="txt">
+                <div class="t">${esc(p.label)} ${saved ? '<span class="badge green">Saved</span>' : ""}</div>
+                <div class="s">${esc(p.desc)}</div>
+              </div>
             </div>
             <div class="btn-row" style="flex-shrink:0">
               <button type="button" class="btn-ghost btn-sm ext-key-link" data-act="vp-open-url" data-url="${esc(p.url)}" data-id="${esc(p.id)}">Get key &rarr;</button>

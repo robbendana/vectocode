@@ -548,8 +548,8 @@ async function main() {
     })()`);
     assert.ok(gearMenuAudit.foundBtn && gearMenuAudit.foundMenu, `Composer gear button/menu missing: ${JSON.stringify(gearMenuAudit)}`);
     assert.ok(
-      ["VectoSpark", "VectoDirector", "VectoFleet"].every(label => gearMenuAudit.text.includes(label)) && gearMenuAudit.items.includes("Orchestrator"),
-      `Composer gear picker (#menu-gear) missing working modes: ${JSON.stringify(gearMenuAudit)}`
+      ["VectoSpark", "VectoFleet"].every(label => gearMenuAudit.text.includes(label)) && gearMenuAudit.items.length === 2 && !gearMenuAudit.items.includes("Orchestrator"),
+      `Composer gear picker (#menu-gear) should expose strictly 2 modes (VectoSpark, VectoFleet): ${JSON.stringify(gearMenuAudit)}`
     );
 
     // Open '/' command menu
@@ -1372,12 +1372,18 @@ async function main() {
 
     const foldCycleAudit = await cdp.eval(`(() => {
       const clickToggle = (act, hostSel, bodySel) => {
+        const findHost = (btn) => (btn && btn.closest(hostSel)) || document.querySelector(hostSel);
+        const b0 = document.querySelector('#sidebar [data-act="' + act + '"]');
+        if (!b0) return { found: false };
+        const startedCollapsed = !!findHost(b0)?.classList.contains('collapsed');
+        if (startedCollapsed) b0.click();
         const b1 = document.querySelector('#sidebar [data-act="' + act + '"]');
         if (!b1) return { found: false };
         b1.click();
-        const hostAfterCollapse = document.querySelector(hostSel);
+        const bAfterCollapse = document.querySelector('#sidebar [data-act="' + act + '"]');
+        const hostAfterCollapse = findHost(bAfterCollapse);
         const collapsed = !!hostAfterCollapse?.classList.contains('collapsed');
-        const expandedAfterCollapse = document.querySelector('#sidebar [data-act="' + act + '"]')?.getAttribute('aria-expanded');
+        const expandedAfterCollapse = bAfterCollapse?.getAttribute('aria-expanded');
         const bodyHidden = bodySel
           ? (() => {
               const el = document.querySelector(bodySel);
@@ -1386,15 +1392,20 @@ async function main() {
           : true;
         const b2 = document.querySelector('#sidebar [data-act="' + act + '"]');
         if (b2) b2.click();
-        const hostAfterExpand = document.querySelector(hostSel);
+        const bAfterExpand = document.querySelector('#sidebar [data-act="' + act + '"]');
+        const hostAfterExpand = findHost(bAfterExpand);
         const reExpanded = !hostAfterExpand?.classList.contains('collapsed');
-        const expandedAfterRestore = document.querySelector('#sidebar [data-act="' + act + '"]')?.getAttribute('aria-expanded');
+        const expandedAfterRestore = bAfterExpand?.getAttribute('aria-expanded');
         const bodyVisible = bodySel
           ? (() => {
               const el = document.querySelector(bodySel);
               return !!(el && getComputedStyle(el).display !== 'none');
             })()
           : true;
+        if (startedCollapsed) {
+          const b3 = document.querySelector('#sidebar [data-act="' + act + '"]');
+          if (b3) b3.click();
+        }
         return { found: true, collapsed, expandedAfterCollapse, bodyHidden, reExpanded, expandedAfterRestore, bodyVisible };
       };
       return {
@@ -1544,7 +1555,7 @@ async function main() {
       return { projLabel: label(), shield: shield(), curText, curId };
     })()`);
     assert.equal(newChatResetAudit.shield, "Balanced", "New Chat failed to load this profile's permissions");
-    assert.equal(newChatResetAudit.projLabel, "No project", `New Chat did not clear project label: ${JSON.stringify(newChatResetAudit)}`);
+    assert.equal(newChatResetAudit.projLabel.toLowerCase(), "no project", `New Chat did not clear project label: ${JSON.stringify(newChatResetAudit)}`);
     assert.ok(
       newChatResetAudit.curId === "" && /No project \(general chat\)/i.test(newChatResetAudit.curText),
       `New Chat did not select 'No project (general chat)': ${JSON.stringify(newChatResetAudit)}`

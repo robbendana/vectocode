@@ -80,6 +80,39 @@ function killProcessTree(proc) {
   }
 }
 
+function collectObjdumpMatches(objdump, deskPath, pattern) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(objdump, ["-p", deskPath], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const matches = [];
+    let pending = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      pending += chunk;
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        if (pattern.test(line)) matches.push(line);
+      }
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < 8192) stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (pending && pattern.test(pending)) matches.push(pending);
+      if (code !== 0) {
+        reject(new Error(`objdump -p exited with code ${code}: ${stderr.trim()}`));
+        return;
+      }
+      resolve(matches);
+    });
+  });
+}
+
 export async function runStandaloneDesktopCheck() {
   const exeName = process.platform === "win32" ? "vectocode-desktop.exe" : "vectocode-desktop";
   const deskPath = process.env.VECTOCODE_DESKTOP_BIN || path.join(ROOT, "target", "release", exeName);
@@ -93,13 +126,7 @@ export async function runStandaloneDesktopCheck() {
   if (process.platform === "win32") {
     const objdump = findObjdump();
     assert.ok(objdump, "objdump.exe not found on host; set OBJDUMP or install mingw64 objdump");
-    const peHeaders = execFileSync(objdump, ["-p", deskPath], {
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    const wv2Imports = peHeaders
-      .split(/\r?\n/)
-      .filter((line) => /webview2loader\.dll/i.test(line));
+    const wv2Imports = await collectObjdumpMatches(objdump, deskPath, /webview2loader\.dll/i);
     assert.equal(
       wv2Imports.length,
       0,

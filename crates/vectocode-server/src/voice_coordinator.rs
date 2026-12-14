@@ -193,6 +193,8 @@ async fn with_folder_picker(
         gear: None,
         model: None,
         effort: None,
+        executor_model: None,
+        executor_effort: None,
         worktree: Some("main".into()),
         shield_mode: None,
     };
@@ -235,7 +237,7 @@ async fn configure(state: &AppState, sid: &str, args: &Value) -> Value {
     }
     let next = match args["mode"].as_str() {
         Some("VectoFleet") => "VectoHive",
-        Some("VectoDirector" | "VectoConduct") => "Orchestrator",
+        Some("VectoLead" | "VectoDirector" | "VectoConduct") => "Orchestrator",
         Some("VectoSpark") => "Quick",
         None => gear.as_str(),
         _ => return denied,
@@ -267,7 +269,7 @@ async fn configure(state: &AppState, sid: &str, args: &Value) -> Value {
     let label = match next {
         "VectoHive" => "VectoFleet",
         "Quick" => "VectoSpark",
-        _ => "VectoDirector",
+        _ => "VectoLead",
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
     let project = root
@@ -363,6 +365,15 @@ pub(super) async fn serve(
                         .voice
                         .coordinator_status(&state.db, &sid, &state.vault, &call.args)
                         .unwrap_or_else(|_| json!({"status":"unverified"})),
+                    "workspace_read_thread" => state
+                        .voice
+                        .coordinator_read_thread(&state.db, &sid, &state.vault, &call.args)
+                        .unwrap_or_else(|err| {
+                            json!({
+                                "status": "unavailable",
+                                "reason": state.vault.masker().mask(&err.to_string())
+                            })
+                        }),
                     "workspace_plan" => match state.voice.coordinator_plan(
                         &state.db,
                         &state.settings,
@@ -379,10 +390,35 @@ pub(super) async fn serve(
                             {
                                 return;
                             }
-                            json!({"status":"pending_user_review","started":false})
+                            if action["workspace"]["phase"].as_str() == Some("result") {
+                                if let Some(steps) = action["workspace"]["steps"].as_array() {
+                                    for step in steps {
+                                        if let Some(tid) =
+                                            step["threadId"].as_str().filter(|s| !s.is_empty())
+                                        {
+                                            state.broadcast(json!({
+                                                "type": "thread.updated",
+                                                "threadId": tid
+                                            }));
+                                        }
+                                    }
+                                }
+                                json!({
+                                    "status": "started",
+                                    "started": true,
+                                    "summary": action["workspace"]["summary"]
+                                })
+                            } else {
+                                json!({"status":"pending_user_review","started":false})
+                            }
                         }
-                        Err(_) => {
-                            json!({"status":"not_started","detail":"Check current threads, instructions, working copies and permissions."})
+                        Err(err) => {
+                            let reason = state.vault.masker().mask(&err.to_string());
+                            json!({
+                                "status": "not_started",
+                                "reason": reason,
+                                "detail": "Check current threads, instructions, working copies and permissions."
+                            })
                         }
                     },
                     "workspace_check" => check_project(&state, &sid, &call.args).await,
@@ -514,7 +550,11 @@ mod tests {
         assert_eq!(other["status"], "created");
         assert_ne!(other["threadId"], result["threadId"]);
         let tid = &result["threadId"];
-        for mode in ["VectoFleet", "VectoDirector", "VectoSpark"] {
+        let legacy_dir =
+            configure(&state, &sid, &json!({"threadId":tid,"mode":"VectoDirector"})).await;
+        assert_eq!(legacy_dir["status"], "changed", "{legacy_dir}");
+        assert_eq!(legacy_dir["mode"], "VectoLead");
+        for mode in ["VectoFleet", "VectoLead", "VectoSpark"] {
             let r = configure(&state, &sid, &json!({"threadId":tid,"mode":mode})).await;
             assert_eq!(r["status"], "changed", "{r}");
             assert_eq!(r["started"], false);

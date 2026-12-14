@@ -139,6 +139,8 @@ export function applyThreadDefaults(): void {
   state.model = typeof m === "string" && m && (!liveIds.length || liveIds.includes(m) || !LEGACY_PLACEHOLDER_MODELS.has(m))
     ? m : liveIds[0] ?? "claude-sonnet-4-6";
   state.effort = typeof e === "string" ? e : "medium";
+  state.executorModel = "";
+  state.executorEffort = "";
   state.shield = s === "Guarded" || s === "Full Auto" || s === "Plan" ? s : "Balanced";
 }
 
@@ -201,6 +203,8 @@ export async function openThread(id: string | null): Promise<void> {
       state.shield = t.shieldMode ?? "Balanced";
       if (t.model) state.model = t.model;
       if (t.effort) state.effort = t.effort;
+      state.executorModel = t.executorModel ?? "";
+      state.executorEffort = t.executorEffort ?? "";
       persist();
       if (projectChanged) emit("project-reset");
       else if (worktreeChanged) emit("worktree-reset");
@@ -227,11 +231,12 @@ function mergeRun(local: ThreadRun | undefined, server: ThreadRun): ThreadRun {
   if (local.status !== "running" && server.status === "running") return local;
   if (local.status === "running" && server.status === "running") {
     const out = (local.outputText?.length ?? 0) > (server.outputText?.length ?? 0) ? local.outputText : server.outputText;
+    const thinking = (local.thinkingText?.length ?? 0) > (server.thinkingText?.length ?? 0) ? local.thinkingText : server.thinkingText;
     const tools = (local.toolEvents?.length ?? 0) > (server.toolEvents?.length ?? 0) ? local.toolEvents : server.toolEvents;
     const workers = latestWorkers(local).length > latestWorkers(server).length ? local.workerEvents : server.workerEvents;
-    return { ...server, outputText: out, toolEvents: tools, workerEvents: workers };
+    return { ...server, outputText: out, thinkingText: thinking, toolEvents: tools, workerEvents: workers };
   }
-  return server;
+  return local.thinkingText && !server.thinkingText ? { ...server, thinkingText: local.thinkingText } : server;
 }
 
 let messagesRequest = 0;
@@ -288,16 +293,57 @@ export async function newChat(clearProject = true): Promise<void> {
   }
 }
 
+function cleanThreadTitle(raw: string): string {
+  const guided = /^\[guided:[^|\]]+\|([^\]]+)\](?:\r?\n|$)/.exec(raw.trim());
+  const source = guided ? guided[1].trim() : raw.trim();
+  return source.slice(0, 60) || "New Chat";
+}
+
 export async function createThread(title: string): Promise<Thread | null> {
   try {
     const r = await post<{ thread: Thread }>("/api/threads", {
-      projectId: state.projectId ?? "", worktree: state.worktree || "main", title: title.slice(0, 60) || "New Chat",
+      projectId: state.projectId ?? "", worktree: state.worktree || "main", title: cleanThreadTitle(title),
       gear: state.gear, model: state.model, effort: state.effort, shieldMode: state.shield,
+      ...(state.executorModel ? { executorModel: state.executorModel, executorEffort: state.executorEffort || state.effort } : {}),
     });
     state.threads.unshift(r.thread);
     return r.thread;
   } catch (e) {
     toast(e instanceof ApiError && e.status === 0 ? "The engine is not running, so chats cannot start yet." : (e as Error).message, true);
+    return null;
+  }
+}
+
+export async function forkThread(
+  threadId: string,
+  opts?: { fromMessageId?: string; title?: string; newWorktree?: boolean }
+): Promise<Thread | null> {
+  if (!threadId?.trim()) {
+    toast("Open a conversation before forking.", true);
+    return null;
+  }
+  try {
+    const body: Record<string, unknown> = {};
+    if (opts?.fromMessageId) body.fromMessageId = opts.fromMessageId;
+    if (opts?.title?.trim()) body.title = opts.title.trim();
+    if (opts?.newWorktree) body.newWorktree = true;
+    const r = await post<{ thread: Thread; messages?: Message[] }>(`/api/threads/${encodeURIComponent(threadId)}/fork`, body);
+    if (!r?.thread?.id) throw new Error("The engine did not confirm the forked conversation.");
+    const existingIdx = state.threads.findIndex((t) => t.id === r.thread.id);
+    if (existingIdx >= 0) state.threads[existingIdx] = r.thread;
+    else state.threads.unshift(r.thread);
+    await openThread(r.thread.id);
+    if (state.threadId === r.thread.id && !state.messages.length && Array.isArray(r.messages) && r.messages.length) {
+      state.messages = r.messages;
+      emit("thread");
+    }
+    if (opts?.newWorktree && state.projectId) {
+      void loadWorktrees();
+    }
+    toast(opts?.newWorktree ? "Forked conversation in a new worktree." : "Forked conversation.");
+    return r.thread;
+  } catch (e) {
+    toast(e instanceof ApiError && e.status === 0 ? "The engine is not running, so chats cannot be forked yet." : (e as Error).message, true);
     return null;
   }
 }
@@ -402,6 +448,9 @@ function handleRunEvent(m: any): void {
     emit("thread", "composer");
   } else if (m.type === "run.plan_ready") {
     emit("plan-ready", "thread");
+  } else if (m.type === "run.thinking") {
+    r.thinkingText = (r.thinkingText ?? "") + (m.text ?? "");
+    emit("run-thinking");
   } else if (m.type === "run.delta") {
     r.outputText = (r.outputText ?? "") + (m.text ?? "");
     const el = document.querySelector<HTMLElement>(`[data-run-delta="${CSS.escape(r.id)}"]`);
@@ -427,8 +476,8 @@ function handleRunEvent(m: any): void {
   } else if (m.type === "run.worker") {
     r.workerEvents ??= [];
     const cur = [...r.workerEvents].reverse().find((w) => w.worker === m.worker);
-    if (cur) { cur.status = m.status; cur.summary = m.summary ?? cur.summary; cur.worktree = m.worktree ?? cur.worktree; cur.provider = m.provider ?? cur.provider; }
-    else r.workerEvents.push({ worker: m.worker, provider: m.provider, worktree: m.worktree, status: m.status, summary: m.summary });
+    if (cur) { cur.status = m.status; cur.summary = m.summary ?? cur.summary; cur.worktree = m.worktree ?? cur.worktree; cur.provider = m.provider ?? cur.provider; cur.model = m.model ?? cur.model; cur.effort = m.effort ?? cur.effort; }
+    else r.workerEvents.push({ worker: m.worker, provider: m.provider, model: m.model, effort: m.effort, worktree: m.worktree, status: m.status, summary: m.summary });
     emit("thread"); void loadWork();
   } else if (m.type === "run.completed") {
     r.status = "completed"; r.finalMessageId = m.messageId ?? r.finalMessageId; r.tokensEstimate = m.tokensEstimate; r.elapsedMs = m.elapsedMs;
@@ -510,6 +559,67 @@ function connectEvents(): void {
 }
 
 export function currentProjectName(): string { return activeProject()?.name ?? "No project"; }
+
+export async function patchProject(id: string, body: Record<string, unknown>): Promise<Project | null> {
+  try {
+    const r = await patch<{ project: Project }>(`/api/projects/${encodeURIComponent(id)}`, body);
+    if (!r.project || r.project.id !== id) {
+      toast("The engine did not confirm the project change.", true);
+      return null;
+    }
+    const i = state.projects.findIndex((p) => p.id === id);
+    if (i >= 0) state.projects[i] = r.project;
+    else state.projects.push(r.project);
+    emit("projects", "composer");
+    return r.project;
+  } catch (e) {
+    toast((e as Error).message, true);
+    return null;
+  }
+}
+
+export async function deleteProject(id: string): Promise<boolean> {
+  try {
+    const r = await del<{ ok?: boolean; id?: string }>(`/api/projects/${encodeURIComponent(id)}`);
+    if (r && r.ok === false) throw new Error("The engine did not confirm project removal.");
+    const wasActive = state.projectId === id;
+    state.projects = state.projects.filter((p) => p.id !== id);
+    if (wasActive) {
+      await newChat(true);
+    }
+    await Promise.all([loadProjects(), loadThreads()]);
+    return true;
+  } catch (e) {
+    toast((e as Error).message, true);
+    return false;
+  }
+}
+
+export async function revealProjectFolder(projectId: string, path?: string): Promise<boolean> {
+  try {
+    await post<{ ok: boolean; path?: string }>("/api/system/reveal-folder", {
+      projectId,
+      ...(path ? { path } : {}),
+    });
+    return true;
+  } catch (e) {
+    toast((e as Error).message || "Could not open this folder in File Explorer.", true);
+    return false;
+  }
+}
+
+export async function startProjectChat(projectId: string): Promise<void> {
+  if (!state.projects.some((p) => p.id === projectId)) {
+    toast("Project unavailable. Reload the project list or choose a different folder.", true);
+    return;
+  }
+  state.sb.collapsed[`p:${projectId}`] = false;
+  persist();
+  if (state.projectId !== projectId) {
+    await selectProject(projectId);
+  }
+  await newChat(false);
+}
 
 export async function loadWorktrees(): Promise<void> {
   if (!activeProject()) { state.worktrees = []; emit("composer", "files", "changes"); return; }

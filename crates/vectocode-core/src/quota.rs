@@ -334,7 +334,7 @@ fn read_codex_quota_observation(sessions_dir: &Path) -> Option<(ParsedPlanUsage,
     let mut files = Vec::new();
     collect_rollouts(sessions_dir, &mut files, 0);
     files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    for (_, path) in files.into_iter().take(6) {
+    for (_, path) in files.into_iter().take(12) {
         if let Ok(text) = std::fs::read_to_string(&path) {
             for line in text.lines().rev() {
                 if !line.contains("rate_limits") {
@@ -437,7 +437,7 @@ pub async fn fetch_quota_snapshot(db: &Db) -> QuotaSnapshot {
 
     let ((agy_plan, agy_claude_opt), codex_plan, claude_plan) = tokio::join!(
         poll_agy_quota(db),
-        poll_codex_quota(db),
+        poll_codex_quota(db, false),
         read_claude_quota(db)
     );
 
@@ -517,9 +517,89 @@ async fn poll_agy_quota(db: &Db) -> (PlanQuota, Option<PlanQuota>) {
     }
 }
 
-async fn poll_codex_quota(db: &Db) -> PlanQuota {
-    if let Some(cached) = load_cached_quota(db, "codex", 120_000) {
+/// Parses a Codex `app-server` JSON-RPC `account/rateLimits/read` response object.
+pub fn parse_codex_app_server_response(v: &Value) -> Option<ParsedPlanUsage> {
+    let result = v.get("result").unwrap_or(v);
+    for candidate in [
+        result.get("rateLimits"),
+        result.get("rate_limits"),
+        Some(result),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(parsed) = parse_codex_rate_limits(candidate) {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+async fn probe_codex_app_server() -> Option<ParsedPlanUsage> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    if std::env::var("VECTOCODE_TEST_ADAPTER").ok().as_deref() == Some("1")
+        || !which_bin("codex")
+    {
+        return None;
+    }
+    let mut cmd = crate::adapters::build_tokio_cli_command("codex")?;
+    no_window_tokio(&mut cmd);
+    strip_tokio_env(&mut cmd);
+    cmd.arg("app-server")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().ok()?;
+    let mut stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+
+    let probe = async {
+        let requests = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"vectocode","version":"0.1.0"}}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","method":"initialized"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read","params":{}}"#,
+            "\n"
+        );
+        stdin.write_all(requests.as_bytes()).await.ok()?;
+        stdin.flush().await.ok()?;
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+                continue;
+            };
+            if v.get("id").and_then(Value::as_i64) == Some(2) {
+                return parse_codex_app_server_response(&v);
+            }
+        }
+        None
+    };
+
+    let result = tokio::time::timeout(Duration::from_secs(5), probe)
+        .await
+        .ok()
+        .flatten();
+    let _ = child.kill().await;
+    result
+}
+
+async fn poll_codex_quota(db: &Db, bypass_cache: bool) -> PlanQuota {
+    if !bypass_cache
+        && let Some(cached) = load_cached_quota(db, "codex", 120_000)
+    {
         return cached;
+    }
+    if let Some(live) = probe_codex_app_server().await {
+        let plan = build_plan("codex", "Codex", live, "From live Codex plan check");
+        save_quota(db, &plan);
+        return plan;
     }
     let sessions_dir = codex_sessions_dir();
     let parsed = tokio::task::spawn_blocking(move || read_codex_quota_observation(&sessions_dir))
@@ -564,9 +644,12 @@ async fn read_claude_quota(db: &Db) -> PlanQuota {
     )
 }
 
-/// Refresh usage readings without sending a model prompt or consuming plan tokens.
+/// Refresh live usage readings across Antigravity, Codex (`app-server` with 12-rollout fallback),
+/// and Claude (`probe_claude_quota_once` for subscription accounts).
 pub async fn refresh_all_quotas(db: &Db) -> QuotaSnapshot {
-    if std::env::var("VECTOCODE_TEST_ADAPTER").ok().as_deref() == Some("1") {
+    if std::env::var("VECTOCODE_TEST_ADAPTER").ok().as_deref() == Some("1")
+        || crate::adapters::is_test_adapter_mode()
+    {
         return fetch_quota_snapshot(db).await;
     }
     let _ = db.with(|c| {
@@ -576,7 +659,70 @@ pub async fn refresh_all_quotas(db: &Db) -> QuotaSnapshot {
         )?;
         Ok(())
     });
-    fetch_quota_snapshot(db).await
+    let ((agy_plan, agy_claude_opt), codex_plan, claude_live) = tokio::join!(
+        poll_agy_quota(db),
+        poll_codex_quota(db, true),
+        probe_claude_quota_once(db, true),
+    );
+    let claude_plan = match claude_live {
+        Some(mut live) => {
+            attach_pace_note(db, &mut live);
+            live
+        }
+        None => read_claude_quota(db).await,
+    };
+    let mut plans = vec![claude_plan, agy_plan];
+    if let Some(agy_claude) = agy_claude_opt {
+        plans.push(agy_claude);
+    }
+    plans.push(codex_plan);
+    QuotaSnapshot::from_plans(db, plans)
+}
+
+/// Spawns one non-blocking startup warm probe for Claude and Codex whenever their cached
+/// readings are missing, so usage bars populate automatically without blocking startup.
+pub fn spawn_startup_quota_probe(
+    db: Db,
+    events_tx: tokio::sync::broadcast::Sender<Value>,
+) {
+    if std::env::var("VECTOCODE_TEST_ADAPTER").ok().as_deref() == Some("1")
+        || crate::adapters::is_test_adapter_mode()
+    {
+        return;
+    }
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    handle.spawn(async move {
+        let missing_claude = load_cached_quota(&db, "claude", 3_600_000).is_none();
+        let missing_codex = load_cached_quota(&db, "codex", 120_000).is_none();
+        if !missing_claude && !missing_codex {
+            return;
+        }
+        let mut updated = false;
+        let (claude_res, codex_res) = tokio::join!(
+            async {
+                if missing_claude {
+                    probe_claude_quota_once(&db, false).await.is_some()
+                } else {
+                    false
+                }
+            },
+            async {
+                if missing_codex {
+                    poll_codex_quota(&db, false).await.status == "ok"
+                } else {
+                    false
+                }
+            }
+        );
+        if claude_res || codex_res {
+            updated = true;
+        }
+        if updated {
+            let _ = events_tx.send(serde_json::json!({ "type": "quota.updated" }));
+        }
+    });
 }
 
 static CLAUDE_PROBE_RUNNING: std::sync::atomic::AtomicBool =
@@ -1084,6 +1230,21 @@ mod tests {
         let codex = parse_codex_rate_limits(&codex_sample).unwrap();
         assert_eq!(codex.five_hour_used_pct, Some(41.0));
         assert_eq!(codex.weekly_used_pct, Some(12.5));
+
+        let codex_rpc = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+                "rateLimits": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 27.5, "windowDurationMins": 300, "resetsAt": 1795500000 },
+                    "secondary": { "usedPercent": 9.0, "windowDurationMins": 10080, "resetsAt": 1795900000 }
+                }
+            }
+        });
+        let codex_live = parse_codex_app_server_response(&codex_rpc).unwrap();
+        assert_eq!(codex_live.five_hour_used_pct, Some(27.5));
+        assert_eq!(codex_live.weekly_used_pct, Some(9.0));
 
         let claude_sample = json!({
             "unifiedWindows": {

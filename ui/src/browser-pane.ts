@@ -2,7 +2,8 @@ import "./browser-pane.css";
 import { confirmBox } from "./overlays";
 import { esc, icon, $ } from "./dom";
 import { state, emit, on, persist, toast } from "./state";
-import { get, post, q, tryGet, ApiError, wsUrl } from "./api";
+import { get, post, del, q, tryGet, ApiError, wsUrl } from "./api";
+import { openExternalUrl } from "./native";
 import { acts } from "./actions";
 import type { LiveBrowserStatus, PasswordSummary } from "./types";
 
@@ -15,9 +16,21 @@ interface BrowserState {
   title: string;
   width: number;
   height: number;
+  dpr: number;
   loading: boolean;
   statusChecked: boolean;
   note: string;
+}
+
+function currentDpr(): number {
+  const raw = Number(window.devicePixelRatio || 1);
+  const clamped = Math.min(2, Math.max(1, Number.isFinite(raw) ? raw : 1));
+  return Math.round(clamped * 100) / 100;
+}
+
+function formatDpr(value: number): string {
+  const rounded = Math.round(Math.min(2, Math.max(1, value || 1)) * 100) / 100;
+  return `${Number.isInteger(rounded) ? rounded : Number(rounded.toFixed(2))}×`;
 }
 
 interface PcWindow {
@@ -34,6 +47,109 @@ interface PcInspectState {
   height: number;
   pngBase64: string;
   windows: PcWindow[];
+}
+
+export interface ManagedPreviewServer {
+  id: string;
+  projectId?: string;
+  worktree?: string;
+  command?: string;
+  url: string;
+  port?: number | null;
+  pid?: number | null;
+  status?: string;
+  startedAt?: string;
+  logsTail?: string;
+}
+
+let previewServers: ManagedPreviewServer[] = [];
+let previewServersProject: string | null | undefined = undefined;
+let previewServersReq = 0;
+const stoppingPreviews = new Set<string>();
+
+function normalizePreviewServer(raw: any): ManagedPreviewServer | null {
+  if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !raw.id) return null;
+  const port = typeof raw.port === "number" ? raw.port : null;
+  const url = typeof raw.url === "string" && raw.url.trim()
+    ? raw.url.trim()
+    : port ? `http://127.0.0.1:${port}` : "";
+  if (!url) return null;
+  return {
+    id: raw.id,
+    projectId: raw.projectId ?? raw.project_id ?? undefined,
+    worktree: raw.worktree ?? undefined,
+    command: raw.command ?? undefined,
+    url,
+    port,
+    pid: typeof raw.pid === "number" ? raw.pid : null,
+    status: typeof raw.status === "string" ? raw.status : "running",
+    startedAt: raw.startedAt ?? raw.started_at ?? undefined,
+    logsTail: raw.logsTail ?? raw.logs_tail ?? undefined,
+  };
+}
+
+function previewDisplayHost(s: ManagedPreviewServer): string {
+  const clean = s.url.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  return clean || (s.port ? `localhost:${s.port}` : s.id);
+}
+
+export function runningPreviewsHtml(): string {
+  if (!previewServers.length) return "";
+  return `<div class="vc-previews-strip" data-testid="running-previews" role="region" aria-label="Running previews" style="border-bottom:1px solid var(--line);padding:8px 12px;display:flex;flex-direction:column;gap:6px;background:var(--panel)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:520;color:var(--text-2)">
+      <span>Running previews</span>
+      <span class="mono" style="color:var(--text-3);font-size:12px">${previewServers.length}</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:4px">${previewServers.map((s) => {
+      const busy = stoppingPreviews.has(s.id);
+      const isStarting = s.status === "starting";
+      const label = previewDisplayHost(s);
+      const tip = [s.url, s.command, s.worktree && s.worktree !== "main" ? `worktree: ${s.worktree}` : "", isStarting ? "Starting…" : ""].filter(Boolean).join(" · ");
+      return `<div data-preview-server="${esc(s.id)}" data-status="${esc(s.status ?? "running")}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;min-width:0">
+        <span style="display:inline-flex;align-items:center;gap:7px;min-width:0;flex:1 1 auto" title="${esc(tip)}">
+          <span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;background:${isStarting ? "var(--amber)" : "var(--green)"};flex:none"></span>
+          <span class="mono ell" style="font-size:12px;color:var(--text)">${esc(label)}</span>
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:4px;flex:none">
+          <button type="button" class="btn-ghost btn-sm" data-act="preview-srv-open" data-url="${esc(s.url)}" style="font-size:12px;min-height:24px;padding:2px 8px">Open</button>
+          <button type="button" class="btn-ghost btn-sm" data-act="preview-srv-external" data-url="${esc(s.url)}" title="Open in default browser" aria-label="Open ${esc(label)} externally" style="font-size:12px;min-height:24px;padding:2px 7px">External</button>
+          <button type="button" class="btn-ghost btn-sm btn-danger" data-act="preview-srv-stop" data-id="${esc(s.id)}" ${busy ? "disabled" : ""} aria-label="Stop ${esc(label)}" title="Stop preview server" style="font-size:12px;min-height:24px;padding:2px 7px">Stop</button>
+        </span>
+      </div>`;
+    }).join("")}</div>
+  </div>`;
+}
+
+function paintRunningPreviewsHosts(): void {
+  const html = runningPreviewsHtml();
+  document.querySelectorAll<HTMLElement>('[data-testid="running-previews-host"]').forEach((host) => {
+    host.innerHTML = html;
+    host.hidden = !html;
+  });
+}
+
+export async function refreshPreviewServers(force = false): Promise<void> {
+  if (state.demo) {
+    if (previewServers.length) {
+      previewServers = [];
+      paintRunningPreviewsHosts();
+    }
+    return;
+  }
+  const pid = state.projectId ?? null;
+  if (!force && previewServersProject === pid) return;
+  const req = ++previewServersReq;
+  const res = await tryGet<{ servers?: unknown[]; items?: unknown[] } | unknown[] | null>(
+    `/api/preview-servers${q({ project_id: pid ?? undefined })}`,
+    null,
+  );
+  if (req !== previewServersReq) return;
+  previewServersProject = pid;
+  const rawList = Array.isArray(res) ? res : (res?.servers ?? res?.items ?? []);
+  previewServers = rawList
+    .map(normalizePreviewServer)
+    .filter((s): s is ManagedPreviewServer => !!s && s.status !== "stopped" && s.status !== "exited" && s.status !== "failed");
+  paintRunningPreviewsHosts();
 }
 
 const QUICK_URLS: { label: string; url: string }[] = [
@@ -60,6 +176,7 @@ const brw: BrowserState = {
   title: "",
   width: 1280,
   height: 800,
+  dpr: currentDpr(),
   loading: false,
   statusChecked: false,
   note: "",
@@ -138,6 +255,9 @@ let addressDraft: string | null = null;
 let matchesRequest = 0;
 let browserRequest = 0, inspectionRequest = 0;
 let lastSentSize = "";
+let lastResyncKey = "";
+let lastDrawnDpr = currentDpr();
+let canvasDeviceSize: { w: number; h: number } | null = null;
 let moveAt = 0;
 let lastFrameImg: HTMLImageElement | null = null;
 let pendingFrameSrc: string | null = null;
@@ -151,6 +271,8 @@ function clearStream(): void {
   const download = $<HTMLButtonElement>('[data-act="brw-save-frame"]');
   if (download) download.disabled = true;
   lastSentSize = "";
+  lastResyncKey = "";
+  canvasDeviceSize = null;
   const canvas = document.getElementById("brw-canvas") as HTMLCanvasElement | null;
   if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
   matches = []; lastMatchedUrl = ""; fillMenuOpen = false;
@@ -167,46 +289,103 @@ function sendWs(payload: Record<string, unknown>): boolean {
   }
 }
 
+function stageBackingPixels(canvas: HTMLCanvasElement, dpr: number): { cw: number; ch: number; pw: number; ph: number } {
+  const rect = canvas.getBoundingClientRect();
+  const cw = rect.width > 0 ? rect.width : canvas.clientWidth;
+  const ch = rect.height > 0 ? rect.height : canvas.clientHeight;
+  const minW = Math.max(1, Math.round(cw * dpr));
+  const minH = Math.max(1, Math.round(ch * dpr));
+  const dpW = canvasDeviceSize && canvasDeviceSize.w > 0 ? canvasDeviceSize.w : 0;
+  const dpH = canvasDeviceSize && canvasDeviceSize.h > 0 ? canvasDeviceSize.h : 0;
+  const pw = dpW > 0 && Math.abs(dpW - minW) <= 2 ? dpW : minW;
+  const ph = dpH > 0 && Math.abs(dpH - minH) <= 2 ? dpH : minH;
+  return { cw, ch, pw, ph };
+}
+
 function drawFrameToCanvas(): void {
   const canvas = document.getElementById("brw-canvas") as HTMLCanvasElement | null;
   const img = lastFrameImg;
   if (!canvas || !img || !img.naturalWidth || !img.naturalHeight) return;
   const download = $<HTMLButtonElement>('[data-act="brw-save-frame"]:disabled');
   if (download && brw.running) download.disabled = false;
-  const cw = canvas.clientWidth;
-  const ch = canvas.clientHeight;
+
+  const dpr = currentDpr();
+  const { cw, ch, pw, ph } = stageBackingPixels(canvas, dpr);
   if (cw <= 0 || ch <= 0) return;
 
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const pw = Math.max(1, Math.round(cw * dpr));
-  const ph = Math.max(1, Math.round(ch * dpr));
-  if (canvas.width !== pw || canvas.height !== ph) {
-    canvas.width = pw;
-    canvas.height = ph;
+  if (brw.running && dpr !== lastDrawnDpr) {
+    lastDrawnDpr = dpr;
+    syncDprReadout();
+    notifyBrowserResize(true);
+  }
+
+  const nearNative = Math.abs(img.naturalWidth - pw) <= 2 && Math.abs(img.naturalHeight - ph) <= 2;
+  const bw = nearNative ? img.naturalWidth : pw;
+  const bh = nearNative ? img.naturalHeight : ph;
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
   }
 
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.save();
-  ctx.fillStyle = "#0b0c0e";
-  ctx.fillRect(0, 0, pw, ph);
+  const stageBg = getComputedStyle(canvas.parentElement ?? canvas).backgroundColor;
+  ctx.fillStyle = stageBg && stageBg !== "rgba(0, 0, 0, 0)" ? stageBg : "#0b0c0e";
+  ctx.fillRect(0, 0, bw, bh);
 
-  const scale = Math.min(pw / img.naturalWidth, ph / img.naturalHeight);
-  const dw = img.naturalWidth * scale;
-  const dh = img.naturalHeight * scale;
-  const dx = (pw - dw) / 2;
-  const dy = (ph - dh) / 2;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, dx, dy, dw, dh);
+  let dx = 0;
+  let dy = 0;
+  let dw = bw;
+  let dh = bh;
+  if (nearNative) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, 0, 0, bw, bh);
+  } else {
+    const scale = Math.min(bw / img.naturalWidth, bh / img.naturalHeight);
+    dw = Math.round(img.naturalWidth * scale);
+    dh = Math.round(img.naturalHeight * scale);
+    dx = Math.round((bw - dw) / 2);
+    dy = Math.round((bh - dh) / 2);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, dx, dy, dw, dh);
+  }
   ctx.restore();
 
+  const scaleX = cw / bw;
+  const scaleY = ch / bh;
   viewRect = {
-    left: dx / dpr,
-    top: dy / dpr,
-    width: dw / dpr,
-    height: dh / dpr,
+    left: dx * scaleX,
+    top: dy * scaleY,
+    width: dw * scaleX,
+    height: dh * scaleY,
   };
+}
+
+function maybeResyncStaleFrame(img: HTMLImageElement): void {
+  if (!brw.running) return;
+  const canvas = document.getElementById("brw-canvas") as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const dpr = currentDpr();
+  const { cw, ch } = stageBackingPixels(canvas, dpr);
+  if (cw < 100 || ch < 100) return;
+  const targetCssW = Math.max(320, Math.min(2560, Math.round(cw)));
+  const targetCssH = Math.max(240, Math.min(1600, Math.round(ch)));
+  const expectedPw = Math.round(targetCssW * dpr);
+  const expectedPh = Math.round(targetCssH * dpr);
+  const tolW = Math.max(12, Math.round(expectedPw * 0.04));
+  const tolH = Math.max(12, Math.round(expectedPh * 0.04));
+  const mismatched = Math.abs(img.naturalWidth - expectedPw) > tolW || Math.abs(img.naturalHeight - expectedPh) > tolH;
+  const targetKey = `${targetCssW}x${targetCssH}@${dpr}`;
+  if (!mismatched) {
+    lastResyncKey = "";
+    return;
+  }
+  if (lastResyncKey === targetKey) return;
+  lastResyncKey = targetKey;
+  lastSentSize = "";
+  notifyBrowserResize(true);
 }
 
 function loadNextFrame(): void {
@@ -221,6 +400,7 @@ function loadNextFrame(): void {
     if (socket && socket === bws && brw.running) {
       lastFrameImg = img;
       drawFrameToCanvas();
+      maybeResyncStaleFrame(img);
     }
     if (pendingFrameSrc) loadNextFrame();
   };
@@ -231,10 +411,28 @@ function loadNextFrame(): void {
   img.src = src;
 }
 
-function queueFrame(rawData: string): void {
+function resolveFrameMime(rawData: string, mime?: string, format?: string): string {
+  if (typeof mime === "string" && mime.startsWith("image/")) return mime;
+  const fmt = (format || "").toLowerCase();
+  if (fmt === "png" || rawData.startsWith("iVBOR")) return "image/png";
+  if (fmt === "webp" || rawData.startsWith("UklGR")) return "image/webp";
+  return "image/jpeg";
+}
+
+function queueFrame(rawData: string, mime?: string, format?: string): void {
   if (!rawData) return;
-  pendingFrameSrc = rawData.startsWith("data:") ? rawData : `data:image/jpeg;base64,${rawData}`;
+  pendingFrameSrc = rawData.startsWith("data:")
+    ? rawData
+    : `data:${resolveFrameMime(rawData, mime, format)};base64,${rawData}`;
   loadNextFrame();
+}
+
+function syncDprReadout(): void {
+  const el = document.querySelector<HTMLElement>('[data-testid="brw-dpi"]');
+  if (!el) return;
+  const label = formatDpr(brw.running ? brw.dpr : currentDpr());
+  el.textContent = label;
+  el.title = `Native display scale ${label}`;
 }
 
 function applyStatus(st: Partial<LiveBrowserStatus> & Record<string, any>): void {
@@ -250,6 +448,7 @@ function applyStatus(st: Partial<LiveBrowserStatus> & Record<string, any>): void
   if (typeof st.title === "string") brw.title = st.title;
   if (typeof st.width === "number" && st.width > 0) brw.width = st.width;
   if (typeof st.height === "number" && st.height > 0) brw.height = st.height;
+  if (typeof st.dpr === "number" && st.dpr >= 1) brw.dpr = Math.min(2, st.dpr);
   if (typeof st.note === "string") brw.note = st.note;
   brw.statusChecked = true;
 
@@ -289,7 +488,7 @@ function syncToolbarStates(): void {
   }
   const detection = pane.querySelector<HTMLElement>(".brw-detection");
   if (detection) detection.textContent = availability();
-
+  syncDprReadout();
 }
 
 function refreshPaneIfVisible(): void {
@@ -311,7 +510,9 @@ function connectBrowserWs(): void {
   const socket = bws;
   bws.onopen = () => {
     if (socket !== bws) return;
-    notifyBrowserResize();
+    lastSentSize = "";
+    lastResyncKey = "";
+    notifyBrowserResize(true);
   };
   bws.onmessage = (ev) => {
     if (socket !== bws) return;
@@ -322,6 +523,10 @@ function connectBrowserWs(): void {
     } else if (m.type === "frame") {
       if (typeof m.width === "number" && m.width > 0) brw.width = m.width;
       if (typeof m.height === "number" && m.height > 0) brw.height = m.height;
+      if (typeof m.dpr === "number" && m.dpr >= 1) {
+        const nextDpr = Math.min(2, m.dpr);
+        if (nextDpr !== brw.dpr) { brw.dpr = nextDpr; syncDprReadout(); }
+      }
       if (typeof m.url === "string" && m.url && m.url !== brw.url) {
         brw.url = m.url;
         syncUrlInput();
@@ -332,7 +537,7 @@ function connectBrowserWs(): void {
         brw.running = true;
         refreshPaneIfVisible();
       }
-      queueFrame(String(m.data ?? ""));
+      queueFrame(String(m.data ?? ""), typeof m.mime === "string" ? m.mime : undefined, typeof m.format === "string" ? m.format : undefined);
     }
   };
   bws.onclose = () => {
@@ -561,27 +766,57 @@ function bindCanvasEvents(canvas: HTMLCanvasElement): void {
 
 function observeCanvasWrap(wrap: HTMLElement): void {
   ro?.disconnect();
-  ro = new ResizeObserver(() => {
+  ro = new ResizeObserver((entries) => {
+    const entry = entries[0];
+    const dp = entry?.devicePixelContentBoxSize?.[0];
+    if (dp && dp.inlineSize > 0 && dp.blockSize > 0) {
+      canvasDeviceSize = { w: Math.round(dp.inlineSize), h: Math.round(dp.blockSize) };
+    } else {
+      canvasDeviceSize = null;
+    }
     drawFrameToCanvas();
     notifyBrowserResize();
   });
-  ro.observe(wrap);
+  try {
+    ro.observe(wrap, { box: "device-pixel-content-box" });
+  } catch {
+    ro.observe(wrap);
+  }
 }
 
-export function notifyBrowserResize(): void {
+export function notifyBrowserResize(force = false): void {
   if (!brw.running) return;
   const wrap = document.getElementById("brw-canvas-wrap");
   if (!wrap) return;
-  const w = Math.max(320, Math.min(2560, Math.round(wrap.clientWidth)));
-  const h = Math.max(240, Math.min(1600, Math.round(wrap.clientHeight)));
-  if (w < 100 || h < 100) return;
-  const key = `${w}x${h}`;
-  if (key === lastSentSize) return;
+  const rect = wrap.getBoundingClientRect();
+  const rawW = rect.width > 0 ? rect.width : wrap.clientWidth;
+  const rawH = rect.height > 0 ? rect.height : wrap.clientHeight;
+  const w = Math.max(320, Math.min(2560, Math.round(rawW)));
+  const h = Math.max(240, Math.min(1600, Math.round(rawH)));
+  if (rawW < 100 || rawH < 100) return;
+  const dpr = currentDpr();
+  lastDrawnDpr = dpr;
+  const key = `${w}x${h}@${dpr}`;
+  if (!force && key === lastSentSize) return;
   clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(() => {
-    lastSentSize = key;
-    sendWs({ type: "resize", width: w, height: h });
-  }, 180);
+    if (!brw.running) return;
+    if (sendWs({ type: "resize", width: w, height: h, dpr })) {
+      lastSentSize = key;
+    }
+  }, force ? 40 : 100);
+}
+
+function measureStageCssSize(): { width: number; height: number } {
+  const wrap = document.getElementById("brw-canvas-wrap");
+  if (!wrap) return { width: brw.width || 1280, height: brw.height || 800 };
+  const rect = wrap.getBoundingClientRect();
+  const rawW = rect.width > 0 ? rect.width : wrap.clientWidth;
+  const rawH = rect.height > 0 ? rect.height : wrap.clientHeight;
+  return {
+    width: rawW >= 100 ? Math.max(320, Math.min(2560, Math.round(rawW))) : brw.width || 1280,
+    height: rawH >= 100 ? Math.max(240, Math.min(1600, Math.round(rawH))) : brw.height || 800,
+  };
 }
 
 async function startBrowser(targetUrl?: string, visibleOverride?: boolean): Promise<void> {
@@ -590,9 +825,10 @@ async function startBrowser(targetUrl?: string, visibleOverride?: boolean): Prom
   const raw = (targetUrl ?? ($<HTMLInputElement>("#brw-url")?.value.trim() || brw.url || "https://example.com")).trim();
   const url = normalizeBrowserUrl(raw) || "https://example.com";
   addressDraft = url;
-  const wrap = document.getElementById("brw-canvas-wrap");
-  const width = wrap && wrap.clientWidth >= 320 ? Math.min(2560, Math.round(wrap.clientWidth)) : brw.width || 1280;
-  const height = wrap && wrap.clientHeight >= 240 ? Math.min(1600, Math.round(wrap.clientHeight)) : brw.height || 800;
+  const { width, height } = measureStageCssSize();
+  const dpr = currentDpr();
+  lastDrawnDpr = dpr;
+  brw.dpr = dpr;
   brw.loading = true;
   refreshPaneIfVisible();
   try {
@@ -600,11 +836,14 @@ async function startBrowser(targetUrl?: string, visibleOverride?: boolean): Prom
       url,
       width,
       height,
+      dpr,
       visible: visibleOverride ?? brw.visible,
     });
     if (request !== browserRequest) return;
     if (addressDraft === url) addressDraft = null;
     lastSentSize = "";
+    lastResyncKey = "";
+    canvasDeviceSize = null;
     applyStatus(st);
     connectBrowserWs();
     void refreshVaultMatches(st.url || url);
@@ -642,8 +881,11 @@ async function navigateBrowser(rawUrl: string): Promise<void> {
     return;
   }
   const request = ++browserRequest;
+  const { width, height } = measureStageCssSize();
+  const dpr = currentDpr();
+  lastResyncKey = "";
   try {
-    const st = await post<LiveBrowserStatus & Record<string, any>>("/api/browser/live/navigate", { url });
+    const st = await post<LiveBrowserStatus & Record<string, any>>("/api/browser/live/navigate", { url, width, height, dpr });
     if (request !== browserRequest) return;
     if (addressDraft === url) addressDraft = null;
     applyStatus(st);
@@ -679,7 +921,9 @@ export function openPcScreenInspect(): void {
 
 function availability() {
   if (!brw.statusChecked) return "Checking browser availability…";
-  return brw.chromiumAvailable ? "Ready on this computer" : "Install Chrome or Edge to use the browser.";
+  return brw.chromiumAvailable
+    ? `Ready on this computer · ${formatDpr(currentDpr())} HiDPI`
+    : "Install Chrome or Edge to use the browser.";
 }
 
 export function paneBrowser(b: HTMLElement): void {
@@ -688,17 +932,24 @@ export function paneBrowser(b: HTMLElement): void {
   } else if (!brw.loading && brw.running && (!bws || bws.readyState !== WebSocket.OPEN)) {
     connectBrowserWs();
   }
+  void refreshPreviewServers();
+  const dprLabel = formatDpr(brw.running ? brw.dpr : currentDpr());
+  const previewsHtml = runningPreviewsHtml();
   b.innerHTML = `<div class="brw-wrap" data-testid="browser-pane">
     ${tabStrip()}
     <div class="brw-bar" role="group" aria-label="Browser controls">
-      <button class="wb-btn" data-act="brw-back" aria-label="Back" title="Back" ${brw.running ? "" : "disabled"}>${icon("back",16)}</button>
-      <button class="wb-btn" data-act="brw-forward" aria-label="Forward" title="Forward" ${brw.running ? "" : "disabled"}>${icon("forward",16)}</button>
-      <button class="wb-btn" data-act="brw-reload" aria-label="Reload" title="Reload" ${brw.running ? "" : "disabled"}>${icon("refresh",15)}</button>
+      <div class="brw-nav-group">
+        <button class="wb-btn" data-act="brw-back" aria-label="Back" title="Back" ${brw.running ? "" : "disabled"}>${icon("back",16)}</button>
+        <button class="wb-btn" data-act="brw-forward" aria-label="Forward" title="Forward" ${brw.running ? "" : "disabled"}>${icon("forward",16)}</button>
+        <button class="wb-btn" data-act="brw-reload" aria-label="Reload" title="Reload" ${brw.running ? "" : "disabled"}>${icon("refresh",15)}</button>
+      </div>
       <div class="brw-address">${icon("globe",15)}
         <input id="brw-url" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(addressDraft ?? (brw.url==="about:blank" ? "" : brw.url))}" placeholder="Enter a web address" aria-label="Website address">
-        <button class="wb-btn" data-act="brw-go" aria-label="Go to address" title="Go to address (Enter)">${icon("forward",16)}</button>
+        <span class="brw-dpi mono" data-testid="brw-dpi" title="Native display scale ${esc(dprLabel)}">${esc(dprLabel)}</span>
+        <button class="wb-btn brw-go-btn" data-act="brw-go" aria-label="Go to address" title="Go to address (Enter)">${icon("arrowr",15)}</button>
       </div>
       <span id="brw-fill-host">${fillControlHtml()}</span>
+      <button class="wb-btn brw-snap-btn ${pc.open ? "on" : ""}" data-act="brw-snapshot" aria-pressed="${pc.open}" title="${pc.open ? "Close screen snapshot" : "Take screen snapshot"}" aria-label="${pc.open ? "Close screen snapshot" : "Take screen snapshot"}">${icon("monitor",15)}</button>
       ${brw.running ? `<button class="wb-btn" data-act="brw-stop" title="Stop browser" aria-label="Stop browser" ${brw.loading ? "disabled" : ""}>${icon("stop",15)}</button>` : ""}
       <details class="brw-options">
         <summary class="wb-btn" title="Browser options" aria-label="Browser options">${icon("more",17)}</summary>
@@ -716,13 +967,14 @@ export function paneBrowser(b: HTMLElement): void {
         </div>
       </details>
     </div>
+    <div data-testid="running-previews-host"${previewsHtml ? "" : " hidden"}>${previewsHtml}</div>
     <div id="brw-pc-host">${pcDrawerHtml()}</div>
     <div class="brw-stage" id="brw-canvas-wrap">
       <canvas id="brw-canvas" class="brw-canvas" tabindex="${brw.running ? 0 : -1}" aria-label="Live built-in browser view" style="${brw.running ? "width:100%;height:100%" : "position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none"}"></canvas>
       <div class="brw-idle ${brw.running ? "hidden" : ""}" data-testid="browser-idle">
-        <div class="brw-globe">${icon("globe", 27)}</div>
-        <strong>Browse with VectoCode</strong>
-        <p>Enter an address above or choose a shortcut to open a page.</p>
+        <div class="brw-globe">${icon("globe", 26)}</div>
+        <strong>Built-in Browser</strong>
+        <p>Open any website or local app at native display sharpness.</p>
         <div class="btn-row" style="justify-content:center">
           <button class="btn-cta" data-testid="brw-start-btn" data-act="brw-start" ${brw.loading ? "disabled" : ""}>${brw.loading ? "Starting..." : "Start browser"}</button>
         </div>
@@ -751,9 +1003,12 @@ export function paneBrowser(b: HTMLElement): void {
 }
 
 export function initBrowserPane(): void {
-  on("project-reset", forgetInspection);
-  on("worktree-reset", forgetInspection);
-  on("rp", () => { if (!state.rpOpen || state.rpTab !== "browser" || state.transcriptViewer) forgetInspection(); });
+  on("project-reset", () => { forgetInspection(); previewServersProject = undefined; void refreshPreviewServers(true); });
+  on("worktree-reset", () => { forgetInspection(); void refreshPreviewServers(true); });
+  on("rp", () => {
+    if (!state.rpOpen || state.rpTab !== "browser" || state.transcriptViewer) forgetInspection();
+    if (state.rpOpen && (state.rpTab === "browser" || state.rpTab === "outputs")) void refreshPreviewServers(true);
+  });
   on("nav", () => { if (state.view !== "chat" || state.rpTab !== "browser") forgetInspection(); });
   document.addEventListener("input", (e) => {
     const t = e.target as HTMLInputElement;
@@ -801,10 +1056,13 @@ export function initBrowserPane(): void {
     catch { toast("Select the page address and use Copy.", true); }
   };
   acts["brw-save-frame"] = () => {
-    if (!brw.running || !lastFrameImg?.src.startsWith("data:image/jpeg;base64,")) return;
+    const src = lastFrameImg?.src ?? "";
+    const match = /^data:image\/(png|jpeg|webp);base64,/i.exec(src);
+    if (!brw.running || !match) return;
+    const ext = match[1].toLowerCase() === "jpeg" ? "jpg" : match[1].toLowerCase();
     const link = document.createElement("a");
-    link.download = "VectoCode-page.jpg";
-    link.href = lastFrameImg.src;
+    link.download = `VectoCode-page.${ext}`;
+    link.href = src;
     link.click();
   };
   acts["brw-quick"] = (b) => {
@@ -865,27 +1123,58 @@ export function initBrowserPane(): void {
       toast((e as Error).message, true);
     }
   };
-  acts["brw-inspect-pc"] = () => {
+  const togglePcInspect = () => {
     pc.open = !pc.open;
     if (!pc.open) forgetInspection();
-    const btn = document.querySelector<HTMLElement>('[data-testid="brw-inspect-pc"]');
-    if (btn) {
-      btn.classList.toggle("on", pc.open);
-      btn.setAttribute("aria-pressed", String(pc.open));
+    for (const sel of ['[data-testid="brw-inspect-pc"]', '[data-act="brw-snapshot"]']) {
+      const btn = document.querySelector<HTMLElement>(sel);
+      if (btn) {
+        btn.classList.toggle("on", pc.open);
+        btn.setAttribute("aria-pressed", String(pc.open));
+      }
     }
     updatePcDrawer();
     requestAnimationFrame(() => notifyBrowserResize());
     if (pc.open) void fetchPcInspection();
   };
+  acts["brw-inspect-pc"] = togglePcInspect;
+  acts["brw-snapshot"] = togglePcInspect;
   acts["brw-inspect-refresh"] = () => void fetchPcInspection();
   acts["brw-inspect-close"] = () => {
     forgetInspection();
-    const btn = document.querySelector<HTMLElement>('[data-testid="brw-inspect-pc"]');
-    if (btn) {
-      btn.classList.remove("on");
-      btn.setAttribute("aria-pressed", "false");
+    for (const sel of ['[data-testid="brw-inspect-pc"]', '[data-act="brw-snapshot"]']) {
+      const btn = document.querySelector<HTMLElement>(sel);
+      if (btn) {
+        btn.classList.remove("on");
+        btn.setAttribute("aria-pressed", "false");
+      }
     }
     updatePcDrawer();
     requestAnimationFrame(() => notifyBrowserResize());
+  };
+  acts["preview-srv-open"] = (b) => {
+    const url = b.dataset.url;
+    if (url) void openInBrowserTab(url);
+  };
+  acts["preview-srv-external"] = (b) => {
+    const url = b.dataset.url;
+    if (url) void openExternalUrl(url);
+  };
+  acts["preview-srv-stop"] = async (b) => {
+    const id = b.dataset.id;
+    if (!id || stoppingPreviews.has(id)) return;
+    stoppingPreviews.add(id);
+    paintRunningPreviewsHosts();
+    try {
+      await del(`/api/preview-servers/${encodeURIComponent(id)}`);
+      previewServers = previewServers.filter((s) => s.id !== id);
+      toast("Preview server stopped.");
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      stoppingPreviews.delete(id);
+      paintRunningPreviewsHosts();
+      await refreshPreviewServers(true);
+    }
   };
 }

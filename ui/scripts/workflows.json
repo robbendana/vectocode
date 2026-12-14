@@ -15,14 +15,15 @@
       "center.ts on thread",
       "main.ts on nav",
       "main.ts on rp",
+      "sidebar.ts document scroll",
       "sidebar.ts on t"
     ],
     "requests": [
       "data.ts GET /api/health",
       "data.ts GET /api/projects",
       "data.ts GET /api/threads",
-      "voice.ts GET /api/projects",
-      "voice.ts GET /api/threads"
+      "voice/plan-ui.ts GET /api/projects",
+      "voice/plan-ui.ts GET /api/threads"
     ],
     "endpoints": [
       "GET /api/health -> lib.rs:health_handler",
@@ -35,37 +36,59 @@
     "check": "Test cancellation, a manual path, unavailable native picker, an existing folder without Git, a stale path and two folders with the same final name.",
     "actions": [
       "add-project",
+      "open-proj-add",
+      "open-ssh-host",
+      "pick-env",
+      "proj-add-new",
+      "proj-add-ssh",
       "quick-pick-folder"
     ],
     "controls": [
       "center.ts quick-pick-folder",
       "composer.ts add-project",
+      "composer.ts open-ssh-host",
+      "composer.ts open-ssh-host",
+      "composer.ts pick-env",
       "panels.ts add-project",
-      "sidebar.ts add-project"
+      "sidebar.ts open-proj-add",
+      "sidebar.ts proj-add-new",
+      "sidebar.ts proj-add-ssh"
     ],
     "events": [
       "main.ts document click",
       "main.ts document contextmenu",
       "overlays.ts $(\"#ap-tabs\", bg)! click",
-      "overlays.ts $(\"[data-browse]\", bg) click",
       "overlays.ts $(\"[data-ok]\", bg)! click",
-      "overlays.ts b click"
+      "overlays.ts b click",
+      "overlays.ts browseBtn click",
+      "overlays.ts form submit",
+      "overlays.ts listEl click",
+      "overlays.ts name keydown",
+      "overlays.ts path keydown"
     ],
     "fields": [
       "overlays.ts button data-ap=\"github\"",
       "overlays.ts button data-ap=\"local\"",
       "overlays.ts button data-ok",
+      "overlays.ts button data-ssh-connect",
+      "overlays.ts button data-ssh-pick=\"${esc(h.alias)}\"",
+      "overlays.ts button data-ssh-pick=\"${esc(rec)}\"",
       "overlays.ts button data-testid=\"browse-folder\"",
       "overlays.ts button data-x",
       "overlays.ts button data-x",
+      "overlays.ts form id=\"ssh-form\"",
       "overlays.ts input id=\"pj-name\"",
-      "overlays.ts input id=\"pj-path\""
+      "overlays.ts input id=\"pj-path\"",
+      "overlays.ts input id=\"ssh-host-in\""
     ],
     "requests": [
+      "composer.ts GET /api/ssh/hosts",
       "native.ts POST /api/system/pick-folder",
+      "overlays.ts GET /api/ssh/hosts",
       "overlays.ts POST /api/projects"
     ],
     "endpoints": [
+      "GET /api/ssh/hosts -> lib.rs:get_ssh_hosts",
       "POST /api/projects -> lib.rs:create_project",
       "POST /api/system/pick-folder -> lib.rs:post_system_pick_folder"
     ]
@@ -74,21 +97,41 @@
     "title": "Start from an idea or start inside a project",
     "check": "Start with a safe copy selected. Try New chat and a suggested prompt while a general draft exists. No files are touched or text replaced without a deliberate send.",
     "actions": [
+      "fork-from-message",
+      "fork-thread",
       "new-chat",
+      "proj-new-chat",
       "quick-prompt"
     ],
     "controls": [
+      "center.ts fork-thread",
       "center.ts quick-prompt",
       "center.ts quick-prompt",
       "center.ts quick-prompt",
+      "message-actions.ts fork-from-message",
+      "sidebar.ts fork-thread",
       "sidebar.ts new-chat",
-      "sidebar.ts new-chat"
+      "sidebar.ts new-chat",
+      "sidebar.ts proj-new-chat"
     ],
     "requests": [
-      "data.ts POST /api/threads"
+      "data.ts POST /api/threads",
+      "data.ts POST /api/threads/{}/fork"
     ],
     "endpoints": [
-      "POST /api/threads -> lib.rs:create_thread"
+      "POST /api/threads -> lib.rs:create_thread",
+      "POST /api/threads/{id}/fork -> lib.rs:post_fork_thread"
+    ],
+    "events": [
+      "composer/slash-commands.ts bg click",
+      "composer/slash-commands.ts bg keydown",
+      "composer/slash-commands.ts bg mousedown"
+    ],
+    "fields": [
+      "composer/slash-commands.ts button data-fork-choice=\"cancel\"",
+      "composer/slash-commands.ts button data-fork-choice=\"cancel\"",
+      "composer/slash-commands.ts button data-fork-choice=\"same\"",
+      "composer/slash-commands.ts button data-fork-choice=\"worktree\""
     ]
   },
   "switch": {
@@ -101,10 +144,13 @@
     ],
     "controls": [
       "center.ts chat-history",
+      "center.ts open-thread",
+      "center.ts open-thread",
       "sidebar.ts open-thread",
       "sidebar.ts toggle-group"
     ],
     "events": [
+      "center.ts on threads",
       "draft-reload.ts window pagehide",
       "draft-worker.ts self connect",
       "sidebar.ts document keydown"
@@ -127,18 +173,41 @@
     "actions": [
       "open-sb-filter",
       "sb-filter",
+      "sb-mark-all-read",
       "sb-set",
       "sb-toggle",
       "toggle-sb-convs",
-      "toggle-sb-nav"
+      "toggle-sb-nav",
+      "toggle-sb-pinned",
+      "toggle-sb-projects"
     ],
     "controls": [
       "sidebar.ts open-sb-filter",
       "sidebar.ts sb-filter",
+      "sidebar.ts sb-mark-all-read",
+      "sidebar.ts sb-set",
       "sidebar.ts sb-set",
       "sidebar.ts sb-toggle",
+      "sidebar.ts sb-toggle",
+      "sidebar.ts sb-toggle",
+      "sidebar.ts sb-toggle",
+      "sidebar.ts sb-toggle",
       "sidebar.ts toggle-sb-convs",
-      "sidebar.ts toggle-sb-nav"
+      "sidebar.ts toggle-sb-nav",
+      "sidebar.ts toggle-sb-pinned",
+      "sidebar.ts toggle-sb-projects"
+    ],
+    "events": [
+      "sidebar.ts b mouseenter",
+      "sidebar.ts b.querySelector<HTMLElement>(\".casc-sub\") keydown",
+      "sidebar.ts menu keydown",
+      "sidebar.ts trigger click",
+      "sidebar.ts trigger keydown"
+    ],
+    "fields": [
+      "sidebar.ts button data-branch-trigger=\"advanced\"",
+      "sidebar.ts button data-branch-trigger=\"group\"",
+      "sidebar.ts button data-branch-trigger=\"sort\""
     ]
   },
   "organize": {
@@ -152,6 +221,12 @@
       "ctx-rename",
       "delete-thread",
       "pin-thread",
+      "proj-ctx-copy",
+      "proj-ctx-pin",
+      "proj-ctx-remove",
+      "proj-ctx-reveal",
+      "proj-ctx-settings",
+      "proj-menu",
       "rename-thread",
       "thread-menu"
     ],
@@ -164,6 +239,12 @@
       "sidebar.ts ctx-delete",
       "sidebar.ts ctx-pin",
       "sidebar.ts ctx-rename",
+      "sidebar.ts proj-ctx-copy",
+      "sidebar.ts proj-ctx-pin",
+      "sidebar.ts proj-ctx-remove",
+      "sidebar.ts proj-ctx-reveal",
+      "sidebar.ts proj-ctx-settings",
+      "sidebar.ts proj-menu",
       "sidebar.ts thread-menu"
     ],
     "events": [
@@ -173,15 +254,20 @@
       "sidebar.ts root() contextmenu"
     ],
     "requests": [
+      "data.ts DELETE /api/projects/{}",
       "data.ts DELETE /api/threads/{}",
+      "data.ts PATCH /api/projects/{}",
       "data.ts PATCH /api/threads/{}",
-      "overlays.ts PATCH /api/projects/{}"
+      "data.ts POST /api/system/reveal-folder",
+      "overlays.ts PATCH /api/projects/{}",
+      "settings/project.ts POST /api/system/reveal-folder"
     ],
     "endpoints": [
       "DELETE /api/projects/{id} -> lib.rs:delete_project",
       "DELETE /api/threads/{id} -> lib.rs:delete_thread",
       "PATCH /api/projects/{id} -> lib.rs:patch_project",
-      "PATCH /api/threads/{id} -> lib.rs:patch_thread"
+      "PATCH /api/threads/{id} -> lib.rs:patch_thread",
+      "POST /api/system/reveal-folder -> lib.rs:post_system_reveal_folder"
     ]
   },
   "target": {
@@ -204,14 +290,21 @@
       "worktreeInclude"
     ],
     "requests": [
-      "composer.ts POST /api/projects/{}/worktrees",
+      "composer/submit.ts POST /api/projects/{}/worktrees",
       "data.ts GET /api/projects/{}/worktrees",
-      "voice.ts GET /api/projects/{}/worktrees"
+      "settings/project.ts GET /api/projects/{}/worktrees"
     ],
     "endpoints": [
       "DELETE /api/projects/{id}/worktrees/{wt_id} -> lib.rs:delete_project_worktree",
       "GET /api/projects/{id}/worktrees -> lib.rs:list_project_worktrees",
       "POST /api/projects/{id}/worktrees -> lib.rs:create_project_worktree"
+    ],
+    "events": [
+      "composer.ts input input",
+      "composer.ts input keydown"
+    ],
+    "fields": [
+      "composer.ts input id=\"project-search\""
     ]
   },
   "attention": {
@@ -278,6 +371,7 @@
     "actions": [
       "rp-launch-art",
       "rp-launch-ext",
+      "rp-launch-file",
       "rp-launch-pc",
       "rp-launch-tab",
       "rp-launch-term",
@@ -288,6 +382,7 @@
     "controls": [
       "panels.ts ${t.act}",
       "panels.ts rp-launch-art",
+      "panels.ts rp-launch-file",
       "panels.ts rp-launch-tab",
       "panels.ts rp-launch-url",
       "panels.ts rp-launcher",
@@ -327,24 +422,45 @@
       "overlays.ts $(\"[data-ok]\", bg)! click",
       "overlays.ts $(\"[data-yes]\", bg)! click",
       "overlays.ts b click",
+      "overlays.ts b click",
+      "overlays.ts b click",
+      "overlays.ts bg click",
+      "overlays.ts bg keydown",
       "overlays.ts bg keydown",
       "overlays.ts bg mousedown",
       "overlays.ts document keydown",
       "overlays.ts input input",
       "overlays.ts input keydown",
       "overlays.ts input keydown",
-      "overlays.ts list click"
+      "overlays.ts list click",
+      "overlays.ts rail click",
+      "overlays.ts sortBtn click",
+      "overlays.ts sortPop click"
     ],
     "fields": [
       "overlays.ts button data-no",
       "overlays.ts button data-ok",
+      "overlays.ts button data-pal-cat=\"${c.id}\"",
+      "overlays.ts button data-pal-filter=\"archived\"",
+      "overlays.ts button data-pal-filter=\"automations\"",
+      "overlays.ts button data-pal-filter=\"unread\"",
+      "overlays.ts button data-pal-sort=\"prompt\"",
+      "overlays.ts button data-pal-sort=\"updated\"",
+      "overlays.ts button data-x",
+      "overlays.ts button data-x",
+      "overlays.ts button data-x",
       "overlays.ts button data-x",
       "overlays.ts button data-x",
       "overlays.ts button data-yes",
       "overlays.ts button id=\"pal-item-${i}\"",
+      "overlays.ts button id=\"pal-sort-btn\"",
       "overlays.ts input id=\"ask-in\"",
       "overlays.ts input id=\"pal-q\"",
       "overlays.ts textarea id=\"ask-in\""
+    ],
+    "requests": [
+      "overlays.ts GET /api/mentions",
+      "overlays.ts GET /api/schedules"
     ]
   },
   "lifecycle": {
@@ -381,20 +497,24 @@
     "fields": [
       "composer.ts textarea id=\"prompt\""
     ],
-    "requests": [
-      "composer.ts POST /api/threads/{}/messages",
-      "composer.ts POST /api/threads/{}/runs"
-    ],
     "endpoints": [
       "POST /api/threads/{id}/messages -> lib.rs:post_thread_message",
       "POST /api/threads/{id}/runs -> lib.rs:post_thread_run"
+    ],
+    "requests": [
+      "composer/submit.ts POST /api/threads/{}/messages",
+      "composer/submit.ts POST /api/threads/{}/runs"
     ]
   },
   "attach": {
     "title": "Add files, a helper or selected text",
     "check": "Test duplicate names from two copies, missing files, permission denial, a late picker after switching threads, a busy run, a quote alone and file-only input. Inspect the delivered content.",
     "actions": [
+      "attach-browser",
+      "attach-file-ref",
       "attach-files",
+      "attach-folder",
+      "attach-screenshot",
       "import-files",
       "ins",
       "menu",
@@ -402,27 +522,33 @@
       "rm-chip"
     ],
     "controls": [
-      "composer.ts attach-files",
-      "composer.ts import-files",
-      "composer.ts ins",
-      "composer.ts ins",
       "composer.ts menu",
       "composer.ts menu",
       "composer.ts menu",
       "composer.ts menu",
       "composer.ts menu",
-      "composer.ts pick-mention",
-      "composer.ts rm-chip"
+      "composer.ts menu",
+      "composer/attachments.ts attach-browser",
+      "composer/attachments.ts attach-files",
+      "composer/attachments.ts attach-folder",
+      "composer/attachments.ts attach-screenshot",
+      "composer/attachments.ts import-files",
+      "composer/attachments.ts ins",
+      "composer/attachments.ts ins",
+      "composer/attachments.ts rm-chip",
+      "composer/slash-commands.ts pick-mention",
+      "panels.ts attach-file-ref",
+      "panels.ts attach-file-ref"
     ],
     "events": [
-      "composer.ts box dragleave",
-      "composer.ts box dragover",
-      "composer.ts box drop",
       "composer.ts document click",
-      "composer.ts document keydown"
+      "composer.ts document keydown",
+      "composer/attachments.ts box dragleave",
+      "composer/attachments.ts box dragover",
+      "composer/attachments.ts box drop"
     ],
     "requests": [
-      "composer.ts GET /api/mentions",
+      "composer/slash-commands.ts GET /api/mentions",
       "native.ts POST /api/system/pick-files"
     ],
     "endpoints": [
@@ -436,59 +562,88 @@
     "actions": [
       "pick-command"
     ],
-    "controls": [
-      "composer.ts pick-command"
-    ],
     "events": [
       "composer.ts on commands"
     ],
     "commands": [
-      "/goal",
-      "/spark",
-      "/director",
-      "/path",
-      "/fleet",
-      "/pulse",
-      "/resume",
       "/checks",
       "/code-review",
-      "/security",
-      "/diff",
-      "/context",
       "/compact",
-      "/usage",
-      "/doctor"
+      "/context",
+      "/diff",
+      "/doctor",
+      "/fleet",
+      "/goal",
+      "/lead",
+      "/path",
+      "/pulse",
+      "/resume",
+      "/security",
+      "/spark",
+      "/usage"
     ],
     "requests": [
-      "composer.ts POST /api/commands/execute",
+      "composer/submit.ts POST /api/commands/execute",
       "data.ts GET /api/commands"
     ],
     "endpoints": [
       "GET /api/commands -> lib.rs:get_commands",
       "POST /api/commands/execute -> lib.rs:post_execute_command"
+    ],
+    "controls": [
+      "composer/slash-commands.ts pick-command"
     ]
   },
   "modes": {
     "title": "Choose the model, effort and way of working",
     "check": "Try an unavailable model, rejected settings patch, explicitly pinned provider, two-phase task, a one-model setup and a team launch. The history names who actually worked.",
     "actions": [
+      "clear-model-search",
+      "close-model-menu",
       "pick-custom-model",
       "pick-effort",
-      "pick-model"
-    ],
-    "controls": [
-      "composer.ts pick-custom-model",
-      "composer.ts pick-effort",
-      "composer.ts pick-model",
-      "composer.ts pick-model"
-    ],
-    "fields": [
-      "settings-view.ts input data-sv=\"model\"",
-      "settings-view.ts select data-sv=\"model\""
+      "pick-model",
+      "pick-model-tab",
+      "pick-pair-role",
+      "toggle-compact-effort",
+      "toggle-executor-pair",
+      "toggle-model-pin"
     ],
     "settings": [
       "effort",
       "model"
+    ],
+    "events": [
+      "composer.ts document scroll",
+      "composer.ts window resize",
+      "composer/model-picker.ts modelMenu focusin",
+      "composer/model-picker.ts modelMenu input",
+      "composer/model-picker.ts modelMenu keydown",
+      "composer/model-picker.ts modelMenu mouseleave",
+      "composer/model-picker.ts modelMenu mouseover",
+      "composer/model-picker.ts modelMenu toggle"
+    ],
+    "controls": [
+      "composer/model-picker.ts clear-model-search",
+      "composer/model-picker.ts close-model-menu",
+      "composer/model-picker.ts pick-custom-model",
+      "composer/model-picker.ts pick-effort",
+      "composer/model-picker.ts pick-model",
+      "composer/model-picker.ts pick-model",
+      "composer/model-picker.ts pick-model",
+      "composer/model-picker.ts pick-model-tab",
+      "composer/model-picker.ts pick-model-tab",
+      "composer/model-picker.ts pick-pair-role",
+      "composer/model-picker.ts pick-pair-role",
+      "composer/model-picker.ts toggle-compact-effort",
+      "composer/model-picker.ts toggle-executor-pair",
+      "composer/model-picker.ts toggle-executor-pair",
+      "composer/model-picker.ts toggle-model-pin"
+    ],
+    "fields": [
+      "composer/model-picker.ts input id=\"vc-model-search\"",
+      "settings/shared.ts input data-sv=\"model\"",
+      "settings/shared.ts select data-sv=\"model\""
     ]
   },
   "access": {
@@ -522,24 +677,32 @@
     "title": "Read progress while other tasks run",
     "check": "Drop the event connection, reorder two updates and finish a background task while reading a previous answer. No focus jump, duplicated answer or regressed completion.",
     "actions": [
+      "reload-app",
       "toggle-run",
       "toggle-worker"
     ],
     "controls": [
       "center.ts toggle-run",
       "center.ts toggle-worker",
-      "center.ts toggle-worker"
+      "center.ts toggle-worker",
+      "main.ts sets \"reload-app\""
     ],
     "events": [
+      "center.ts on run-thinking",
+      "main.ts window error",
+      "main.ts window unhandledrejection",
+      "main.ts window vite:preloadError",
       "panels.ts on work"
     ],
     "callbacks": [
+      "center.ts window.setInterval",
       "data.ts ws.onclose",
       "data.ts ws.onerror",
       "data.ts ws.onmessage",
       "data.ts ws.onopen"
     ],
     "fields": [
+      "main.ts creates button",
       "markdown.ts a",
       "markdown.ts input type=\"checkbox\""
     ],
@@ -555,11 +718,29 @@
   "steer": {
     "title": "Correct a task already in progress",
     "check": "Send one note during planning and another after dispatch. Fail the builder. Retry in the correct copy. Verify the right note survives, a different checkout cannot consume it, and each acknowledgement names one run.",
-    "requests": [
-      "composer.ts POST /api/threads/{}/steer"
-    ],
     "endpoints": [
+      "DELETE /api/threads/{id}/steer/{steer_id} -> lib.rs:delete_thread_steer",
       "POST /api/threads/{id}/steer -> lib.rs:post_thread_steer"
+    ],
+    "actions": [
+      "set-run-send-mode",
+      "steer-promote",
+      "steer-remove"
+    ],
+    "controls": [
+      "composer/steer-queue.ts steer-promote",
+      "composer/steer-queue.ts steer-remove",
+      "settings/general.ts set-run-send-mode",
+      "settings/general.ts set-run-send-mode"
+    ],
+    "settings": [
+      "runSendMode"
+    ],
+    "requests": [
+      "composer/steer-queue.ts DELETE /api/threads/{}/steer/{}",
+      "composer/steer-queue.ts POST /api/threads/{}/steer",
+      "composer/steer-queue.ts POST /api/threads/{}/steer",
+      "composer/steer-queue.ts POST /api/threads/{}/steer"
     ]
   },
   "stop": {
@@ -664,7 +845,8 @@
     "check": "Open a decision, change the underlying files, resolve it elsewhere and return focus. No stale or focus-restoring click may supersede a newer decision. Confirm no unrequested publication.",
     "actions": [
       "review-act",
-      "tri-act"
+      "tri-act",
+      "tri-dismiss-all"
     ],
     "controls": [
       "center.ts review-act",
@@ -672,7 +854,9 @@
       "center.ts review-act",
       "panels.ts tri-act",
       "panels.ts tri-act",
-      "panels.ts tri-act"
+      "panels.ts tri-act",
+      "panels.ts tri-act",
+      "panels.ts tri-dismiss-all"
     ],
     "events": [
       "center.ts window blur",
@@ -680,6 +864,7 @@
     ],
     "requests": [
       "center.ts POST /api/work/triage/{}/action",
+      "panels.ts POST /api/work/triage/{}/action",
       "panels.ts POST /api/work/triage/{}/action"
     ],
     "endpoints": [
@@ -696,22 +881,22 @@
   "usage": {
     "title": "See what each provider is doing and using",
     "check": "Open a task with two providers, one unmeasured helper, a stale window, a subscription and a local model. Compare each row with the underlying receipt. Omit the fixed team count and zero-dollar placeholders. Missing data must stay unknown in totals.",
-    "events": [
-      "settings-view.ts on quota"
-    ],
     "callbacks": [
       "data.ts setInterval"
     ],
-    "fields": [
-      "settings-view.ts select id=\"usage-period\""
-    ],
     "requests": [
       "data.ts GET /api/quota",
-      "settings-view.ts POST /api/quota/refresh"
+      "settings/providers.ts POST /api/quota/refresh"
     ],
     "endpoints": [
       "GET /api/quota -> lib.rs:get_quota",
       "POST /api/quota/refresh -> lib.rs:post_quota_refresh"
+    ],
+    "events": [
+      "settings/providers.ts on quota"
+    ],
+    "fields": [
+      "settings/providers.ts select id=\"usage-period\""
     ]
   },
   "memory": {
@@ -728,12 +913,14 @@
     "title": "Read a file without changing the target",
     "check": "Open the same path in two copies and reverse their response order. Try a protected file, a binary file, long code, Markdown and a missing folder. Verify the actual task target remains unchanged.",
     "actions": [
+      "clear-files-filter",
       "file-mode",
       "retry-folder",
       "tree-dir",
       "tree-file"
     ],
     "controls": [
+      "panels.ts clear-files-filter",
       "panels.ts file-mode",
       "panels.ts file-mode",
       "panels.ts retry-folder",
@@ -742,6 +929,7 @@
       "panels.ts tree-file"
     ],
     "events": [
+      "panels.ts filterInput input",
       "panels.ts on files"
     ],
     "settings": [
@@ -754,6 +942,9 @@
     "endpoints": [
       "GET /api/projects/{id}/file-content -> lib.rs:read_project_file",
       "GET /api/projects/{id}/files -> lib.rs:list_project_files"
+    ],
+    "fields": [
+      "panels.ts input id=\"files-filter\""
     ]
   },
   "media": {
@@ -795,6 +986,7 @@
     "controls": [
       "center.ts open-outputs",
       "outputs.ts art-filter",
+      "outputs.ts board-open",
       "outputs.ts copy-art-summary",
       "outputs.ts doc-mode",
       "outputs.ts doc-mode",
@@ -829,13 +1021,24 @@
       "new-preview",
       "open-in-browser",
       "open-isolated",
-      "open-url"
+      "open-url",
+      "preview-port",
+      "preview-srv-external",
+      "preview-srv-open",
+      "preview-srv-stop",
+      "toggle-local-preview"
     ],
     "controls": [
+      "browser-pane.ts preview-srv-external",
+      "browser-pane.ts preview-srv-open",
+      "browser-pane.ts preview-srv-stop",
       "outputs.ts new-preview",
       "outputs.ts open-in-browser",
       "outputs.ts open-isolated",
-      "outputs.ts open-url"
+      "outputs.ts open-url",
+      "outputs.ts preview-port",
+      "outputs.ts toggle-local-preview",
+      "outputs.ts toggle-local-preview"
     ],
     "events": [
       "overlays.ts $(\"#np-kind\", bg)! click",
@@ -863,11 +1066,16 @@
       "overlays.ts textarea id=\"np-in\""
     ],
     "requests": [
+      "browser-pane.ts DELETE /api/preview-servers/{}",
+      "browser-pane.ts GET /api/preview-servers",
       "outputs.ts POST /api/preview/validate-url",
       "overlays.ts POST /api/artifacts"
     ],
     "endpoints": [
+      "DELETE /api/preview-servers/{id} -> routes/preview.rs:stop_preview_server",
+      "GET /api/preview-servers -> routes/preview.rs:list_preview_servers",
       "POST /api/artifacts -> lib.rs:post_artifact",
+      "POST /api/preview-servers -> routes/preview.rs:start_preview_server",
       "POST /api/preview/validate-url -> lib.rs:post_preview_validate_url"
     ]
   },
@@ -1065,9 +1273,6 @@
       "panels.ts git",
       "panels.ts git"
     ],
-    "fields": [
-      "panels.ts select id=\"ckpt-sel\""
-    ],
     "requests": [
       "panels.ts GET /api/projects/{}/checkpoints",
       "panels.ts POST /api/projects/{}/checkpoints",
@@ -1111,33 +1316,33 @@
     "check": "Use a local fixture only. Simulate network loss after clicking, resize and remap the pointer, paste into a test field, return with Escape, then verify a stopped session stays stopped.",
     "actions": [
       "brw-back",
+      "brw-close-tab",
+      "brw-copy-link",
       "brw-forward",
       "brw-go",
+      "brw-new-tab",
       "brw-popout",
       "brw-quick",
       "brw-reload",
-      "brw-start",
-      "brw-stop",
-      "brw-new-tab",
+      "brw-save-frame",
       "brw-select-tab",
-      "brw-close-tab",
-      "brw-copy-link",
-      "brw-save-frame"
+      "brw-start",
+      "brw-stop"
     ],
     "controls": [
       "browser-pane.ts brw-back",
+      "browser-pane.ts brw-close-tab",
+      "browser-pane.ts brw-copy-link",
       "browser-pane.ts brw-forward",
       "browser-pane.ts brw-go",
+      "browser-pane.ts brw-new-tab",
       "browser-pane.ts brw-popout",
       "browser-pane.ts brw-quick",
       "browser-pane.ts brw-reload",
-      "browser-pane.ts brw-start",
+      "browser-pane.ts brw-save-frame",
       "browser-pane.ts brw-select-tab",
-      "browser-pane.ts brw-close-tab",
-      "browser-pane.ts brw-new-tab",
-      "browser-pane.ts brw-stop",
-      "browser-pane.ts brw-copy-link",
-      "browser-pane.ts brw-save-frame"
+      "browser-pane.ts brw-start",
+      "browser-pane.ts brw-stop"
     ],
     "events": [
       "browser-pane.ts canvas contextmenu",
@@ -1148,12 +1353,12 @@
       "browser-pane.ts canvas pointermove",
       "browser-pane.ts canvas pointerup",
       "browser-pane.ts canvas wheel",
+      "browser-pane.ts document keydown",
       "browser-pane.ts on nav",
       "browser-pane.ts on project-reset",
       "browser-pane.ts on rp",
       "browser-pane.ts on worktree-reset",
-      "browser-pane.ts urlInput keydown",
-      "browser-pane.ts document keydown"
+      "browser-pane.ts urlInput keydown"
     ],
     "callbacks": [
       "browser-pane.ts bws.onclose",
@@ -1164,8 +1369,8 @@
       "browser-pane.ts new ResizeObserver"
     ],
     "fields": [
-      "browser-pane.ts input id=\"brw-url\"",
-      "browser-pane.ts creates a"
+      "browser-pane.ts creates a",
+      "browser-pane.ts input id=\"brw-url\""
     ],
     "settings": [
       "browser.allowlist",
@@ -1182,10 +1387,10 @@
       "browser-pane.ts POST /api/browser/live/navigate",
       "browser-pane.ts POST /api/browser/live/start",
       "browser-pane.ts POST /api/browser/live/stop",
+      "browser-pane.ts POST /api/browser/live/tabs",
       "native.ts POST /api/system/open-external",
       "outputs.ts GET /api/browser/sessions",
-      "outputs.ts POST /api/browser/session",
-      "browser-pane.ts POST /api/browser/live/tabs"
+      "outputs.ts POST /api/browser/session"
     ],
     "endpoints": [
       "GET /api/browser/live/screenshot -> lib.rs:get_browser_live_screenshot",
@@ -1195,11 +1400,12 @@
       "GET /ws/browser -> lib.rs:ws_browser",
       "POST /api/browser/live/action -> lib.rs:post_browser_live_action",
       "POST /api/browser/live/navigate -> lib.rs:post_browser_live_navigate",
+      "POST /api/browser/live/resize -> lib.rs:post_browser_live_resize",
       "POST /api/browser/live/start -> lib.rs:post_browser_live_start",
       "POST /api/browser/live/stop -> lib.rs:post_browser_live_stop",
+      "POST /api/browser/live/tabs -> lib.rs:post_browser_tab",
       "POST /api/browser/session -> lib.rs:post_browser_session",
-      "POST /api/system/open-external -> lib.rs:post_system_open_external",
-      "POST /api/browser/live/tabs -> lib.rs:post_browser_tab"
+      "POST /api/system/open-external -> lib.rs:post_system_open_external"
     ]
   },
   "fill": {
@@ -1232,12 +1438,14 @@
     "actions": [
       "brw-inspect-close",
       "brw-inspect-pc",
-      "brw-inspect-refresh"
+      "brw-inspect-refresh",
+      "brw-snapshot"
     ],
     "controls": [
       "browser-pane.ts brw-inspect-close",
       "browser-pane.ts brw-inspect-pc",
-      "browser-pane.ts brw-inspect-refresh"
+      "browser-pane.ts brw-inspect-refresh",
+      "browser-pane.ts brw-snapshot"
     ],
     "requests": [
       "browser-pane.ts GET /api/computer/screenshot",
@@ -1256,22 +1464,28 @@
     "actions": [
       "gh-connect",
       "gh-disconnect",
+      "gh-filter",
       "gh-open-external",
+      "gh-open-local",
       "gh-open-settings",
       "gh-refresh-repos",
       "gh-refresh-status",
-      "gh-signin"
+      "gh-signin",
+      "gh-toggle-repos"
     ],
     "controls": [
       "github.ts gh-connect",
       "github.ts gh-disconnect",
+      "github.ts gh-filter",
       "github.ts gh-open-external",
       "github.ts gh-open-external",
+      "github.ts gh-open-local",
       "github.ts gh-open-settings",
       "github.ts gh-open-settings",
       "github.ts gh-refresh-repos",
       "github.ts gh-refresh-status",
-      "github.ts gh-signin"
+      "github.ts gh-signin",
+      "github.ts gh-toggle-repos"
     ],
     "events": [
       "github.ts document input"
@@ -1399,6 +1613,7 @@
       "conn-quick-connect",
       "conn-refresh",
       "conn-save",
+      "conn-subtab",
       "conn-test",
       "conn-toggle-builtin",
       "conn-toggle-form"
@@ -1418,7 +1633,8 @@
       "connectors-view.ts conn-test",
       "connectors-view.ts conn-test",
       "connectors-view.ts conn-toggle-builtin",
-      "connectors-view.ts conn-toggle-form"
+      "connectors-view.ts conn-toggle-form",
+      "settings/safety.ts conn-subtab"
     ],
     "events": [
       "connectors-view.ts document focusout",
@@ -1577,9 +1793,9 @@
       "vault-view.ts POST /api/vault/secrets",
       "vault-view.ts POST /api/vault/secrets/{}/verify",
       "vault-view.ts PUT /api/vault/secrets/{}",
-      "voice.ts POST /api/vault/secrets",
-      "voice.ts POST /api/vault/secrets",
-      "voice.ts PUT /api/vault/secrets/{}"
+      "voice/catalog.ts POST /api/vault/secrets",
+      "voice/catalog.ts POST /api/vault/secrets",
+      "voice/catalog.ts PUT /api/vault/secrets/{}"
     ],
     "endpoints": [
       "DELETE /api/vault/secrets/{name} -> lib.rs:delete_vault_secret",
@@ -1597,7 +1813,11 @@
     "actions": [
       "model-mode",
       "nav",
+      "open-project-settings",
       "open-set-sec",
+      "proj-add-folder",
+      "proj-edit-scope",
+      "proj-reveal-folder",
       "reload-settings",
       "reset-setting",
       "scope",
@@ -1612,25 +1832,31 @@
       "center.ts open-set-sec",
       "center.ts open-set-sec",
       "main.ts toggle-lang",
-      "settings-view.ts model-mode",
-      "settings-view.ts open-set-sec",
-      "settings-view.ts open-set-sec",
       "settings-view.ts reload-settings",
-      "settings-view.ts reset-setting",
-      "settings-view.ts scope",
-      "settings-view.ts scope",
-      "settings-view.ts scope",
       "settings-view.ts sec-jump",
-      "settings-view.ts set-bool",
-      "settings-view.ts set-enum",
-      "settings-view.ts set-lang",
-      "settings-view.ts set-lang",
+      "settings-view.ts sec-jump",
       "settings-view.ts settings-close",
+      "settings/appearance.ts set-lang",
+      "settings/appearance.ts set-lang",
+      "settings/general.ts open-set-sec",
+      "settings/project.ts proj-add-folder",
+      "settings/project.ts proj-add-folder",
+      "settings/project.ts proj-edit-scope",
+      "settings/project.ts proj-edit-scope",
+      "settings/project.ts proj-reveal-folder",
+      "settings/project.ts proj-reveal-folder",
+      "settings/project.ts reset-setting",
+      "settings/project.ts sec-jump",
+      "settings/shared.ts model-mode",
+      "settings/shared.ts reset-setting",
+      "settings/shared.ts scope",
+      "settings/shared.ts scope",
+      "settings/shared.ts scope",
+      "settings/shared.ts set-bool",
+      "settings/shared.ts set-enum",
       "sidebar.ts nav",
       "sidebar.ts nav",
-      "sidebar.ts open-set-sec",
-      "sidebar.ts open-set-sec",
-      "sidebar.ts open-set-sec",
+      "sidebar.ts nav",
       "sidebar.ts open-set-sec"
     ],
     "events": [
@@ -1639,28 +1865,37 @@
       "settings-view.ts document input",
       "settings-view.ts document keydown",
       "settings-view.ts on nav",
-      "settings-view.ts on t"
+      "settings-view.ts on t",
+      "settings/general.ts on settings"
     ],
     "callbacks": [
       "i18n.ts new MutationObserver"
     ],
     "fields": [
-      "settings-view.ts input data-sv=\"${key}\"",
-      "settings-view.ts input data-sv=\"${key}\"",
-      "settings-view.ts input data-sv=\"${key}\"",
       "settings-view.ts input id=\"settings-search\"",
-      "settings-view.ts select data-sv=\"${key}\"",
-      "settings-view.ts textarea data-sv=\"${key}\""
+      "settings/shared.ts input data-sv=\"${key}\"",
+      "settings/shared.ts input data-sv=\"${key}\"",
+      "settings/shared.ts input data-sv=\"${key}\"",
+      "settings/shared.ts select data-sv=\"${key}\"",
+      "settings/shared.ts textarea data-sv=\"${key}\""
     ],
     "settings": [
       "cleanupPeriodDays",
+      "injectWorkbenchContext",
       "notifications",
       "statusLine",
       "workspaceDensity"
     ],
     "requests": [
       "settings-store.ts GET /api/settings",
-      "settings-store.ts PUT /api/settings/{}"
+      "settings-store.ts PUT /api/settings/{}",
+      "settings-view.ts GET /api/voice/packs",
+      "settings/project.ts GET /api/extensions/mcp",
+      "settings/project.ts GET /api/extensions/rules",
+      "settings/project.ts GET /api/extensions/skills",
+      "settings/project.ts GET /api/settings",
+      "settings/voice-panel.ts POST /api/voice/packs",
+      "voice/plan-ui.ts GET /api/projects/{}/worktrees"
     ],
     "endpoints": [
       "GET /api/settings -> lib.rs:get_settings",
@@ -1680,32 +1915,32 @@
       "safety-preset",
       "use-local-tz"
     ],
-    "controls": [
-      "settings-view.ts chip-add",
-      "settings-view.ts chip-toggle",
-      "settings-view.ts kv-add",
-      "settings-view.ts kv-del",
-      "settings-view.ts kv-del",
-      "settings-view.ts kv-del",
-      "settings-view.ts safety-chip",
-      "settings-view.ts safety-preset",
-      "settings-view.ts use-local-tz"
-    ],
     "events": [
       "settings-view.ts document keydown"
     ],
-    "fields": [
-      "settings-view.ts input data-chip-input=\"${key}\"",
-      "settings-view.ts input data-kv-k",
-      "settings-view.ts input data-kv-k",
-      "settings-view.ts input data-kv-k",
-      "settings-view.ts input data-kv-v",
-      "settings-view.ts input data-kv-v",
-      "settings-view.ts input data-kv-v",
-      "settings-view.ts textarea data-sv=\"${key}\""
-    ],
     "settings": [
       "env"
+    ],
+    "controls": [
+      "settings/dom-state.ts kv-del",
+      "settings/safety.ts safety-chip",
+      "settings/safety.ts safety-preset",
+      "settings/shared.ts chip-add",
+      "settings/shared.ts chip-toggle",
+      "settings/shared.ts kv-add",
+      "settings/shared.ts kv-del",
+      "settings/shared.ts kv-del",
+      "settings/shared.ts use-local-tz"
+    ],
+    "fields": [
+      "settings/dom-state.ts input data-kv-k",
+      "settings/dom-state.ts input data-kv-v",
+      "settings/shared.ts input data-chip-input=\"${key}\"",
+      "settings/shared.ts input data-kv-k",
+      "settings/shared.ts input data-kv-k",
+      "settings/shared.ts input data-kv-v",
+      "settings/shared.ts input data-kv-v",
+      "settings/shared.ts textarea data-sv=\"${key}\""
     ]
   },
   "diagnostics": {
@@ -1716,24 +1951,24 @@
       "refresh-quota",
       "run-doctor"
     ],
-    "controls": [
-      "settings-view.ts detect-local",
-      "settings-view.ts refresh-quota",
-      "settings-view.ts run-doctor"
-    ],
     "requests": [
       "data.ts GET /api/providers",
       "data.ts GET /api/system/info",
-      "settings-view.ts GET /api/doctor",
       "settings-view.ts GET /api/providers",
       "settings-view.ts GET /api/system/info",
-      "settings-view.ts POST /api/providers/detect-local"
+      "settings/providers.ts GET /api/doctor",
+      "settings/providers.ts POST /api/providers/detect-local"
     ],
     "endpoints": [
       "GET /api/doctor -> lib.rs:doctor_handler",
       "GET /api/providers -> lib.rs:get_providers",
       "GET /api/system/info -> lib.rs:system_info_handler",
       "POST /api/providers/detect-local -> lib.rs:post_detect_local_providers"
+    ],
+    "controls": [
+      "settings/providers.ts detect-local",
+      "settings/providers.ts refresh-quota",
+      "settings/providers.ts run-doctor"
     ]
   },
   "setup": {
@@ -1743,14 +1978,6 @@
       "auto-recipe",
       "hook-test",
       "run-setup"
-    ],
-    "controls": [
-      "settings-view.ts auto-recipe",
-      "settings-view.ts hook-test",
-      "settings-view.ts run-setup"
-    ],
-    "fields": [
-      "settings-view.ts textarea data-sv=\"${d.key}\""
     ],
     "settings": [
       "hooks.CwdChanged",
@@ -1767,8 +1994,8 @@
     ],
     "requests": [
       "panels.ts POST /api/projects/{}/setup-scripts/run",
-      "settings-view.ts POST /api/hooks/test",
-      "settings-view.ts POST /api/projects/{}/setup-scripts/run"
+      "settings/safety.ts POST /api/hooks/test",
+      "settings/safety.ts POST /api/projects/{}/setup-scripts/run"
     ],
     "endpoints": [
       "GET /api/hooks -> lib.rs:get_hooks",
@@ -1776,13 +2003,24 @@
       "POST /api/hooks/test -> lib.rs:post_hooks_test",
       "POST /api/projects/{id}/setup-scripts/run -> lib.rs:run_project_setup_scripts",
       "PUT /api/hooks -> lib.rs:put_hooks"
+    ],
+    "controls": [
+      "settings/safety.ts auto-recipe",
+      "settings/safety.ts run-setup",
+      "settings/shared.ts hook-test"
+    ],
+    "fields": [
+      "settings/safety.ts textarea data-sv=\"${d.key}\""
     ]
   },
   "extensions": {
     "title": "Inspect inherited tools and add a tool server",
     "check": "Try the same server in two layers, invalid JSON, an unavailable executable and switching projects during an edit. Removing a project entry cannot silently remove the global one.",
     "actions": [
+      "chat-create-flow",
+      "ext-agent-preset-add",
       "ext-close",
+      "ext-discover-cat",
       "ext-retry",
       "ext-tab",
       "ext-toggle",
@@ -1791,13 +2029,38 @@
       "mcp-catalog-toggle",
       "mcp-remove",
       "mcp-save",
-      "open-ext",
-      "toggle-ext"
+      "open-ext"
     ],
     "controls": [
-      "chat-context.ts open-ext",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts chat-create-flow",
+      "extensions-view.ts ext-agent-preset-add",
+      "extensions-view.ts ext-agent-preset-add",
       "extensions-view.ts ext-close",
+      "extensions-view.ts ext-discover-cat",
       "extensions-view.ts ext-retry",
+      "extensions-view.ts ext-tab",
+      "extensions-view.ts ext-tab",
+      "extensions-view.ts ext-tab",
+      "extensions-view.ts ext-tab",
+      "extensions-view.ts ext-tab",
+      "extensions-view.ts ext-tab",
       "extensions-view.ts ext-tab",
       "extensions-view.ts ext-toggle",
       "extensions-view.ts mcp-add-open",
@@ -1806,8 +2069,8 @@
       "extensions-view.ts mcp-remove",
       "extensions-view.ts mcp-save",
       "plugins.ts ext-tab",
-      "sidebar.ts open-ext",
-      "sidebar.ts toggle-ext"
+      "settings/project.ts open-ext",
+      "settings/project.ts open-ext"
     ],
     "events": [
       "extensions-view.ts document click",
@@ -1816,6 +2079,7 @@
       "extensions-view.ts on settings"
     ],
     "fields": [
+      "extensions-view.ts input id=\"ext-discover-search\"",
       "extensions-view.ts input id=\"mcp-new-desc-${sc}\"",
       "extensions-view.ts input id=\"mcp-new-name-${sc}\"",
       "extensions-view.ts input id=\"mcp-new-target-${sc}\"",
@@ -1828,6 +2092,7 @@
       "cliInheritance.strictMcpConfig"
     ],
     "requests": [
+      "extensions-view.ts GET /api/extensions/access",
       "extensions-view.ts GET /api/extensions/mcp",
       "extensions-view.ts PUT /api/extensions/mcp",
       "extensions-view.ts PUT /api/extensions/mcp",
@@ -1860,6 +2125,8 @@
       "extensions-view.ts skill-create-open",
       "extensions-view.ts skill-create-save",
       "extensions-view.ts skill-remove",
+      "extensions-view.ts skill-remove",
+      "extensions-view.ts skill-starter-toggle",
       "extensions-view.ts skill-starter-toggle"
     ],
     "events": [
@@ -1879,9 +2146,11 @@
     "requests": [
       "extensions-view.ts DELETE /api/extensions/skills/{}/{}",
       "extensions-view.ts DELETE /api/extensions/skills/{}/{}",
+      "extensions-view.ts DELETE /api/extensions/skills/{}/{}",
       "extensions-view.ts GET /api/extensions/memory",
       "extensions-view.ts GET /api/extensions/rules",
       "extensions-view.ts GET /api/extensions/skills",
+      "extensions-view.ts POST /api/extensions/skills",
       "extensions-view.ts POST /api/extensions/skills",
       "extensions-view.ts POST /api/extensions/skills",
       "extensions-view.ts PUT /api/extensions/memory",
@@ -1902,9 +2171,13 @@
     "title": "Save a schedule or run it once",
     "check": "Test an invalid zone, malformed time expression, a daylight-saving boundary, paused manual execution, a missing safe copy, failed run creation and deletion while a task is active.",
     "actions": [
+      "sch-close",
+      "sch-close-bg",
       "sch-create",
       "sch-day",
       "sch-del",
+      "sch-edit",
+      "sch-filter",
       "sch-freq",
       "sch-new",
       "sch-result",
@@ -1914,20 +2187,33 @@
       "sch-tpl"
     ],
     "controls": [
+      "schedules-view.ts chat-create-flow",
+      "schedules-view.ts chat-create-flow",
+      "schedules-view.ts chat-create-flow",
+      "schedules-view.ts sch-close",
+      "schedules-view.ts sch-close",
+      "schedules-view.ts sch-close-bg",
       "schedules-view.ts sch-create",
       "schedules-view.ts sch-day",
       "schedules-view.ts sch-del",
+      "schedules-view.ts sch-edit",
+      "schedules-view.ts sch-filter",
+      "schedules-view.ts sch-filter",
+      "schedules-view.ts sch-filter",
       "schedules-view.ts sch-freq",
+      "schedules-view.ts sch-new",
       "schedules-view.ts sch-new",
       "schedules-view.ts sch-result",
       "schedules-view.ts sch-retry",
       "schedules-view.ts sch-run",
       "schedules-view.ts sch-toggle",
+      "schedules-view.ts sch-tpl",
       "schedules-view.ts sch-tpl"
     ],
     "events": [
       "schedules-view.ts document change",
       "schedules-view.ts document input",
+      "schedules-view.ts document keydown",
       "schedules-view.ts on nav",
       "schedules-view.ts on project-reset",
       "schedules-view.ts window pagehide"
@@ -1940,7 +2226,7 @@
       "schedules-view.ts select id=\"sch-hour\"",
       "schedules-view.ts select id=\"sch-min\"",
       "schedules-view.ts textarea id=\"sch-prompt\"",
-      "settings-view.ts input data-sv=\"cronTz\""
+      "settings/shared.ts input data-sv=\"cronTz\""
     ],
     "settings": [
       "cronTz"
@@ -1948,6 +2234,7 @@
     "requests": [
       "schedules-view.ts DELETE /api/schedules/{}",
       "schedules-view.ts GET /api/schedules",
+      "schedules-view.ts PATCH /api/schedules/{}",
       "schedules-view.ts PATCH /api/schedules/{}",
       "schedules-view.ts POST /api/commands/execute",
       "schedules-view.ts POST /api/schedules",
@@ -1968,11 +2255,14 @@
     "check": "Try bare /loop, a malformed interval and duplicate submission. Restart the engine and verify stored definitions against actual run records. Empty input never starts work.",
     "actions": [
       "loop-add",
-      "loop-preset"
+      "loop-preset",
+      "sch-drawer-mode"
     ],
     "controls": [
       "schedules-view.ts loop-add",
-      "schedules-view.ts loop-preset"
+      "schedules-view.ts loop-preset",
+      "schedules-view.ts sch-drawer-mode",
+      "schedules-view.ts sch-drawer-mode"
     ],
     "fields": [
       "schedules-view.ts input id=\"loop-int\"",
@@ -1993,6 +2283,7 @@
       "appearance.ts button data-vap-action=\"cancel\"",
       "appearance.ts button data-vap-action=\"reset\"",
       "appearance.ts button data-vap-mode=\"${label}\"",
+      "appearance.ts button data-vap-preset=\"${name}\"",
       "appearance.ts button data-vap-swatch=\"${c}\"",
       "appearance.ts button data-vap-switch=\"${name}\"",
       "appearance.ts input data-vap-color=\"${key}\"",
@@ -2023,8 +2314,7 @@
       "mic.ts rec.onend",
       "mic.ts rec.onerror",
       "mic.ts rec.onresult",
-      "mic.ts rec.onstart",
-      "voice.ts rec.onstart"
+      "mic.ts rec.onstart"
     ],
     "requests": [
       "mic.ts POST /api/voice/transcribe"
@@ -2037,46 +2327,97 @@
     "title": "Choose a voice and understand its cost",
     "check": "Exercise no key, disabled local service, empty speaker search, rejected save and a missing voice pack. Merely visiting Settings must never start listening or incur a live call.",
     "actions": [
+      "voice-coordinator-setting",
       "voice-duplex-setting",
+      "voice-family",
+      "voice-fav",
+      "voice-gender",
       "voice-inline-key-save",
+      "voice-lang-pick",
+      "voice-lang-toggle",
       "voice-open-url",
+      "voice-pick",
+      "voice-preview",
       "voice-provider",
+      "voice-search-clear",
       "voice-settings",
-      "voice-coordinator-setting"
-    ],
-    "controls": [
-      "voice.ts voice-duplex-setting",
-      "voice.ts voice-inline-key-save",
-      "voice.ts voice-open-url",
-      "voice.ts voice-provider",
-      "voice.ts voice-settings",
-      "voice.ts voice-coordinator-setting"
-    ],
-    "events": [
-      "voice.ts document change",
-      "voice.ts document input",
-      "voice.ts document keydown",
-      "voice.ts on vault",
-      "voice.ts window.speechSynthesis voiceschanged"
-    ],
-    "fields": [
-      "voice.ts input id=\"${key}\"",
-      "voice.ts input id=\"sv-speed\"",
-      "voice.ts input id=\"voice-inline-key\"",
-      "voice.ts input id=\"voice-live-speed\"",
-      "voice.ts input id=\"voice-search\"",
-      "voice.ts select id=\"voice-lang-filter\"",
-      "voice.ts select id=\"voice-speaker\""
+      "voice-show-more",
+      "voice-speed-preset",
+      "voice-tab"
     ],
     "requests": [
       "voice.ts GET /api/voice/status",
-      "voice.ts GET /api/voice/voices",
-      "voice.ts PUT /api/voice/config"
+      "voice.ts PUT /api/voice/config",
+      "voice/catalog.ts GET /api/voice/voices",
+      "voice/catalog.ts POST /api/voice/synthesize"
     ],
     "endpoints": [
       "GET /api/voice/status -> lib.rs:get_voice_status",
       "GET /api/voice/voices -> lib.rs:get_voice_voices",
       "PUT /api/voice/config -> lib.rs:put_voice_config"
+    ],
+    "callbacks": [
+      "audio-arbiter.ts node.onaudioprocess",
+      "audio-arbiter.ts node.port.onmessage",
+      "voice.ts u.onend",
+      "voice.ts u.onerror",
+      "voice/capture.ts this.rec.onend",
+      "voice/capture.ts this.rec.onerror",
+      "voice/capture.ts this.rec.onresult",
+      "voice/capture.ts this.rec.onstart",
+      "voice/catalog.ts player.onended",
+      "voice/catalog.ts player.onerror",
+      "voice/catalog.ts u.onerror",
+      "voice/ws-events.ts player.onended",
+      "voice/ws-events.ts player.onerror"
+    ],
+    "controls": [
+      "voice/bindings.ts voice-search-clear",
+      "voice/catalog.ts voice-coordinator-setting",
+      "voice/catalog.ts voice-duplex-setting",
+      "voice/catalog.ts voice-family",
+      "voice/catalog.ts voice-family",
+      "voice/catalog.ts voice-fav",
+      "voice/catalog.ts voice-gender",
+      "voice/catalog.ts voice-inline-key-save",
+      "voice/catalog.ts voice-lang-pick",
+      "voice/catalog.ts voice-lang-toggle",
+      "voice/catalog.ts voice-open-url",
+      "voice/catalog.ts voice-pick",
+      "voice/catalog.ts voice-preview",
+      "voice/catalog.ts voice-preview",
+      "voice/catalog.ts voice-provider",
+      "voice/catalog.ts voice-search-clear",
+      "voice/catalog.ts voice-settings",
+      "voice/catalog.ts voice-show-more",
+      "voice/catalog.ts voice-show-more",
+      "voice/catalog.ts voice-speed-preset",
+      "voice/catalog.ts voice-tab",
+      "voice/catalog.ts voice-tab",
+      "voice/catalog.ts voice-tab",
+      "voice/dock-view.ts voice-settings",
+      "voice/plan-ui.ts voice-plan-cancel",
+      "voice/plan-ui.ts voice-plan-show"
+    ],
+    "events": [
+      "settings/general.ts document input",
+      "voice/bindings.ts document change",
+      "voice/bindings.ts document keydown",
+      "voice/bindings.ts on nav",
+      "voice/bindings.ts on vault",
+      "voice/bindings.ts on voice",
+      "voice/bindings.ts window pagehide",
+      "voice/bindings.ts window.speechSynthesis voiceschanged"
+    ],
+    "fields": [
+      "voice/catalog.ts input id=\"${key}\"",
+      "voice/catalog.ts input id=\"sv-speed\"",
+      "voice/catalog.ts input id=\"voice-inline-key\"",
+      "voice/catalog.ts input id=\"voice-lang-search\"",
+      "voice/catalog.ts input id=\"voice-live-speed\"",
+      "voice/catalog.ts input id=\"voice-pop-search\"",
+      "voice/catalog.ts input id=\"voice-search\"",
+      "voice/catalog.ts select id=\"voice-speaker\""
     ]
   },
   "live": {
@@ -2099,47 +2440,46 @@
       "center.ts voice-toggle",
       "composer.ts voice-toggle",
       "main.ts voice-toggle",
-      "voice.ts voice-barge",
-      "voice.ts voice-close",
-      "voice.ts voice-mute",
-      "voice.ts voice-mute",
-      "voice.ts voice-mute-mic",
-      "voice.ts voice-mute-mic",
-      "voice.ts voice-open",
-      "voice.ts voice-speed-pop",
-      "voice.ts voice-speed-pop",
-      "voice.ts voice-speed-set",
-      "voice.ts voice-start",
-      "voice.ts voice-stop",
-      "voice.ts voice-stop"
+      "voice/catalog.ts voice-open",
+      "voice/catalog.ts voice-speed-pop",
+      "voice/catalog.ts voice-speed-pop",
+      "voice/catalog.ts voice-speed-set",
+      "voice/dock-view.ts voice-barge",
+      "voice/dock-view.ts voice-close",
+      "voice/dock-view.ts voice-mute",
+      "voice/dock-view.ts voice-mute",
+      "voice/dock-view.ts voice-mute-mic",
+      "voice/dock-view.ts voice-mute-mic",
+      "voice/dock-view.ts voice-start",
+      "voice/dock-view.ts voice-stop",
+      "voice/dock-view.ts voice-stop"
     ],
     "events": [
+      "audio-arbiter.ts window pagehide",
+      "settings/voice-panel.ts on voice",
       "voice-visual.ts document vc-appearance-applied",
       "voice-visual.ts document visibilitychange",
       "voice-visual.ts motion change",
-      "voice.ts document click",
-      "voice.ts on voice",
-      "voice.ts window pagehide"
+      "voice/bindings.ts document click"
     ],
     "callbacks": [
-      "audio-pcm.ts capNode.onaudioprocess",
       "audio-pcm.ts src.onended",
       "voice-visual.ts new ResizeObserver",
-      "voice.ts sock.onclose",
-      "voice.ts sock.onerror",
-      "voice.ts sock.onmessage",
-      "voice.ts sock.onopen",
-      "voice.ts u.onend",
       "voice.ts u.onstart",
-      "voice.ts window.setInterval"
+      "voice.ts window.setInterval",
+      "voice/catalog.ts u.onend",
+      "voice/ws-client.ts sock.onclose",
+      "voice/ws-client.ts sock.onerror",
+      "voice/ws-client.ts sock.onmessage",
+      "voice/ws-client.ts sock.onopen"
     ],
     "requests": [
-      "voice.ts GET /ws/voice",
       "voice.ts POST /api/voice/barge-in",
       "voice.ts POST /api/voice/session/start",
       "voice.ts POST /api/voice/session/stop",
       "voice.ts POST /api/voice/session/stop",
-      "voice.ts POST /api/voice/session/stop"
+      "voice/bindings.ts POST /api/voice/session/stop",
+      "voice/ws-client.ts GET /ws/voice"
     ],
     "endpoints": [
       "GET /ws/voice -> lib.rs:ws_voice",
@@ -2158,24 +2498,26 @@
       "voice-return-origin"
     ],
     "controls": [
-      "voice.ts voice-bubble-expand",
-      "voice.ts voice-collapse",
-      "voice.ts voice-collapse",
-      "voice.ts voice-reset-dock",
-      "voice.ts voice-return-origin",
-      "voice.ts voice-return-origin"
+      "voice/dock-view.ts voice-bubble-expand",
+      "voice/dock-view.ts voice-collapse",
+      "voice/dock-view.ts voice-collapse",
+      "voice/dock-view.ts voice-reset-dock",
+      "voice/dock-view.ts voice-return-origin",
+      "voice/dock-view.ts voice-return-origin"
     ],
     "events": [
-      "voice.ts el keydown",
-      "voice.ts el pointerdown",
-      "voice.ts on nav",
-      "voice.ts on rp",
-      "voice.ts on thread",
-      "voice.ts window blur",
-      "voice.ts window pointercancel",
-      "voice.ts window pointermove",
-      "voice.ts window pointerup",
-      "voice.ts window resize"
+      "settings/voice-panel.ts on nav",
+      "voice/bindings.ts on composer",
+      "voice/bindings.ts on rp",
+      "voice/bindings.ts on thread",
+      "voice/bindings.ts window resize",
+      "voice/bindings.ts window scroll",
+      "voice/dock-view.ts el keydown",
+      "voice/dock-view.ts el pointerdown",
+      "voice/dock-view.ts window blur",
+      "voice/dock-view.ts window pointercancel",
+      "voice/dock-view.ts window pointermove",
+      "voice/dock-view.ts window pointerup"
     ]
   },
   "spoken": {
@@ -2185,26 +2527,21 @@
       "voice-refresh",
       "voice-send"
     ],
-    "controls": [
-      "voice.ts voice-send"
-    ],
-    "callbacks": [
-      "voice.ts rec.onend",
-      "voice.ts rec.onerror",
-      "voice.ts rec.onresult"
-    ],
-    "fields": [
-      "voice.ts input id=\"voice-in\"",
-      "voice.ts select id=\"voice-request\""
-    ],
     "requests": [
       "voice.ts GET /api/voice/snapshot",
-      "voice.ts POST /api/threads/{}/runs",
-      "voice.ts POST /api/voice/dispatch"
+      "voice.ts POST /api/voice/dispatch",
+      "voice/client-actions.ts POST /api/threads/{}/runs"
     ],
     "endpoints": [
       "GET /api/voice/snapshot -> lib.rs:get_voice_snapshot",
       "POST /api/voice/dispatch -> lib.rs:post_voice_dispatch"
+    ],
+    "controls": [
+      "voice/dock-view.ts voice-send"
+    ],
+    "fields": [
+      "voice/dock-view.ts input id=\"voice-in\"",
+      "voice/dock-view.ts select id=\"voice-request\""
     ]
   },
   "transcript": {
@@ -2223,11 +2560,11 @@
     "events": [
       "center.ts on voice-lines"
     ],
-    "requests": [
-      "voice.ts GET /api/voice/sessions/{}/transcript"
-    ],
     "endpoints": [
       "GET /api/voice/sessions/{id}/transcript -> lib.rs:get_voice_session_transcript"
+    ],
+    "requests": [
+      "voice/bindings.ts GET /api/voice/sessions/{}/transcript"
     ]
   },
   "pair": {
@@ -2331,12 +2668,19 @@
     "check": "Use a harmless local fixture, a missing executable, a malformed definition and a duplicate name. Restart, inspect the saved scope and verify effective access independently.",
     "actions": [
       "access-add",
-      "access-create"
+      "access-create",
+      "ext-import-custom-mcp",
+      "ext-mcp-quick-cfg"
     ],
     "controls": [
       "connector-access.ts access-add",
       "connector-access.ts access-add",
-      "connector-access.ts access-create"
+      "connector-access.ts access-create",
+      "extensions-view.ts ext-import-custom-mcp",
+      "extensions-view.ts ext-import-custom-mcp",
+      "extensions-view.ts ext-import-custom-mcp",
+      "extensions-view.ts ext-mcp-quick-cfg",
+      "extensions-view.ts mcp-add-save"
     ],
     "events": [
       "connector-access.ts on connector-config",
@@ -2347,7 +2691,11 @@
       "connector-access.ts input id=\"access-name\"",
       "connector-access.ts input id=\"access-url\"",
       "connector-access.ts select id=\"access-type\"",
-      "connector-access.ts textarea id=\"access-args\""
+      "connector-access.ts textarea id=\"access-args\"",
+      "extensions-view.ts input id=\"ext-mcp-search\"",
+      "extensions-view.ts input id=\"mcp-new-desc-${sc}\"",
+      "extensions-view.ts input id=\"mcp-new-name-${sc}\"",
+      "extensions-view.ts input id=\"mcp-new-target-${sc}\""
     ],
     "requests": [
       "connector-access.ts POST /api/extensions/access/custom"
@@ -2395,11 +2743,11 @@
       "chat-context.ts on connector-access",
       "connector-access.ts on settings"
     ],
-    "fields": [
-      "settings-view.ts button data-sv=\"${key}\""
-    ],
     "requests": [
       "chat-context.ts GET /api/extensions/access"
+    ],
+    "fields": [
+      "settings/shared.ts button data-sv=\"${key}\""
     ]
   },
   "revoke-tools": {
@@ -2423,9 +2771,14 @@
     "check": "Switch chats and models during a delayed response. Expect different limits, no inherited stale fill and an accessible unknown state.",
     "actions": [
       "open-context",
+      "open-context-pane",
       "refresh-context"
     ],
     "controls": [
+      "chat-context.ts open-context-pane",
+      "chat-context.ts open-set-sec",
+      "chat-context.ts open-set-sec",
+      "chat-context.ts refresh-context",
       "chat-context.ts refresh-context",
       "composer.ts open-context"
     ],
@@ -2449,6 +2802,7 @@
       "compact-now"
     ],
     "controls": [
+      "chat-context.ts compact-now",
       "chat-context.ts compact-now"
     ],
     "fields": [
@@ -2540,6 +2894,7 @@
     "title": "Edit, disable, export or remove a plugin",
     "check": "Export and inspect JSON, edit, switch projects, retry an outdated removal and reload after removal. Confirm a saved replacement stays disabled and the previous conversation is unchanged.",
     "actions": [
+      "plugin-detail-tab",
       "plugin-edit",
       "plugin-export",
       "plugin-open",
@@ -2548,6 +2903,13 @@
       "plugin-toggle"
     ],
     "controls": [
+      "plugins.ts chat-create-flow",
+      "plugins.ts chat-create-flow",
+      "plugins.ts chat-create-flow",
+      "plugins.ts ext-tab",
+      "plugins.ts open-set-sec",
+      "plugins.ts open-set-sec",
+      "plugins.ts plugin-detail-tab",
       "plugins.ts plugin-edit",
       "plugins.ts plugin-edit",
       "plugins.ts plugin-export",
@@ -2590,41 +2952,47 @@
       "voice-plan.ts voice-plan-refresh",
       "voice-plan.ts voice-plan-refresh",
       "voice-plan.ts voice-refresh",
-      "voice.ts voice-plan-question",
-      "voice.ts voice-plan-show"
+      "voice/plan-ui.ts voice-plan-question",
+      "voice/plan-ui.ts voice-plan-show"
     ],
     "fields": [
       "voice-plan.ts textarea id=\"voice-step-text\""
     ],
-    "requests": [
-      "voice.ts POST /api/voice/workspace",
-      "voice.ts POST /api/voice/workspace"
-    ],
     "endpoints": [
       "POST /api/voice/workspace -> lib.rs:post_voice_workspace"
+    ],
+    "requests": [
+      "voice/plan-ui.ts POST /api/voice/workspace",
+      "voice/plan-ui.ts POST /api/voice/workspace"
     ]
   },
   "work-mode": {
     "title": "Choose Spark, Director or Fleet without changing permissions",
     "check": "Open a saved Quick, VectoFlow, Orchestrator or VectoHive conversation. Compare the new name, underlying route and shield. Change the route, switch chats and return. Review and plan holds must stay limited to their own request.",
     "actions": [
+      "director-clear-executor",
+      "director-toggle-override",
+      "guided-begin",
+      "guided-dismiss",
+      "guided-expand",
+      "guided-follow",
+      "guided-minimize",
+      "guided-spark",
       "modes-close",
       "modes-compose",
       "pick-gear",
       "working-modes"
     ],
     "controls": [
+      "composer.ts pick-gear",
       "composer.ts working-modes",
       "fleet-view.ts modes-close",
       "fleet-view.ts modes-compose",
-      "fleet-view.ts pick-gear",
-      "fleet-view.ts pick-gear",
-      "fleet-view.ts pick-gear",
-      "fleet-view.ts working-modes",
-      "panels.ts working-modes",
+      "fleet-view.ts modes-compose",
       "verification.ts modes-close"
     ],
     "events": [
+      "center.ts on mode-setup",
       "fleet.ts document keydown",
       "fleet.ts on composer",
       "fleet.ts on nav",
@@ -2632,7 +3000,6 @@
       "panels.ts on work-page"
     ],
     "choices": [
-      "MODES Orchestrator -> VectoDirector (/director)",
       "MODES Quick -> VectoSpark (/spark)",
       "MODES VectoHive -> VectoFleet (/fleet)"
     ]
@@ -2641,6 +3008,7 @@
     "title": "Review a Director plan before it builds",
     "check": "Request a pause after planning. Inspect the exact task and plan, then stop or approve. Repeat with an expired or already used approval, a changed checkout and a different thread. No second build may start.",
     "actions": [
+      "guided-director-start",
       "plan-approve",
       "run-plan"
     ],
@@ -2650,11 +3018,6 @@
     ],
     "events": [
       "verification.ts on plan-ready"
-    ],
-    "fields": [
-      "fleet-view.ts input data-director-helper=\"${esc(h.provider)}\"",
-      "fleet-view.ts input id=\"director-assignments\"",
-      "fleet-view.ts input id=\"mode-hold\""
     ],
     "endpoints": [
       "GET /api/threads/{thread}/runs/{id}/plan -> fleet.rs:plan",
@@ -2667,12 +3030,14 @@
     "actions": [
       "fleet-add",
       "fleet-cancel-edit",
+      "fleet-customize",
       "fleet-edit",
       "fleet-member",
+      "fleet-open-panel",
       "fleet-preview",
+      "fleet-refine",
       "fleet-remove",
-      "fleet-save",
-      "fleet-customize"
+      "fleet-save"
     ],
     "controls": [
       "fleet-map.ts fleet-member",
@@ -2682,12 +3047,9 @@
       "fleet-view.ts fleet-cancel-edit",
       "fleet-view.ts fleet-edit",
       "fleet-view.ts fleet-member",
-      "fleet-view.ts fleet-member",
       "fleet-view.ts fleet-preview",
       "fleet-view.ts fleet-remove",
-      "fleet-view.ts fleet-save",
-      "fleet-view.ts fleet-customize",
-      "fleet-view.ts fleet-customize"
+      "fleet-view.ts fleet-save"
     ],
     "events": [
       "fleet.ts document change",
@@ -2726,7 +3088,6 @@
     ],
     "controls": [
       "fleet-view.ts fleet-recheck",
-      "fleet-view.ts fleet-recheck",
       "fleet-view.ts fleet-recommended",
       "fleet-view.ts fleet-start"
     ],
@@ -2755,8 +3116,22 @@
     ],
     "controls": [
       "center.ts fleet-run",
+      "fleet-map.ts fleet-member",
+      "fleet-map.ts fleet-member",
+      "fleet-map.ts fleet-member",
+      "fleet-map.ts fleet-member",
+      "fleet-map.ts fleet-member",
+      "fleet-map.ts fleet-member",
+      "fleet-stage.ts fleet-member",
+      "fleet-stage.ts fleet-member",
+      "fleet-stage.ts fleet-member",
+      "fleet-stage.ts fleet-member",
+      "fleet-stage.ts fleet-member",
+      "fleet-stage.ts fleet-member",
+      "fleet-stage.ts fleet-member",
+      "fleet-stage.ts fleet-view",
+      "fleet-stage.ts toggle-rp-expand",
       "fleet-view.ts fleet-refresh",
-      "fleet-view.ts fleet-view",
       "panels.ts fleet-run",
       "verification.ts fleet-run"
     ],
@@ -2767,8 +3142,34 @@
       "GET /api/fleet/runs/{id} -> fleet.rs:detail"
     ],
     "callbacks": [
+      "fleet-stage.ts new ResizeObserver",
       "fleet.ts grid.onscroll",
       "fleet.ts new ResizeObserver"
+    ],
+    "events": [
+      "fleet-stage.ts document change",
+      "fleet-stage.ts document click",
+      "fleet-stage.ts document input",
+      "fleet-stage.ts document pointerout",
+      "fleet-stage.ts document pointerover"
+    ],
+    "fields": [
+      "fleet-map.ts button data-fv-cluster=\"${esc(c.name)}\"",
+      "fleet-stage.ts button data-fv-board-clear",
+      "fleet-stage.ts button data-fv-graph-mode=\"formation\"",
+      "fleet-stage.ts button data-fv-graph-mode=\"signals\"",
+      "fleet-stage.ts button data-fv-replay=\"live\"",
+      "fleet-stage.ts button data-fv-replay=\"next\"",
+      "fleet-stage.ts button data-fv-replay=\"prev\"",
+      "fleet-stage.ts button data-fv-replay=\"start\"",
+      "fleet-stage.ts button data-fv-replay=\"toggle\"",
+      "fleet-stage.ts input data-fv-board-search",
+      "fleet-stage.ts input data-fv-scrubber",
+      "fleet-stage.ts input data-fv-signals-opt=\"expandBroadcasts\"",
+      "fleet-stage.ts input data-fv-signals-opt=\"hideInactive\"",
+      "fleet-stage.ts select data-fv-pacing",
+      "fleet-stage.ts select data-fv-speed",
+      "fleet-stage.ts select id=\"fleet-owner\""
     ]
   },
   "fleet-stop": {
@@ -2778,6 +3179,7 @@
       "fleet-stop"
     ],
     "controls": [
+      "fleet-stage.ts fleet-stop",
       "fleet-view.ts fleet-stop",
       "fleet-view.ts fleet-stop"
     ],
@@ -2851,14 +3253,14 @@
       "voice-readiness.ts voice-device-stop",
       "voice-readiness.ts voice-device-test",
       "voice-readiness.ts voice-device-tone",
-      "voice.ts voice-fallback-consent"
+      "voice/dock-view.ts voice-fallback-consent"
     ],
     "events": [
       "mic.ts window pagehide",
       "voice-readiness.ts document visibilitychange",
       "voice-readiness.ts window pagehide",
-      "voice.ts on nav",
-      "voice.ts on nav"
+      "voice/bindings.ts on nav",
+      "voice/bindings.ts on nav"
     ],
     "callbacks": [
       "voice-readiness.ts d.ontoggle",
@@ -2870,6 +3272,7 @@
     "title": "Set up private dictation and playback",
     "check": "Check available local speech packs, choose install, verify and remove, and retry an incomplete installation. No automatic cloud transcription, no ambient capture and no hidden provider switch.",
     "actions": [
+      "kokoro-hq-pack",
       "voice-local-dictation",
       "voice-pack",
       "voice-read-dictation"
@@ -2877,7 +3280,10 @@
     "controls": [
       "local-voice.ts voice-local-dictation",
       "local-voice.ts voice-pack",
-      "local-voice.ts voice-read-dictation"
+      "local-voice.ts voice-read-dictation",
+      "settings/voice-panel.ts kokoro-hq-pack",
+      "settings/voice-panel.ts kokoro-hq-pack",
+      "settings/voice-panel.ts kokoro-hq-pack"
     ],
     "fields": [
       "local-voice.ts input data-vcfg=\"${field}\"",
@@ -2888,7 +3294,8 @@
     ],
     "requests": [
       "local-voice.ts GET /api/voice/packs",
-      "local-voice.ts POST /api/voice/packs"
+      "local-voice.ts POST /api/voice/packs",
+      "settings/voice-panel.ts GET /api/voice/packs"
     ],
     "endpoints": [
       "GET /api/voice/packs -> lib.rs:voice_packs::status",
@@ -2910,6 +3317,7 @@
       "duet.ts window pagehide"
     ],
     "callbacks": [
+      "audio-arbiter.ts src.onended",
       "duet.ts audio.onended",
       "duet.ts audio.onerror"
     ],
@@ -3265,45 +3673,48 @@
       "overlays.ts close-modal"
     ],
     "events": [
-      "desktop-menu.ts window vc-desktop-command",
-      "desktop-menu.ts button pointerdown",
       "desktop-menu.ts button click",
-      "desktop-menu.ts popup click",
-      "desktop-menu.ts document pointerdown",
+      "desktop-menu.ts button pointerdown",
       "desktop-menu.ts document focusin",
-      "desktop-menu.ts window blur",
-      "desktop-menu.ts window resize",
-      "desktop-menu.ts window keydown",
+      "desktop-menu.ts document pointerdown",
+      "desktop-menu.ts on lang",
       "desktop-menu.ts on nav",
       "desktop-menu.ts on rp",
-      "desktop-menu.ts on lang"
+      "desktop-menu.ts popup click",
+      "desktop-menu.ts popup pointermove",
+      "desktop-menu.ts window blur",
+      "desktop-menu.ts window keydown",
+      "desktop-menu.ts window resize",
+      "desktop-menu.ts window vc-desktop-command"
     ],
     "callbacks": [
       "desktop-menu.ts new MutationObserver",
       "desktop-menu.ts new ResizeObserver"
     ],
     "fields": [
-      "desktop-menu.ts creates button",
-      "desktop-menu.ts creates button",
+      "desktop-menu.ts button data-command=\"${id}\"",
       "desktop-menu.ts button data-group=\"${g}\"",
-      "desktop-menu.ts button data-group=\"\"",
-      "desktop-menu.ts button data-command=\"${id}\""
+      "desktop-menu.ts creates button",
+      "desktop-menu.ts creates button"
     ]
   },
   "thread-travel": {
     "title": "Move through a long conversation",
     "check": "Check the first and latest arrows, individual turns, a continuous drag within one answer, keyboard access, resize and new output while reading. Keep the draft intact.",
     "events": [
-      "thread-travel.ts sc scroll"
+      "thread-travel.ts sc pointerdown",
+      "thread-travel.ts sc scroll",
+      "thread-travel.ts sc touchstart",
+      "thread-travel.ts sc wheel"
     ],
     "callbacks": [
-      "thread-travel.ts up.onclick",
       "thread-travel.ts down.onclick",
+      "thread-travel.ts new MutationObserver",
+      "thread-travel.ts new ResizeObserver",
+      "thread-travel.ts track.onkeydown",
       "thread-travel.ts track.onpointerdown",
       "thread-travel.ts track.onpointermove",
-      "thread-travel.ts track.onkeydown",
-      "thread-travel.ts new ResizeObserver",
-      "thread-travel.ts new MutationObserver"
+      "thread-travel.ts up.onclick"
     ],
     "fields": [
       "thread-travel.ts button id=\"thread-first\"",
@@ -3314,18 +3725,21 @@
     "title": "Read, copy and preview an answer",
     "check": "Keep clipboard content exact, protect spreadsheet cells, restrict previews to inert content and local media, wrap long links and fold noisy logs.",
     "actions": [
-      "thread-navigate",
       "copy-review-link",
       "thread-copy",
+      "thread-file",
+      "thread-navigate",
       "thread-preview",
-      "thread-file"
+      "toggle-user-bubble"
     ],
     "controls": [
       "review-board.ts copy-review-link",
-      "thread-content.ts sets \"thread-navigate\"",
       "thread-content.ts sets \"thread-file\"",
+      "thread-content.ts sets \"thread-navigate\"",
+      "thread-content.ts thread-copy",
       "thread-content.ts thread-preview",
-      "thread-content.ts thread-copy"
+      "thread-content.ts toggle-user-bubble",
+      "thread-content.ts toggle-user-bubble"
     ],
     "callbacks": [
       "thread-content.ts media.onerror"
@@ -3338,45 +3752,45 @@
     "title": "Manage individual saved messages",
     "check": "React, remove, pin, read, stop, reply and restore. Check scope, history, partial speech, permissions and keyboard focus.",
     "actions": [
-      "message-copy",
-      "message-reply",
-      "message-read",
-      "message-pin",
-      "message-restore",
-      "message-delete",
-      "message-remove",
-      "message-emoji",
-      "message-react",
       "message-category",
-      "message-more",
-      "message-replies",
+      "message-copy",
+      "message-delete",
+      "message-emoji",
       "message-goal",
+      "message-jump",
       "message-link",
-      "message-jump"
+      "message-more",
+      "message-pin",
+      "message-react",
+      "message-read",
+      "message-remove",
+      "message-replies",
+      "message-reply",
+      "message-restore"
     ],
     "controls": [
-      "message-actions.ts message-restore",
+      "message-actions.ts message-category",
+      "message-actions.ts message-delete",
+      "message-actions.ts message-emoji",
+      "message-actions.ts message-goal",
+      "message-actions.ts message-jump",
+      "message-actions.ts message-link",
       "message-actions.ts message-remove",
       "message-actions.ts message-replies",
-      "message-actions.ts message-emoji",
-      "message-actions.ts message-category",
-      "message-actions.ts message-goal",
-      "message-actions.ts message-link",
-      "message-actions.ts message-jump",
-      "message-actions.ts message-delete"
+      "message-actions.ts message-restore"
     ],
     "events": [
+      "duet.ts on thread",
+      "duet.ts on voice",
+      "duet.ts window focus",
+      "message-actions.ts $(\"input\",box)! input",
       "message-actions.ts box cancel",
       "message-actions.ts box click",
       "message-actions.ts box keydown",
-      "message-actions.ts on reading",
-      "message-actions.ts $(\"input\",box)! input",
       "message-actions.ts on nav",
+      "message-actions.ts on reading",
       "message-actions.ts on thread",
-      "message-actions.ts window resize",
-      "duet.ts on voice",
-      "duet.ts on thread",
-      "duet.ts window focus"
+      "message-actions.ts window resize"
     ],
     "callbacks": [
       "duet.ts source.onended"
@@ -3386,8 +3800,8 @@
       "message-actions.ts input id=\"emoji-search\""
     ],
     "requests": [
-      "message-actions.ts PATCH /api/threads/{}/messages/{}",
-      "duet.ts POST /api/voice/prepare"
+      "duet.ts POST /api/voice/prepare",
+      "message-actions.ts PATCH /api/threads/{}/messages/{}"
     ],
     "endpoints": [
       "PATCH /api/threads/{id}/messages/{message_id} -> lib.rs:patch_chat_message"
@@ -3397,18 +3811,18 @@
     "title": "Set up local speech",
     "check": "Start from a clean profile. Check provider status, consent, retry, pack selection and Later without writing before consent.",
     "events": [
-      "voice-setup.ts box change",
-      "voice-setup.ts box cancel"
+      "voice-setup.ts box cancel",
+      "voice-setup.ts box change"
     ],
     "callbacks": [
-      "voice-setup.ts later.onclick",
-      "voice-setup.ts install.onclick"
+      "voice-setup.ts install.onclick",
+      "voice-setup.ts later.onclick"
     ],
     "fields": [
-      "voice-setup.ts creates dialog",
-      "voice-setup.ts input type=\"radio\"",
       "voice-setup.ts button",
-      "voice-setup.ts button"
+      "voice-setup.ts button",
+      "voice-setup.ts creates dialog",
+      "voice-setup.ts input type=\"radio\""
     ],
     "requests": [
       "voice-setup.ts GET /api/voice/packs",
@@ -3425,155 +3839,151 @@
       "restore-chat"
     ],
     "controls": [
-      "settings-view.ts restore-chat",
-      "settings-view.ts ctx-delete"
+      "settings/general.ts ctx-delete",
+      "settings/general.ts restore-chat"
     ],
     "events": [
-      "settings-view.ts on threads",
-      "settings-view.ts document input"
+      "settings/general.ts on threads",
+      "voice/bindings.ts document input"
     ],
     "fields": [
-      "settings-view.ts input id=\"archive-filter\""
+      "settings/general.ts input id=\"archive-filter\""
     ]
   },
   "project-checks": {
     "title": "Review changes and security",
     "check": "Check local files and revisions in the dedicated workspaces. Switch projects, filter history, inspect PR coverage and triage warnings. Send a fix only to a verified origin thread. Check VectoCheck rules and the optional desktop guard.",
     "actions": [
-      "project-checks",
-      "check-models",
+      "check-file",
       "check-fix",
-      "check-new",
+      "check-guard",
       "check-index",
-      "check-tab",
-      "check-reload",
-      "check-project",
+      "check-models",
+      "check-new",
       "check-options",
       "check-pref",
+      "check-project",
+      "check-pull",
+      "check-reload",
       "check-report",
       "check-rule",
-      "check-guard",
-      "check-toggle",
-      "check-pull",
       "check-section",
+      "check-tab",
       "check-this-pull",
-      "scan-changes",
-      "check-file"
+      "check-toggle",
+      "project-checks",
+      "scan-changes"
     ],
     "controls": [
       "check-views.ts ${action}",
-      "check-views.ts check-new",
-      "check-views.ts check-reload",
-      "check-views.ts check-options",
-      "check-views.ts project-checks",
-      "check-views.ts nav",
-      "check-views.ts check-index",
-      "check-views.ts nav",
-      "check-views.ts gh-open-settings",
-      "check-views.ts check-pull",
-      "check-views.ts check-pull",
-      "check-views.ts check-rule",
-      "check-views.ts check-project",
-      "check-views.ts check-report",
-      "check-views.ts check-report",
-      "check-views.ts check-guard",
-      "check-views.ts check-models",
-      "check-views.ts scan-changes",
-      "check-views.ts check-fix",
       "check-views.ts check-file",
+      "check-views.ts check-fix",
+      "check-views.ts check-guard",
+      "check-views.ts check-index",
+      "check-views.ts check-models",
       "check-views.ts check-new",
+      "check-views.ts check-new",
+      "check-views.ts check-options",
+      "check-views.ts check-pref",
+      "check-views.ts check-project",
+      "check-views.ts check-pull",
+      "check-views.ts check-pull",
+      "check-views.ts check-reload",
+      "check-views.ts check-report",
+      "check-views.ts check-report",
+      "check-views.ts check-rule",
       "check-views.ts check-this-pull",
       "check-views.ts check-toggle",
-      "check-views.ts check-pref",
+      "check-views.ts gh-open-settings",
+      "check-views.ts nav",
+      "check-views.ts nav",
+      "check-views.ts project-checks",
+      "check-views.ts scan-changes",
       "sidebar.ts project-checks",
       "sidebar.ts project-checks"
     ],
     "events": [
-      "project-checks.ts document submit",
-      "project-checks.ts document input",
       "project-checks.ts document change",
+      "project-checks.ts document input",
+      "project-checks.ts document submit",
       "project-checks.ts on event"
     ],
     "fields": [
-      "check-views.ts select",
-      "check-views.ts input id=\"review-filter\"",
+      "check-views.ts button type=\"submit\"",
       "check-views.ts form id=\"ck-form\"",
       "check-views.ts input",
-      "check-views.ts textarea id=\"check-context\"",
-      "check-views.ts button type=\"submit\"",
-      "check-views.ts select data-n=\"${i}\""
+      "check-views.ts input id=\"review-filter\"",
+      "check-views.ts select",
+      "check-views.ts select data-n=\"${i}\"",
+      "check-views.ts textarea id=\"check-context\""
     ],
     "requests": [
-      "project-checks.ts GET /api/projects/{}/checks",
-      "project-checks.ts GET /api/projects/{}/worktrees",
       "project-checks.ts GET /api/project-checks/guard",
       "project-checks.ts GET /api/project-checks/repositories",
+      "project-checks.ts GET /api/projects/{}/checks",
+      "project-checks.ts GET /api/projects/{}/github/reviews",
       "project-checks.ts GET /api/projects/{}/github/reviews",
       "project-checks.ts GET /api/projects/{}/rules",
-      "project-checks.ts POST /api/projects/{}/checks",
-      "project-checks.ts GET /api/projects/{}/github/reviews",
+      "project-checks.ts GET /api/projects/{}/worktrees",
       "project-checks.ts PATCH /api/projects/{}/checks",
-      "project-checks.ts POST /api/providers/detect-local",
+      "project-checks.ts POST /api/project-checks/guard",
+      "project-checks.ts POST /api/projects/{}/checks",
       "project-checks.ts POST /api/projects/{}/checks/fix",
-      "project-checks.ts POST /api/project-checks/guard"
+      "project-checks.ts POST /api/providers/detect-local"
     ],
     "endpoints": [
-      "GET /api/projects/{id}/github/reviews -> lib.rs:project_checks::inbox",
-      "GET /api/projects/{id}/checks -> lib.rs:project_checks::list",
-      "POST /api/projects/{id}/checks -> lib.rs:project_checks::run",
-      "PATCH /api/projects/{id}/checks -> lib.rs:project_checks::decide",
-      "GET /api/project-checks/repositories -> lib.rs:project_checks::repositories",
-      "POST /api/projects/{id}/checks/fix -> lib.rs:project_checks::fix::start",
-      "GET /api/projects/{id}/rules -> lib.rs:project_checks::rules",
       "GET /api/project-checks/guard -> lib.rs:project_checks::guard::show",
-      "POST /api/project-checks/guard -> lib.rs:project_checks::guard::configure"
+      "GET /api/project-checks/repositories -> lib.rs:project_checks::repositories",
+      "GET /api/projects/{id}/checks -> lib.rs:project_checks::list",
+      "GET /api/projects/{id}/github/reviews -> lib.rs:project_checks::inbox",
+      "GET /api/projects/{id}/rules -> lib.rs:project_checks::rules",
+      "PATCH /api/projects/{id}/checks -> lib.rs:project_checks::decide",
+      "POST /api/project-checks/guard -> lib.rs:project_checks::guard::configure",
+      "POST /api/projects/{id}/checks -> lib.rs:project_checks::run",
+      "POST /api/projects/{id}/checks/fix -> lib.rs:project_checks::fix::start"
     ]
   },
   "attachments": {
     "title": "Read attachments and save a copy of a result",
     "check": "Paste a long draft, extract a local document, inspect OCR, mark an image, cancel and confirm sharing, then save a project file without replacing the original. Check expired ownership and unsupported models.",
-    "events": [
-      "composer.ts ta vc-paste",
-      "composer.ts ta paste"
-    ],
     "callbacks": [
-      "attachments.ts input.onchange",
-      "attachments.ts open.onclick",
-      "attachments.ts remove.onclick",
       "attachments.ts b.onclick",
       "attachments.ts b.onclick",
-      "attachments.ts d.querySelector(\"button\")!.onclick",
-      "attachments.ts d.onclose",
-      "attachments.ts copy.onclick",
-      "attachments.ts draw.onclick",
       "attachments.ts b.onclick",
+      "attachments.ts canvas.onlostpointercapture",
       "attachments.ts canvas.onpointerdown",
       "attachments.ts canvas.onpointermove",
-      "attachments.ts canvas.onlostpointercapture",
-      "attachments.ts undo.onclick",
-      "attachments.ts save.onclick",
+      "attachments.ts copy.onclick",
+      "attachments.ts d.onclose",
+      "attachments.ts d.querySelector(\"button\")!.onclick",
+      "attachments.ts draw.onclick",
+      "attachments.ts input.onchange",
       "attachments.ts ocr.onclick",
+      "attachments.ts open.onclick",
+      "attachments.ts remove.onclick",
+      "attachments.ts save.onclick",
+      "attachments.ts undo.onclick",
       "composer.ts new MutationObserver",
-      "document-reader.ts media.onloadedmetadata",
       "document-reader.ts media.onerror",
-      "output-files.ts save.onclick",
+      "document-reader.ts media.onloadedmetadata",
       "output-files.ts copy.onclick",
+      "output-files.ts save.onclick",
       "output-files.ts toggle.onclick",
       "thread-content.ts files.onclick"
     ],
     "fields": [
-      "attachments.ts creates input",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts button",
+      "attachments.ts creates button",
       "attachments.ts creates button",
       "attachments.ts creates button",
       "attachments.ts creates dialog",
-      "attachments.ts creates button",
-      "attachments.ts button",
-      "attachments.ts button",
-      "attachments.ts button",
-      "attachments.ts button",
-      "attachments.ts button",
-      "attachments.ts button",
-      "attachments.ts button",
+      "attachments.ts creates input",
       "output-files.ts creates a",
       "output-files.ts creates button",
       "output-files.ts creates button",
@@ -3582,6 +3992,10 @@
     "requests": [
       "output-files.ts GET /api/projects/{}/file-content",
       "output-files.ts GET /api/projects/{}/file-content"
+    ],
+    "events": [
+      "composer/attachments.ts ta paste",
+      "composer/attachments.ts ta vc-paste"
     ]
   }
 }

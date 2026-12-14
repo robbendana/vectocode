@@ -64,8 +64,12 @@ with TemporaryDirectory() as tmp:
         tid=t["id"]
         chat="threads/"+tid
         row=chat+"/messages/fixture"
-        with sqlite3.connect(home/"data"/"vectocode.sqlite") as db:
-            db.execute("INSERT INTO messages(id,thread_id,role,content,created_at) VALUES(?,?,'assistant','Keep me',1)",("fixture",tid))
+        db=sqlite3.connect(home/"data"/"vectocode.sqlite")
+        try:
+            with db:
+                db.execute("INSERT INTO messages(id,thread_id,role,content,created_at) VALUES(?,?,'assistant','Keep me',1)",("fixture",tid))
+        finally:
+            db.close()
         change=dict(worktree="main",projectId=pid,action="pin",expectedContent="Keep me",expectedReaction="",expectedPinned=False,reaction="")
         call(row,dict(change,projectId="other"),"PATCH",409)
         call(row,change,"PATCH")

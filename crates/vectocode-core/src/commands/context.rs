@@ -99,6 +99,29 @@ fn clip(masker: &SecretMasker, text: &str, limit: usize) -> String {
     masker.mask(text).chars().take(limit).collect()
 }
 
+fn collect_snippet_rows(
+    mut rows: rusqlite::Rows<'_>,
+    masker: &SecretMasker,
+) -> DbResult<Vec<Value>> {
+    let mut turns = Vec::new();
+    let mut bytes = 0;
+    while let Some(row) = rows.next()? {
+        let text: String = row.get(1)?;
+        // A provider may have echoed the prompt. Don't nest the old summary.
+        if text.contains(PRELUDE) {
+            continue;
+        }
+        let value = json!({"role":row.get::<_,String>(0)?, "excerpt":clip(masker, &text, 340)});
+        bytes += value.to_string().len();
+        if bytes > MAX_SUMMARY_BYTES / 2 {
+            break;
+        }
+        turns.push(value);
+    }
+    turns.reverse();
+    Ok(turns)
+}
+
 fn snippets(
     db: &Db,
     thread: &str,
@@ -114,24 +137,25 @@ fn snippets(
                AND kind = 'chat' AND role IN ('user', 'assistant')
              ORDER BY rowid DESC LIMIT 12",
         )?;
-        let mut rows = stmt.query(params![thread, key, after, omit])?;
-        let mut turns = Vec::new();
-        let mut bytes = 0;
-        while let Some(row) = rows.next()? {
-            let text: String = row.get(1)?;
-            // A provider may have echoed the prompt. Don't nest the old summary.
-            if text.contains(PRELUDE) {
-                continue;
-            }
-            let value = json!({"role":row.get::<_,String>(0)?, "excerpt":clip(masker, &text, 340)});
-            bytes += value.to_string().len();
-            if bytes > MAX_SUMMARY_BYTES / 2 {
-                break;
-            }
-            turns.push(value);
+        let turns = collect_snippet_rows(stmt.query(params![thread, key, after, omit])?, masker)?;
+        if !turns.is_empty() {
+            return Ok(turns);
         }
-        turns.reverse();
-        Ok(turns)
+        // Fallback: retain recent turns from the exact same checkout across model switches
+        // or Planner + Executor pairing while strictly isolating different checkouts.
+        let mut fallback = c.prepare(
+            "SELECT role, content FROM messages
+             WHERE thread_id = ?1
+               AND context_key IS NOT NULL
+               AND json_valid(context_key)
+               AND json_extract(context_key, '$[2]') IS NOT NULL
+               AND json_extract(context_key, '$[2]') = json_extract(?2, '$[2]')
+               AND rowid > ?3
+               AND id != COALESCE(?4, '')
+               AND kind = 'chat' AND role IN ('user', 'assistant')
+             ORDER BY rowid DESC LIMIT 12",
+        )?;
+        collect_snippet_rows(fallback.query(params![thread, key, after, omit])?, masker)
     })
 }
 
@@ -411,17 +435,26 @@ mod tests {
         assert!(value.contains("Keep original task") && value.contains("current update"));
         assert!(!value.contains("sensitive-fixture-321"));
         assert_eq!(value.matches(PRELUDE).count(), 1);
+        // Different checkout must remain strictly isolated.
         assert_eq!(
             prompt(&scope("local", "local:fixture", Some("other-checkout")).unwrap()),
             "continue"
         );
-        assert_eq!(
-            prompt(&scope("other", "local:fixture", Some(&checkout)).unwrap()),
-            "continue"
+        // Same checkout across a model or provider switch retains recent masked turns
+        // without leaking the previous model's compacted checkpoint.
+        let switched_provider = prompt(&scope("other", "local:fixture", Some(&checkout)).unwrap());
+        assert!(
+            switched_provider.contains("Turn 15")
+                && !switched_provider.contains("Keep original task")
+                && !switched_provider.contains("sensitive-fixture-321"),
+            "cross-provider same-checkout history should retain masked recent turns: {switched_provider}"
         );
-        assert_eq!(
-            prompt(&scope("local", "local:other", Some(&checkout)).unwrap()),
-            "continue"
+        let switched_model = prompt(&scope("local", "local:other", Some(&checkout)).unwrap());
+        assert!(
+            switched_model.contains("Turn 15")
+                && !switched_model.contains("Keep original task")
+                && !switched_model.contains("sensitive-fixture-321"),
+            "cross-model same-checkout history should retain masked recent turns: {switched_model}"
         );
         db.with(|c| {
             let row:(String,Option<String>,i64,i64)=c.query_row(

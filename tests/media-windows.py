@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-Fixture = runpy.run_path(str(Path(__file__).with_name("engine-recovery.py")))["Fixture"]
+engine = runpy.run_path(str(Path(__file__).with_name("engine-recovery.py")))
+Fixture = engine["Fixture"]
 
 
 def sample(target, seconds, sound):
@@ -33,9 +34,7 @@ def fake_speech(f):
     (folder / "verified").write_bytes(hashlib.sha256(lock.read_bytes()).digest())
     for item in ["model/tiny-decoder.int8.onnx", "core.whl", "binding.whl"]:
         (folder / item).touch()
-    wrapper = f.bin / "python3"
-    wrapper.unlink()
-    wrapper.write_text("#!" + sys.executable + "\n" + '''
+    engine["install_py_shim"](f.bin, "python3", "#!" + sys.executable + "\n" + '''
 import io,json,sys,wave
 header = json.loads(sys.stdin.buffer.readline())
 assert header["action"]=="transcribe" and header["pack"]=="whisper"
@@ -45,28 +44,36 @@ assert 0 < audio.getnframes() <= 240000
 assert any(audio.readframes(audio.getnframes()))
 print("synthetic speech response")
 ''')
-    wrapper.chmod(0o700)
 
 
 def run(f):
     for tool in ("ffmpeg", "ffprobe"):
-        (f.bin / tool).symlink_to(shutil.which(tool))
+        engine["link_tool"](f.bin, tool, shutil.which(tool))
     video = f.repo / "sample.mp4"
     sample(video, 67, True)
     sample(f.repo / "silent.mp4", 2, False)
     (f.repo / "broken.mp4").write_bytes(b"invalid")
-    (f.repo / "external").symlink_to(f.root)
-    (f.repo / "alias.mp4").symlink_to(video)
+    engine["link_dir"](f.repo / "external", f.root)
+    has_file_symlink = False
+    try:
+        (f.repo / "alias.mp4").symlink_to(video)
+        has_file_symlink = True
+    except OSError:
+        has_file_symlink = False
     f.start()
     pid = f.api("projects", {"name":"Local media","path":str(f.repo)})["project"]["id"]
     request = dict(projectId=pid, worktree="main", path="sample.mp4")
     def window(status=200, **kw):
         return f.api("media/extract", {**request,**kw},status)
-    for invalid in ["../sample.mp4","/etc/video.mp4","external/repo/sample.mp4","alias.mp4",".env"]:
+    invalid_paths = ["../sample.mp4","/etc/video.mp4","external/repo/sample.mp4",".env"]
+    if has_file_symlink:
+        invalid_paths.append("alias.mp4")
+    for invalid in invalid_paths:
         window(403,path=invalid)
         f.api("media/inspect",dict(request,path=invalid),403)
+    linked_stream_path = "alias.mp4" if has_file_symlink else "external/repo/sample.mp4"
     try:
-        urlopen(f.base+"/api/media/stream?project_id="+pid+"&path=alias.mp4",timeout=5)
+        urlopen(f.base+"/api/media/stream?project_id="+pid+"&path="+linked_stream_path,timeout=5)
         raise AssertionError("Linked media stream was opened")
     except HTTPError as err:
         assert err.code==403
@@ -115,7 +122,7 @@ def run(f):
         assert r.status==206 and r.read()==b"\0"*4
     large=window(maxFrames=1,startSec=60,transcribe=False)
     assert large["sizeBytes"]==size and large["keyframes"][0]["timestampSec"]==60
-    (f.bin / "ffmpeg").unlink()
+    engine["remove_tool"](f.bin, "ffmpeg")
     assert "ffmpeg" in json.dumps(window(400,maxFrames=1))
     assert not f.calls("claude") and not f.calls("codex")
     print("PASS    Source invalidation, seek and extraction from a >2 GiB sparse file, missing decoder, zero provider calls")

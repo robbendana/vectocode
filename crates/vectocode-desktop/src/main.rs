@@ -130,18 +130,55 @@ fn extract_embedded_ui_dist<R: Runtime>(
     }
 }
 
-fn find_ui_dist<R: Runtime>(assets: &dyn Assets<R>, data_dir: &Path) -> PathBuf {
+fn use_dev_ui_dist_override() -> bool {
+    std::env::var("VECTOCODE_DEV_UI_DIST")
+        .ok()
+        .map(|v| {
+            let s = v.trim();
+            s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes")
+        })
+        .unwrap_or(false)
+}
+
+fn find_disk_ui_dist() -> Option<PathBuf> {
     let direct = resolve_ui_dist_dir();
     if direct.join("index.html").is_file() {
-        return direct;
+        return Some(direct);
     }
     if let Ok(exe) = std::env::current_exe() {
         for ancestor in exe.ancestors().skip(1).take(5) {
             let candidate = ancestor.join("ui").join("dist");
             if candidate.join("index.html").is_file() {
-                return candidate;
+                return Some(candidate);
             }
         }
+    }
+    None
+}
+
+fn select_ui_dist<R: Runtime>(
+    assets: &dyn Assets<R>,
+    data_dir: &Path,
+    is_release: bool,
+    dev_override: bool,
+    disk_candidate: Option<PathBuf>,
+) -> PathBuf {
+    if is_release && !dev_override {
+        if let Some(extracted) = extract_embedded_ui_dist(assets, data_dir) {
+            tracing::info!(
+                "Using immutable embedded VectoCode UI assets extracted to {}",
+                extracted.display()
+            );
+            return extracted;
+        }
+        tracing::warn!(
+            "Embedded VectoCode UI assets unavailable in release build; falling back to disk ui/dist"
+        );
+    }
+    if let Some(disk) = disk_candidate
+        && disk.join("index.html").is_file()
+    {
+        return disk;
     }
     if let Some(extracted) = extract_embedded_ui_dist(assets, data_dir) {
         tracing::info!(
@@ -150,7 +187,18 @@ fn find_ui_dist<R: Runtime>(assets: &dyn Assets<R>, data_dir: &Path) -> PathBuf 
         );
         return extracted;
     }
-    direct
+    resolve_ui_dist_dir()
+}
+
+fn find_ui_dist<R: Runtime>(assets: &dyn Assets<R>, data_dir: &Path) -> PathBuf {
+    let is_release = cfg!(not(debug_assertions));
+    let dev_override = use_dev_ui_dist_override();
+    let disk_candidate = if is_release && !dev_override {
+        None
+    } else {
+        find_disk_ui_dist()
+    };
+    select_ui_dist(assets, data_dir, is_release, dev_override, disk_candidate)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -267,7 +315,7 @@ fn shutdown_desktop_runtime(state: &AppState, data_dir: &Path) {
     let _ = state.voice.end_desktop_call(&state.db, &state.vault);
     state.run_registry.stop_on_exit();
     let engine = state.clone();
-    let _ = state.keep_awake.set_enabled(false);
+    state.shutdown();
     let browser = state.live_browser.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -746,6 +794,56 @@ mod tests {
             index_html.contains("VectoCode"),
             "extracted index.html should contain VectoCode"
         );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn release_mode_prefers_immutable_embedded_ui_dist_unless_dev_override_is_set() {
+        let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let tmp = std::env::temp_dir().join(format!(
+            "vectocode-desktop-ui-release-pref-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let disk_dir = tmp.join("mutable-repo-dist");
+        std::fs::create_dir_all(&disk_dir).expect("create fake disk ui/dist");
+        std::fs::write(
+            disk_dir.join("index.html"),
+            "<!doctype html><title>Mutable Disk Copy</title>",
+        )
+        .expect("write fake disk index.html");
+
+        let release_choice =
+            select_ui_dist(context.assets(), &tmp, true, false, Some(disk_dir.clone()));
+        assert_eq!(
+            release_choice,
+            tmp.join("ui-dist"),
+            "release build must ignore mutable disk ui/dist and prefer embedded assets"
+        );
+        let release_html = std::fs::read_to_string(release_choice.join("index.html"))
+            .expect("embedded index.html should be extracted");
+        assert!(
+            release_html.contains("VectoCode"),
+            "release build should serve embedded VectoCode bundle"
+        );
+
+        let override_choice =
+            select_ui_dist(context.assets(), &tmp, true, true, Some(disk_dir.clone()));
+        assert_eq!(
+            override_choice, disk_dir,
+            "VECTOCODE_DEV_UI_DIST=1 should allow loading disk ui/dist even in release mode"
+        );
+
+        let debug_choice =
+            select_ui_dist(context.assets(), &tmp, false, false, Some(disk_dir.clone()));
+        assert_eq!(
+            debug_choice, disk_dir,
+            "debug builds should continue preferring disk ui/dist for fast iteration"
+        );
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

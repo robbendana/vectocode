@@ -1,6 +1,8 @@
+import { audioArbiter, type CapturePipeline } from "./audio-arbiter";
 import { micOn, micOff, micLevel } from "./mic-feedback";
-// Web Audio API 16 kHz mono PCM16 mic capture & 24 kHz mono PCM16 speaker playback queue.
-// Falls back cleanly when microphone hardware or AudioContext is unavailable.
+// Web Audio API 16 kHz mono PCM16 mic capture (AudioWorkletNode with graceful
+// ScriptProcessorNode fallback) & 24 kHz mono PCM16 speaker playback queue
+// routed through the singleton AudioArbitrator.
 
 export interface PcmCaptureOpts {
   field?: HTMLElement;
@@ -11,19 +13,16 @@ export interface PcmCaptureOpts {
 }
 
 let captureEpoch = 0;
-let capCtx: AudioContext | null = null;
-let capStream: MediaStream | null = null;
-let capSource: MediaStreamAudioSourceNode | null = null;
-let capNode: ScriptProcessorNode | null = null;
-let redirect: ((opts: PcmCaptureOpts) => void) | null = null;
+let capturePipeline: CapturePipeline | null = null;
+let redirectHandler: ((opts: PcmCaptureOpts) => void) | null = null;
 let micMuted = false;
 let inputField: HTMLElement | undefined;
 let agentMuted = false;
 let vadSpeaking = false;
 let vadLastActive = 0;
 
-let playCtx: AudioContext | null = null;
 let nextPlayTime = 0;
+let pcmPlaybackEndMs = 0;
 const activeSources = new Set<AudioBufferSourceNode>();
 let capBuf: number[] = [];
 
@@ -34,7 +33,10 @@ function resampleChunk16k(chunk: number[], chunkSamples: number, ratio: number):
     const b = Math.max(a + 1, Math.floor((i + 1) * ratio));
     let sum = 0;
     let count = 0;
-    for (let j = a; j < b && j < chunk.length; j++) { sum += chunk[j]; count++; }
+    for (let j = a; j < b && j < chunk.length; j++) {
+      sum += chunk[j];
+      count++;
+    }
     const s = Math.max(-1, Math.min(1, count ? sum / count : 0));
     out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
   }
@@ -44,8 +46,6 @@ function resampleChunk16k(chunk: number[], chunkSamples: number, ratio: number):
 export async function startPcmCapture(opts: PcmCaptureOpts): Promise<boolean> {
   stopPcmCapture();
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return false;
-  const Ctor = window.AudioContext || (window as any).webkitAudioContext;
-  if (!Ctor) return false;
   const epoch = captureEpoch;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -56,22 +56,18 @@ export async function startPcmCapture(opts: PcmCaptureOpts): Promise<boolean> {
       stream.getTracks().forEach((track) => track.stop());
       return false;
     }
-    capStream = stream;
-    try { capCtx = new Ctor({ sampleRate: 16000 }); } catch { capCtx = new Ctor(); }
-    if (capCtx.state === "suspended") await capCtx.resume();
-    if (epoch !== captureEpoch) return false;
-    capSource = capCtx.createMediaStreamSource(stream);
-    capNode = capCtx.createScriptProcessor(2048, 1, 1);
-    redirect = (next) => { capBuf = []; vadSpeaking = false; vadLastActive = 0; opts = next; };
-    const muteGain = capCtx.createGain();
-    muteGain.gain.value = 0;
-    const ratio = (capCtx?.sampleRate ?? 16000) / 16000;
+    let currentOpts = opts;
+    let sampleRate = 16000;
     const chunkSamples = 1600;
-    const need = Math.max(chunkSamples, Math.round(chunkSamples * ratio));
-    capNode.onaudioprocess = (ev) => {
+    const processSamples = (samples: Float32Array) => {
       if (epoch !== captureEpoch) return;
-      if (micMuted) { capBuf = []; opts.onLevel(0); return; }
-      const samples = ev.inputBuffer.getChannelData(0);
+      if (micMuted) {
+        capBuf = [];
+        currentOpts.onLevel(0);
+        return;
+      }
+      const ratio = sampleRate / 16000;
+      const need = Math.max(chunkSamples, Math.round(chunkSamples * ratio));
       for (let i = 0; i < samples.length; i++) capBuf.push(samples[i]);
       const now = performance.now();
       while (capBuf.length >= need) {
@@ -80,27 +76,42 @@ export async function startPcmCapture(opts: PcmCaptureOpts): Promise<boolean> {
         for (let i = 0; i < chunk.length; i++) sumSq += chunk[i] * chunk[i];
         const rms = Math.sqrt(sumSq / Math.max(1, chunk.length));
         micLevel("pcm", Math.min(1, rms * 6));
-        opts.onLevel(Math.min(1, rms * 6));
+        currentOpts.onLevel(Math.min(1, rms * 6));
         if (rms > 0.015) {
-          if (!vadSpeaking) opts.onVoiceActivity?.();
+          if (!vadSpeaking) currentOpts.onVoiceActivity?.();
           vadSpeaking = true;
           vadLastActive = now;
         }
         const pcm16 = resampleChunk16k(chunk, chunkSamples, ratio);
-        opts.onFrame(pcm16.buffer as ArrayBuffer);
+        currentOpts.onFrame(pcm16.buffer as ArrayBuffer);
         if (vadSpeaking && now - vadLastActive > 800) {
           vadSpeaking = false;
-          opts.onCommit?.();
+          currentOpts.onCommit?.();
         }
       }
     };
-    capSource.connect(capNode);
-    capNode.connect(muteGain);
-    muteGain.connect(capCtx.destination);
+    const pipeline = await audioArbiter.createCapturePipeline(
+      stream,
+      processSamples,
+      () => epoch !== captureEpoch,
+    );
+    if (!pipeline || epoch !== captureEpoch) {
+      pipeline?.stop();
+      return false;
+    }
+    sampleRate = pipeline.sampleRate;
+    capturePipeline = pipeline;
+    redirectHandler = (next) => {
+      capBuf = [];
+      vadSpeaking = false;
+      vadLastActive = 0;
+      currentOpts = next;
+    };
     inputField = opts.field;
     if (!micMuted) micOn("pcm", inputField);
     return true;
-  } catch {
+  } catch (err) {
+    console.warn("[audio-pcm] failed to start PCM capture:", err);
     if (epoch === captureEpoch) stopPcmCapture();
     return false;
   }
@@ -108,33 +119,35 @@ export async function startPcmCapture(opts: PcmCaptureOpts): Promise<boolean> {
 
 export function stopPcmCapture(): void {
   ++captureEpoch;
-  redirect = null;
+  redirectHandler = null;
   vadSpeaking = false;
   capBuf = [];
-  try { capNode?.disconnect(); } catch { /* none */ }
-  try { capSource?.disconnect(); } catch { /* none */ }
-  try { capStream?.getTracks().forEach((t) => t.stop()); } catch { /* none */ }
-  try { void capCtx?.close(); } catch { /* none */ }
+  const pipe = capturePipeline;
+  capturePipeline = null;
+  pipe?.stop();
   micOff("pcm");
   inputField = undefined;
-  capNode = null; capSource = null; capStream = null; capCtx = null;
 }
 
 export function setPcmMicMuted(muted: boolean): void {
   micMuted = muted;
-  if (muted) { vadSpeaking = false; micOff("pcm"); }
-  else if (isPcmCapturing()) micOn("pcm", inputField);
+  if (muted) {
+    vadSpeaking = false;
+    micOff("pcm");
+  } else if (isPcmCapturing()) {
+    micOn("pcm", inputField);
+  }
 }
 
 export function isPcmCapturing(): boolean {
-  return !!capStream && !!capNode;
+  return !!capturePipeline;
 }
 
 // Transfer the existing stream to a local-only recording, with no overlap,
 // sample carryover or second permission request. Resuming starts a fresh input.
 export function redirectPcmCapture(next: PcmCaptureOpts): boolean {
-  if (!isPcmCapturing() || !redirect) return false;
-  redirect(next);
+  if (!isPcmCapturing() || !redirectHandler) return false;
+  redirectHandler(next);
   inputField = next.field;
   if (!micMuted) micOn("pcm", inputField);
   return true;
@@ -151,14 +164,12 @@ export function playPcm24k(data: ArrayBuffer | string, sampleRate = 24000, speed
   if (agentMuted) return;
   const buf = typeof data === "string" ? decodeBase64(data) : data;
   if (buf.byteLength < 2) return;
-  const Ctor = typeof window !== "undefined" ? (window.AudioContext || (window as any).webkitAudioContext) : null;
-  if (!Ctor) return;
+  const playCtx = audioArbiter.getPlaybackContext({ sampleRate });
+  if (!playCtx) return;
   try {
-    if (!playCtx || playCtx.state === "closed") {
-      try { playCtx = new Ctor({ sampleRate }); } catch { playCtx = new Ctor(); }
-      nextPlayTime = 0;
+    if (playCtx.state === "suspended") {
+      void playCtx.resume().catch((err) => console.warn("[audio-pcm] resume playback context:", err));
     }
-    if (playCtx.state === "suspended") void playCtx.resume();
     const n = Math.floor(buf.byteLength / 2);
     const view = new DataView(buf);
     const ab = playCtx.createBuffer(1, n, sampleRate);
@@ -172,18 +183,46 @@ export function playPcm24k(data: ArrayBuffer | string, sampleRate = 24000, speed
     const at = Math.max(playCtx.currentTime + 0.02, nextPlayTime);
     src.start(at);
     nextPlayTime = at + ab.duration / rate;
+    const remainMs = Math.max(0, (nextPlayTime - playCtx.currentTime) * 1000);
+    pcmPlaybackEndMs = Math.max(pcmPlaybackEndMs, Date.now() + remainMs);
     activeSources.add(src);
-    src.onended = () => activeSources.delete(src);
-  } catch { /* audio playback optional in headless environments */ }
+    audioArbiter.trackSource(src);
+    src.onended = () => {
+      activeSources.delete(src);
+      audioArbiter.untrackSource(src);
+      if (activeSources.size === 0) pcmPlaybackEndMs = Math.max(pcmPlaybackEndMs, Date.now());
+    };
+  } catch (err) {
+    console.warn("[audio-pcm] PCM playback skipped:", err);
+  }
+}
+
+export function isPcmPlaying(): boolean {
+  return activeSources.size > 0;
+}
+
+export function lastPcmPlaybackEndMs(): number {
+  return pcmPlaybackEndMs;
 }
 
 export function flushPcmPlayback(): void {
+  const hadAudio = activeSources.size > 0;
   for (const s of activeSources) {
-    try { s.stop(); } catch { /* already stopped */ }
-    try { s.disconnect(); } catch { /* none */ }
+    audioArbiter.untrackSource(s);
+    try {
+      s.stop();
+    } catch (err) {
+      console.warn("[audio-pcm] stop source during flush:", err);
+    }
+    try {
+      s.disconnect();
+    } catch (err) {
+      console.warn("[audio-pcm] disconnect source during flush:", err);
+    }
   }
   activeSources.clear();
   nextPlayTime = 0;
+  if (hadAudio) pcmPlaybackEndMs = Date.now();
 }
 
 export function setPcmAgentMuted(muted: boolean): void {

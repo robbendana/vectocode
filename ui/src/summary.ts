@@ -2,7 +2,7 @@
 // and bind all reads and actions to the exact header and checkout that opened it.
 import { acts } from "./actions";
 import { q, tryGet } from "./api";
-import { readAccess, selectedProvider } from "./chat-context";
+import { humanToolName, readAccess, selectedProvider } from "./chat-context";
 import type { ConnectorReport } from "./connector-access";
 import { artifactAvailability, latestWorkers, loadArtifacts, loadWork, workAvailable } from "./data";
 import { $, esc, icon } from "./dom";
@@ -141,8 +141,8 @@ function sources(s: Summary) {
   const entries = (report?.entries ?? []).filter(e => e.state === "allowed" || e.state === "configured");
   const manage = link("manage", say("Manage", "Gestionar"), say("Manage model access", "Gestionar acceso del modelo"));
   const shown = entries.slice().sort((a,b) => Number(a.kind === "builtin") - Number(b.kind === "builtin")).slice(0, 2);
-  const rows = shown.map(e => row("sources", e.kind === "builtin" ? "layers" : "plug", e.name,
-    e.state === "allowed" ? say("Allowed", "Permitido") : say("CLI managed", "Gestionado por CLI"), e.id)).join("");
+  const rows = shown.map(e => row("sources", e.kind === "builtin" ? "layers" : "plug", humanToolName(e.name),
+    e.state === "allowed" ? say("Allowed", "Permitido") : say("Via CLI", "Vía CLI"), e.id)).join("");
   const status = report === undefined ? pending() : !report ? unavailable() : say("No sources assigned", "Sin fuentes asignadas");
   const more = entries.length > shown.length ? row("sources", "more", say("View all in Context", "Ver todo en Contexto"), icon("chevr", 13)) : "";
   return section(say("Sources", "Fuentes"), rows + more || empty(status), manage, entries.length ? String(entries.length) : "");

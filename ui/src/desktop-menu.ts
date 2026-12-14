@@ -81,37 +81,102 @@ export function initDesktopMenu() {
   button.setAttribute("aria-haspopup", "menu");
   button.setAttribute("aria-expanded", "false");
   button.setAttribute("aria-keyshortcuts", "F10");
+
   const popup = document.createElement("div");
   popup.id = "desktop-menu";
   popup.setAttribute("role", "menu");
   popup.translate = false;
   popup.hidden = true;
+
+  const rootList = document.createElement("div");
+  rootList.className = "dm-root";
+  const submenu = document.createElement("div");
+  submenu.id = "desktop-submenu";
+  submenu.className = "dm-sub";
+  submenu.setAttribute("role", "menu");
+  submenu.hidden = true;
+  popup.append(rootList, submenu);
   document.body.append(popup);
+
   button.setAttribute("aria-controls", popup.id);
   let target: Target | undefined;
   let group: Group | undefined;
-  const rows = () => $$<HTMLButtonElement>("button", popup);
+  let hoverArmed = false;
+
+  const rootRows = () => $$<HTMLButtonElement>("button[data-group]", rootList);
+  const subRows = () => $$<HTMLButtonElement>("button[data-command]", submenu);
+
+  function closeSubmenu(focusGroup = false) {
+    const prev = group;
+    group = undefined;
+    delete popup.dataset.group;
+    delete submenu.dataset.group;
+    submenu.hidden = true;
+    submenu.replaceChildren();
+    popup.setAttribute("aria-label", label());
+    for (const row of rootRows()) {
+      row.setAttribute("aria-expanded", "false");
+      row.classList.remove("sub-open");
+    }
+    if (focusGroup && prev) {
+      rootRows().find(r => r.dataset.group === prev)?.focus({ preventScroll: true });
+    }
+  }
+
   function close(restore = false) {
     if (!target) return;
     const saved = target;
     target = undefined;
+    group = undefined;
+    hoverArmed = false;
     popup.hidden = true;
-    popup.replaceChildren();
+    submenu.hidden = true;
+    rootList.replaceChildren();
+    submenu.replaceChildren();
+    delete popup.dataset.group;
+    delete submenu.dataset.group;
     button.setAttribute("aria-expanded", "false");
     if (restore && saved.scope === scope() && !blocked()) {
       saved.edit.restore();
-      if (document.activeElement === document.body) button.focus({preventScroll: true});
+      if (document.activeElement === document.body) button.focus({ preventScroll: true });
     }
   }
+
+  function placeSubmenu() {
+    if (!target || !group || submenu.hidden) return;
+    const popRect = popup.getBoundingClientRect();
+    const trigger = rootRows().find(r => r.dataset.group === group);
+    const rowRect = trigger?.getBoundingClientRect() ?? popRect;
+    submenu.style.top = "0px";
+    submenu.style.left = "0px";
+    submenu.style.maxHeight = Math.max(140, innerHeight - 16) + "px";
+    const subRect = submenu.getBoundingClientRect();
+    const gap = 2;
+    let left = Math.round(popRect.right + gap);
+    let flipped = false;
+    if (left + subRect.width > innerWidth - 8) {
+      left = Math.max(8, Math.round(popRect.left - subRect.width - gap));
+      flipped = true;
+    }
+    const maxTop = Math.max(8, innerHeight - subRect.height - 8);
+    const top = Math.max(8, Math.min(Math.round(rowRect.top - 5), maxTop));
+    submenu.style.left = left + "px";
+    submenu.style.top = top + "px";
+    submenu.style.maxHeight = Math.max(120, innerHeight - top - 8) + "px";
+    submenu.dataset.side = flipped ? "left" : "right";
+  }
+
   function place() {
     if (!target) return;
     const rect = button.getBoundingClientRect();
     if (!rect.width || target.scope !== scope()) return close();
     const top = Math.round(rect.bottom + 5);
-    popup.style.maxHeight = (innerHeight - top - 8) + "px";
+    popup.style.maxHeight = Math.max(120, innerHeight - top - 8) + "px";
     popup.style.top = top + "px";
     popup.style.left = Math.max(8, Math.min(rect.left, innerWidth - popup.offsetWidth - 8)) + "px";
+    placeSubmenu();
   }
+
   function mount() {
     const anchor = !state.rpExpanded && innerWidth > 860 && $(".chat-history") || $(".winbar")!;
     if (button.parentElement !== anchor) { close(); anchor.append(button); }
@@ -119,48 +184,95 @@ export function initDesktopMenu() {
     button.setAttribute("aria-label", label());
     place();
   }
-  function show(next?: Group, index = next ? 1 : 0) {
-    if (blocked()) return;
-    target ??= capture();
+
+  function renderRoot() {
+    rootList.innerHTML = names.map(g =>
+      `<button role="menuitem" tabindex="-1" data-group="${g}" aria-haspopup="menu" aria-expanded="${group === g}" class="${group === g ? "sub-open" : ""}"><span class="dm-label">${esc(title(g))}</span><span class="shortcut dm-arrow" aria-hidden="true">${icon("chevr", 13)}</span></button>`
+    ).join("");
+  }
+
+  function openSubmenu(next: Group, focusItem: boolean, index = 0) {
+    if (!target || blocked()) return;
     group = next;
-    popup.dataset.group = next ?? "";
-    popup.setAttribute("aria-label", next ? title(next) : label());
-    button.setAttribute("aria-expanded", "true");
+    popup.dataset.group = next;
+    submenu.dataset.group = next;
+    popup.setAttribute("aria-label", title(next));
+    submenu.setAttribute("aria-label", title(next));
+    for (const row of rootRows()) {
+      const active = row.dataset.group === next;
+      row.setAttribute("aria-expanded", String(active));
+      row.classList.toggle("sub-open", active);
+    }
     const divider = '<hr role="separator">';
-    const checked: Record<string,boolean> = {
-      "toggle-sb": state.sbOpen && !state.rpExpanded, "toggle-rp": state.rpOpen,
+    const checked: Record<string, boolean> = {
+      "toggle-sb": state.sbOpen && !state.rpExpanded,
+      "toggle-rp": state.rpOpen,
       "term-toggle": state.termOpen && state.rpOpen,
     };
-    popup.innerHTML = !next ? names.map(g =>
-      `<button role="menuitem" tabindex="-1" data-group="${g}" aria-haspopup="menu">${title(g)}<span class="shortcut">${icon("chevr",14)}</span></button>`
-    ).join("") :
-      `<button role="menuitem" tabindex="-1" data-group="" aria-label="${say("Back to application menu", "Volver al menú de la aplicación")}">${icon("back",14)}${title(next)}</button>` + divider +
-      groups[next].items.map(row => {
-        if (!row) return divider;
-        const [id,en,es,symbol,key] = row;
-        const restoring = id === "toggle-rp-expand" && state.rpExpanded;
-        const mark = checked[id] ? "check" : restoring ? "collapse" : symbol;
-        const role = Object.hasOwn(checked,id) ? `role="menuitemcheckbox" aria-checked="${checked[id]}"` : 'role="menuitem"';
-        return `<button ${role} tabindex="-1" data-command="${id}" aria-disabled="${!enabled(id,target!)}">
-          <span class="symbol">${mark ? icon(mark,16) : ""}</span>${restoring ? say("Show chat","Mostrar chat") : esc(say(en,es))}
-          ${key ? `<span aria-hidden="true" class="shortcut">${key}</span>` : ""}</button>`;
-      }).join("");
+    submenu.innerHTML = groups[next].items.map(row => {
+      if (!row) return divider;
+      const [id, en, es, symbol, key] = row;
+      const restoring = id === "toggle-rp-expand" && state.rpExpanded;
+      const mark = checked[id] ? "check" : restoring ? "collapse" : symbol;
+      const role = Object.hasOwn(checked, id) ? `role="menuitemcheckbox" aria-checked="${checked[id]}"` : 'role="menuitem"';
+      return `<button ${role} tabindex="-1" data-command="${id}" aria-disabled="${!enabled(id, target!)}">
+        <span class="symbol">${mark ? icon(mark, 15) : ""}</span><span class="dm-label">${restoring ? say("Show chat", "Mostrar chat") : esc(say(en, es))}</span>
+        ${key ? `<span aria-hidden="true" class="shortcut">${key}</span>` : ""}</button>`;
+    }).join("");
+    submenu.hidden = false;
+    submenu.scrollTop = 0;
+    placeSubmenu();
+    if (focusItem) subRows().at(index)?.focus({ preventScroll: true });
+  }
+
+  function show(next?: Group, index = 0) {
+    if (blocked()) return;
+    const fresh = !target;
+    target ??= capture();
+    if (fresh) {
+      hoverArmed = false;
+      renderRoot();
+    }
+    button.setAttribute("aria-expanded", "true");
     popup.hidden = false;
     popup.scrollTop = 0;
-    place();
-    rows().at(index)?.focus();
+    if (next) {
+      place();
+      openSubmenu(next, true, index);
+    } else {
+      closeSubmenu(false);
+      place();
+      rootRows().at(index)?.focus({ preventScroll: true });
+    }
   }
-  function back() { if (group) show(undefined,names.indexOf(group)); else close(true); }
+
+  function back() {
+    if (group) closeSubmenu(true);
+    else close(true);
+  }
+
   button.addEventListener("pointerdown", e => e.preventDefault());
   button.addEventListener("click", () => target ? close(true) : show());
+  popup.addEventListener("pointermove", e => {
+    if (!target || e.pointerType === "touch") return;
+    hoverArmed = true;
+    const item = (e.target as Element).closest<HTMLButtonElement>("button[data-group]");
+    if (item?.dataset.group && item.dataset.group !== group) {
+      openSubmenu(item.dataset.group as Group, false);
+    }
+  });
   popup.addEventListener("click", e => {
-    const item = (e.target as Element).closest("button");
+    const item = (e.target as Element).closest<HTMLButtonElement>("button");
     if (!item || !target || item.ariaDisabled === "true") return;
-    if (item.dataset.group !== undefined) return item.dataset.group ? show(item.dataset.group as Group) : back();
+    if (item.dataset.group) {
+      openSubmenu(item.dataset.group as Group, true, 0);
+      return;
+    }
     const saved = target;
     close(true);
     void execute(item.dataset.command!, saved, e);
   });
+
   const outside = (e: Event) => {
     const node = e.target as Node;
     if (!button.contains(node) && !popup.contains(node)) close();
@@ -184,30 +296,44 @@ export function initDesktopMenu() {
       return;
     }
     if (!target) {
-      if (e.target === button && ["ArrowDown","ArrowUp"].includes(e.key)) {
+      if (e.target === button && ["ArrowDown", "ArrowUp"].includes(e.key)) {
         swallow(); show(undefined, e.key === "ArrowUp" ? -1 : 0);
       }
       return;
     }
-    const all = rows();
+    const inSub = !!group && submenu.contains(document.activeElement);
+    const all = inSub ? subRows() : rootRows();
     const i = all.indexOf(document.activeElement as HTMLButtonElement);
     switch (e.key) {
       case "Tab": return close(true);
       case "Escape": case "ArrowLeft": swallow(); return back();
       case "ArrowRight":
         swallow();
-        return group ? show(names[(names.indexOf(group)+1)%names.length]) : all[i]?.click();
+        if (inSub && group) {
+          return openSubmenu(names[(names.indexOf(group) + 1) % names.length], true, 0);
+        }
+        if (all[i]?.dataset.group) return openSubmenu(all[i].dataset.group as Group, true, 0);
+        return;
       case "Home": swallow(); return all[0]?.focus();
       case "End": swallow(); return all.at(-1)?.focus();
-      case "ArrowUp": case "ArrowDown":
-        swallow(); return all[(i + (e.key === "ArrowUp" ? -1 : 1) + all.length) % all.length]?.focus();
+      case "ArrowUp": case "ArrowDown": {
+        swallow();
+        const nextBtn = all[(i + (e.key === "ArrowUp" ? -1 : 1) + all.length) % all.length];
+        nextBtn?.focus();
+        if (!inSub && group && nextBtn?.dataset.group && hoverArmed) {
+          openSubmenu(nextBtn.dataset.group as Group, false);
+        }
+        return;
+      }
       default:
         if (/^[a-z]$/i.test(e.key)) {
           swallow();
-          [...all.slice(i+1),...all.slice(0,i+1)].find(b => b.textContent?.trim().toLowerCase().startsWith(e.key.toLowerCase()))?.focus();
+          [...all.slice(i + 1), ...all.slice(0, i + 1)]
+            .find(b => b.textContent?.trim().toLowerCase().startsWith(e.key.toLowerCase()))?.focus();
         }
     }
   }, true);
+
   on("nav", () => { close(); mount(); });
   on("rp", mount);
   on("lang", mount);

@@ -1,3 +1,4 @@
+import { audioArbiter } from "./audio-arbiter";
 import { getLang } from "./i18n";
 import "./mic-feedback.css";
 
@@ -9,20 +10,24 @@ let finishSound = 0;
 let monitor: ReturnType<typeof createMonitor> | undefined;
 
 export function micSoundEnabled() {
-  try { return localStorage.getItem(soundKey) === "on"; } catch { return false; }
+  try { return localStorage.getItem(soundKey) === "on"; } catch (err) { console.warn("[mic-feedback] read sound preference:", err); return false; }
 }
 export function toggleMicSound() {
-  try { localStorage.setItem(soundKey, micSoundEnabled() ? "off" : "on"); } catch { /* session without storage */ }
+  try { localStorage.setItem(soundKey, micSoundEnabled() ? "off" : "on"); } catch (err) { console.warn("[mic-feedback] save sound preference:", err); }
 }
 
 function chime() {
   if (monitor || document.hidden || !micSoundEnabled()) return;
-  let ctx: AudioContext | undefined;
+  const lease = audioArbiter.acquire("chime");
+  if (!lease) return;
   try {
-    ctx = new AudioContext();
-    if (!ctx.createOscillator || ctx.state !== "running") { void ctx.close(); return; }
+    const ctx = audioArbiter.getPlaybackContext();
+    if (!ctx || !ctx.createOscillator || ctx.state !== "running") {
+      lease.release();
+      return;
+    }
     const at = ctx.currentTime;
-    // Soft descending fifth. Short envelopes avoid clicks at either end.
+    // Soft descending fifth on the shared playback context. Short envelopes avoid clicks.
     for (const [offset, hz] of [[0, 660], [.075, 440]]) {
       const osc = ctx.createOscillator(), gain = ctx.createGain();
       const start = at + offset;
@@ -35,8 +40,11 @@ function chime() {
       osc.start(start);
       osc.stop(start + .14);
     }
-    window.setTimeout(() => { void Promise.resolve(ctx?.close()).catch(() => {}); }, 380);
-  } catch { void Promise.resolve(ctx?.close()).catch(() => {}); }
+    window.setTimeout(() => lease.release(), 380);
+  } catch (err) {
+    console.warn("[mic-feedback] chime playback failed:", err);
+    lease.release();
+  }
 }
 
 export function micOn(source: Source, field?: HTMLElement) {
@@ -91,8 +99,8 @@ function createMonitor(source: Source, field?: HTMLElement) {
     const parent = inline ? host : root;
     if (strip.parentElement !== parent) {
       strip.classList.toggle("mic-floating", !inline);
-      // The existing call surface already announces its phase and elapsed time.
-      if (inline && live) strip.setAttribute("aria-hidden", "true");
+      // The existing call surface or device-check panel already announces its own status.
+      if (inline && (live || source === "device")) strip.setAttribute("aria-hidden", "true");
       else strip.removeAttribute("aria-hidden");
       parent.append(strip);
     }

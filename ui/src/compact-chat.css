@@ -27,8 +27,8 @@
 #center .prompt-foot .pf-left { flex: 1 1 0; }
 #center .prompt-foot .pf-right { flex-shrink: 0; }
 #center .prompt-foot #model-btn .ell { min-width: 0; }
-#center #composer .menu.pop-up .mi :is(.nm,.ds) { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
-#center #composer :is(.menu.pop-up,.menu.pop-up.env-menu) { max-width: min(380px, calc(100cqi - 20px)); }
+#center #composer .menu.pop-up:not(#menu-model) .mi :is(.nm,.ds) { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+#center #composer :is(.menu.pop-up,.menu.pop-up.env-menu) { max-width: min(396px, calc(100cqi - 20px)); }
 #center .env-local:focus-visible { outline: 1px solid var(--vc-accent-ink); outline-offset: 3px; }
 
 /* A snapped window uses the same single row as a narrow chat column.
@@ -50,18 +50,21 @@
   #center .thread-col .live-run-meta { gap: 4px; }
   #center .thread-col .live-run-meta .run-meta-txt,
   #center .thread-col .compact-action > span,
-  #center .quick-pill > span,
   #center #duet-stop > span { display: none; }
   #center .compact-glyph { display: inline-flex; }
   #center .run-route { color: var(--text-3); }
-  #center .thread-col .compact-action, #center .quick-pill, #center #duet-stop:not([hidden]) {
+  #center .thread-col .compact-action, #center #duet-stop:not([hidden]) {
     display: inline-flex; justify-content: center; align-items: center;
     min-width: 32px; width: 32px; min-height: 32px; padding: 0; gap: 0; border-radius: 7px;
   }
   #center .thread-col .run-handoff { align-self: flex-start; }
   #center .thread-col .run-cancel { color: var(--red); }
-  #center .quick-pills { display: flex; justify-content: center; align-items: center; gap: 10px; }
-  #center .quick-pill svg.i { width: 17px !important; height: 17px !important; }
+  #center .quick-pills { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 8px; max-width: 100%; }
+  #center .quick-pill {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 32px; height: auto; width: auto; padding: 5px 10px; border-radius: 7px; white-space: nowrap;
+  }
+  #center .quick-pill svg.i { width: 15px !important; height: 15px !important; }
   #center .quick-pill:focus-visible, #center .compact-action:focus-visible { outline: 2px solid var(--vc-accent-ink); }
   #center .thread-col .review-box .btn-row, #center .draft-bar.on { flex-wrap: wrap; }
   #center .mode-pill { height: auto; min-height: 21px; white-space: normal; }
@@ -97,23 +100,24 @@
   #center #composer #duet-stop { grid-area: 2 / -2 / 3 / -1; }
   #center #composer .pf-left > .pf-menu-host:first-child { grid-area: 6 / 1; }
   #center #composer .pf-left > :has(> #gear-btn) { grid-area: 6 / 2; }
-  #center #composer .env-local { grid-area: 6 / 3; }
+  #center #composer .env-tray > :has(> .env-local) { grid-area: 6 / 3; }
   #center #composer .env-tray > :has(> #project-btn) { grid-area: 6 / 4; }
   #center #composer .env-tray > :has(> #worktree-btn) { grid-area: 6 / 5; }
   #center #composer .pf-left > :has(> #model-btn) { grid-area: 6 / -7; }
   #center #composer .pf-right > :has(> #shield-btn) { grid-area: 6 / -6; }
-  #center #composer #ctx-ring { grid-area: 6 / -5; }
+  #center #composer .pf-right > :has(> #ctx-ring) { grid-area: 6 / -5; }
   #center #composer #dictate-btn { grid-area: 6 / -4; }
   #center #composer #mic-btn { grid-area: 6 / -3; }
   #center #composer #send-btn { grid-area: 6 / -2; }
-  #center #composer .menu.pop-up {
-    bottom: calc(var(--slot) + 14px) !important; left: 6px; right: auto; width: max-content;
-    min-width: min(238px,100% - 12px) !important; max-width: calc(100% - 12px);
-    max-height: min(46dvh,390px); overflow-y: auto; overflow-x: hidden; z-index: 9;
+  #center #composer #steer-banner { margin: 0 6px; }
+  #center #composer .menu.pop-up.open {
+    position: fixed; z-index: 60; width: max-content;
+    min-width: min(238px, calc(100vw - 20px)); max-width: calc(100vw - 20px);
+    overflow-x: hidden;
   }
-  #center #composer :is(#menu-shield,#menu-model) { left: auto; right: 6px; }
-  #center #composer #menu-shield { width: min(344px,100% - 12px); }
-  #center #composer .menu.pop-up .seg { display: flex; flex-wrap: wrap; }
+  #center #composer :is(#menu-shield,#menu-context) { width: min(344px, calc(100vw - 20px)); }
+  #center #composer #menu-model { width: min(392px, calc(100vw - 20px)); }
+  #center #composer .menu.pop-up .seg:not(.vc-effort-seg) { display: flex; flex-wrap: wrap; }
   #center #composer .menu.pop-up .mi { height: auto; }
   #center #composer .status-line[data-default=true] { display: none; }
   #center #composer .compact-warning:not(:empty) {
@@ -136,7 +140,7 @@
     --slot: clamp(27px,10cqi,40px);
     grid-template-columns: repeat(2,var(--slot)) minmax(0,1fr) repeat(6,var(--slot));
   }
-  #center #composer .env-local { grid-area: 1 / 1; }
+  #center #composer .env-tray > :has(> .env-local) { grid-area: 1 / 1; }
   #center #composer .env-tray > :has(> #project-btn) { grid-area: 1 / 2; }
   #center #composer .env-tray > :has(> #worktree-btn) { grid-area: 1 / 3 / 2 / 5; width: var(--slot); justify-self: start; }
   #center #composer #env-chips { grid-area: 2 / 1 / 3 / -1; }

@@ -41,15 +41,15 @@ function stepHtml(step: WorkspaceVoiceStep, plan: WorkspaceVoicePlan, edit: Voic
     ${revised ? `<del translate="no">${esc(step.previousPrompt)}</del>` : ""}
     ${editing ? `${spokenField(editLabel, `<textarea id="voice-step-text" rows="3" class="field" aria-label="${esc(editLabel)}">${esc(edit.text)}</textarea>`, { local: true })}
       <div class="vplan-controls">
-        <button type="button" data-act="voice-plan-edit" ${attrs} data-mode="discard">Cancel</button>
-        <button type="button" data-act="voice-plan-edit" ${attrs} data-mode="save">Update draft</button>
+        <button type="button" class="btn-ghost btn-sm" data-act="voice-plan-edit" ${attrs} data-mode="discard">Cancel</button>
+        <button type="button" class="vplan-main btn-cta btn-sm" data-act="voice-plan-edit" ${attrs} data-mode="save">Update draft</button>
       </div>` : step.prompt ? `<p class="vplan-prompt" translate="no">${esc(step.prompt)}</p>` : ""}
     ${detail ? `<div class="vplan-detail" translate="no">${esc(detail)}</div>` : ""}
     ${target ? `<div class="vplan-detail" translate="no" title="${esc(step.shieldMode)}">${esc(target)}</div>` : ""}
     ${step.status ? `<div class="vplan-detail">${esc(step.status)}</div>` : ""}
-    ${fleetResult(step,plan) ? `<button type="button" class="vplan-main" data-act="voice-plan-fleet" ${attrs}>Review team ${icon("chevr", 14)}</button>
+    ${fleetResult(step,plan) ? `<button type="button" class="vplan-main btn-cta" data-act="voice-plan-fleet" ${attrs}>Review team ${icon("chevr", 14)}</button>
       <div class="vplan-detail">Check assignments before starting Fleet.</div>` : ""}
-    ${needsReview ? `<button type="button" data-act="voice-plan-decision" ${attrs} data-id="${esc(step.threadId)}">Review decision ${icon("chevr", 14)}</button>` : ""}
+    ${needsReview ? `<button type="button" class="btn-sec btn-sm" data-act="voice-plan-decision" ${attrs} data-id="${esc(step.threadId)}">Review decision ${icon("chevr", 14)}</button>` : ""}
     ${plan.phase === "choose" && choices.length ? `<div class="vplan-choices">
       ${choices.map(c => {
         const ambiguous = choices.some(o => o !== c && o.title === c.title && o.project === c.project && o.worktree === c.worktree);
@@ -97,12 +97,12 @@ export function voicePlanHtml(plan: WorkspaceVoicePlan, edit: VoiceStepEdit | nu
       ${draft ? `<p>${plan.phase === "choose" ? "Choose a chat for each unclear step. Nothing has started." :
         confirmed ? "Check the targets and permissions before applying." : "Nothing has started. Recheck the targets before applying."}</p>
         <div class="vplan-controls">
-          <button type="button" data-act="voice-plan-cancel" data-plan-id="${id}">Discard plan</button>
+          <button type="button" class="btn-ghost btn-sm" data-act="voice-plan-cancel" data-plan-id="${id}">Discard plan</button>
           ${plan.phase !== "review" ? "" : confirmed ?
-            `<button type="button" class="vplan-main" data-act="voice-plan-apply" data-plan-id="${id}" ${ready ? "" : "disabled"}>${esc(translated("Apply " + total + (total === 1 ? " step" : " steps")))}</button>` :
-            `<button type="button" class="vplan-main" data-act="voice-plan-refresh" data-plan-id="${id}" ${ready ? "" : "disabled"}>Recheck plan ${icon("chevr", 14)}</button>`}
+            `<button type="button" class="vplan-main btn-cta" data-act="voice-plan-apply" data-plan-id="${id}" ${ready ? "" : "disabled"}>${esc(translated("Apply " + total + (total === 1 ? " step" : " steps")))}</button>` :
+            `<button type="button" class="vplan-main btn-cta" data-act="voice-plan-refresh" data-plan-id="${id}" ${ready ? "" : "disabled"}>Recheck plan ${icon("chevr", 14)}</button>`}
         </div>` :
-        plan.phase !== "canceled" ? `<button type="button" data-act="voice-plan-refresh" data-plan-id="${id}">Refresh</button>` : ""}
+        plan.phase !== "canceled" ? `<button type="button" class="btn-sec btn-sm" data-act="voice-plan-refresh" data-plan-id="${id}">Refresh</button>` : ""}
     </footer>
   </div>`;
 }

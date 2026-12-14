@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import expect, sync_playwright
 
 engine = runpy.run_path(str(Path(__file__).with_name("plugin-workflow.py")))["engine"]
+recovery = runpy.run_path(str(Path(__file__).with_name("engine-recovery.py")))
 media = runpy.run_path(str(Path(__file__).with_name("media-windows.py")))
 
 
@@ -29,9 +30,8 @@ def setup(home):
                    check=True,timeout=25)
     tools = home / "bin"
     tools.mkdir()
-    (tools / "python3").touch()
     for tool in ("git", "ffmpeg", "ffprobe"):
-        (tools / tool).symlink_to(shutil.which(tool))
+        recovery["link_tool"](tools, tool, shutil.which(tool))
     media["fake_speech"](SimpleNamespace(root=home,bin=tools))
     return folder, tools
 
@@ -136,7 +136,7 @@ if __name__ == "__main__":
                                      args=["--disable-background-networking"])
         old_path = os.environ["PATH"]
         try:
-            os.environ["PATH"] = str(tools)
+            os.environ["PATH"] = recovery["isolated_path"](tools)
             with engine(home) as origin:
                 os.environ["PATH"] = old_path
                 run(origin, folder, browser)

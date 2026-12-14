@@ -52,6 +52,12 @@ pub struct Request {
     reviewer: Option<Target>,
     #[serde(default)]
     stop_on_blocker: bool,
+    #[serde(default)]
+    goal_lead: Option<Target>,
+    #[serde(default)]
+    team_size: Option<u32>,
+    #[serde(default)]
+    guidance: Option<String>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -135,6 +141,10 @@ struct Preview {
     #[serde(skip)]
     goal_id: Option<String>,
     goal_lead: Option<Target>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    team_size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guidance: Option<String>,
     goal_checks: Vec<String>,
     #[serde(skip)]
     goal_proof: String,
@@ -171,8 +181,11 @@ fn binding(db: &Db, settings: &SettingsStore, project: &str, thread: &str) -> Or
     let source = git::resolve_worktree_path(&root, Some(&worktree))
         .map_err(|_| conflict("The selected working copy is unavailable."))?;
     let key = evidence::checkout_key(&source).ok_or_else(|| conflict(CHANGED))?;
-    let head = evidence::head_commit(&source)
-        .ok_or_else(|| conflict("Create a first commit before preparing isolated assignments."))?;
+    let head = evidence::head_commit(&source).ok_or_else(|| {
+        conflict(
+            "Initialize Git with a first commit in this folder before launching a parallel VectoFleet team (each worker needs its own isolated branch copy).",
+        )
+    })?;
     let branch = run_git(&source, &["symbolic-ref", "--short", "HEAD"])
         .map_err(|_| conflict("Select a local branch for the team."))?
         .trim()
@@ -531,12 +544,16 @@ fn validate_workers(
 
 async fn catalog(local: bool, remote: bool) -> ProvidersSnapshot {
     let mut listed = if remote {
-        tokio::task::spawn_blocking(adapters::list_providers)
-            .await
-            .unwrap_or(ProvidersSnapshot {
-                providers: vec![],
-                local_endpoints: vec![],
-            })
+        if adapters::is_test_adapter_mode() {
+            adapters::list_providers()
+        } else {
+            tokio::task::spawn_blocking(adapters::list_providers)
+                .await
+                .unwrap_or(ProvidersSnapshot {
+                    providers: vec![],
+                    local_endpoints: vec![],
+                })
+        }
     } else {
         ProvidersSnapshot {
             providers: vec![],
@@ -724,12 +741,133 @@ fn grant(
     Ok(access)
 }
 
+#[derive(Default)]
+struct GuidanceHints {
+    add_qa: bool,
+    fewer: bool,
+    balance_providers: bool,
+}
+
+fn parse_guidance_hints(guidance: Option<&str>) -> GuidanceHints {
+    let Some(raw) = guidance.map(str::trim).filter(|s| !s.is_empty()) else {
+        return GuidanceHints::default();
+    };
+    let lower = raw.to_ascii_lowercase();
+    let words: HashSet<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |terms: &[&str]| terms.iter().any(|t| words.contains(t));
+    GuidanceHints {
+        add_qa: has(&["qa", "reviewer", "tester", "quality"])
+            || lower.contains("add qa")
+            || lower.contains("qa reviewer"),
+        fewer: has(&["fewer", "smaller", "minimal", "trim", "lean"])
+            || lower.contains("less agents")
+            || lower.contains("single helper"),
+        balance_providers: has(&["balance", "balanced", "spread", "diverse"])
+            || lower.contains("across providers")
+            || lower.contains("mix providers"),
+    }
+}
+
+fn refine_proposed_workers(
+    workers: &mut Vec<Worker>,
+    team_size: Option<u32>,
+    hints: &GuidanceHints,
+) {
+    let base_folder = workers
+        .first()
+        .map(|w| w.folder.clone())
+        .unwrap_or_else(|| ".".into());
+
+    if hints.add_qa
+        && !workers
+            .iter()
+            .any(|w| matches!(w.id.as_str(), "qa" | "review" | "test"))
+    {
+        workers.push(task(
+            "qa",
+            "QA reviewer",
+            &base_folder,
+            "Review behavior, regressions, and edge cases independently without editing files.",
+            "Report concrete verification findings and remaining risks.",
+            true,
+        ));
+    }
+
+    let desired = team_size
+        .map(|n| n as usize)
+        .or_else(|| hints.fewer.then(|| workers.len().saturating_sub(1).max(1)));
+    let Some(target_len) = desired else {
+        return;
+    };
+    if workers.len() > target_len {
+        workers.truncate(target_len.max(1));
+    } else if workers.len() < target_len {
+        let extras = [
+            (
+                "qa",
+                "QA reviewer",
+                "Review behavior, regressions, and edge cases independently without editing files.",
+                "Report concrete verification findings and remaining risks.",
+            ),
+            (
+                "security",
+                "Security reviewer",
+                "Audit permissions, input boundaries, and secret handling without editing files.",
+                "Record any unsafe trust boundary or missing guard.",
+            ),
+            (
+                "arch",
+                "Architecture reviewer",
+                "Check contracts, boundaries, and maintainability without editing files.",
+                "Highlight coupling risks and simplification opportunities.",
+            ),
+            (
+                "perf",
+                "Performance reviewer",
+                "Check hot paths, resource limits, and startup costs without editing files.",
+                "Report concrete latency or memory bottlenecks.",
+            ),
+        ];
+        let mut extra_idx = 0usize;
+        let mut num = 1usize;
+        while workers.len() < target_len {
+            if let Some(&(id, role, desc, chk)) = extras.get(extra_idx) {
+                extra_idx += 1;
+                if !workers.iter().any(|w| w.id == id || w.name.eq_ignore_ascii_case(role)) {
+                    workers.push(task(id, role, &base_folder, desc, chk, true));
+                }
+            } else {
+                let id = format!("specialist-{num}");
+                let name = format!("Specialist reviewer {num}");
+                num += 1;
+                if !workers.iter().any(|w| w.id == id) {
+                    workers.push(Worker {
+                        id,
+                        name,
+                        role: "Independent reviewer".into(),
+                        folder: base_folder.clone(),
+                        task: "Review the assigned scope independently without editing files."
+                            .into(),
+                        check: "Summarize concrete findings and verification evidence.".into(),
+                        read_only: true,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+    }
+}
+
 fn assign(
     p: &HiveRunParams,
     binding: &Binding,
     worker: Worker,
     models: &[Choice],
     worktree: String,
+    preferred_provider_order: Option<&[String]>,
 ) -> Assignment {
     let pinned = worker.pin.is_some();
     let selection = if pinned { "pinned" } else { "automatic" };
@@ -741,8 +879,23 @@ fn assign(
             "The pinned model is outside the allowed catalog. Edit the pin or the allowed list."
                 .into();
     }
+    let ordered: Vec<&Choice> = if !pinned
+        && let Some(order) = preferred_provider_order
+        && !order.is_empty()
+    {
+        let mut sorted: Vec<&Choice> = models.iter().collect();
+        sorted.sort_by_key(|c| {
+            order
+                .iter()
+                .position(|prov| prov == &c.target.provider)
+                .unwrap_or(order.len())
+        });
+        sorted
+    } else {
+        models.iter().collect()
+    };
     let mut chosen = None;
-    for choice in models {
+    for choice in ordered {
         if worker.pin.as_ref().is_some_and(|t| t != &choice.target) {
             continue;
         }
@@ -871,6 +1024,23 @@ impl Manager {
         if req.goal.trim().is_empty() || req.goal.len() > 16_000 {
             return Err(invalid("Give the team a goal of up to 16,000 bytes."));
         }
+        let clean_guidance = req
+            .guidance
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if clean_guidance.as_ref().is_some_and(|g| g.len() > 4_000) {
+            return Err(invalid(
+                "Keep conversational refinement guidance under 4,000 bytes.",
+            ));
+        }
+        if let Some(size) = req.team_size
+            && !(1..=crate::settings::MAX_HEAVY_TASKS).contains(&size)
+        {
+            return Err(invalid("Choose a team size between 1 and 64 workers."));
+        }
+        let hints = parse_guidance_hints(clean_guidance.as_deref());
         if req.project_id != p.project_id || req.thread_id != p.thread_id {
             return Err(conflict(CHANGED));
         }
@@ -892,11 +1062,16 @@ impl Manager {
             .settings
             .resolve(Some(&req.project_id), Some(&binding.root));
         if req.workers.is_empty() {
+            let propose_prompt = match &clean_guidance {
+                Some(g) => format!("{}\n{g}", req.goal),
+                None => req.goal.clone(),
+            };
             req.workers = propose(
-                &req.goal,
+                &propose_prompt,
                 &binding.source,
                 binding.shield == "Plan" || req.local_only,
             );
+            refine_proposed_workers(&mut req.workers, req.team_size, &hints);
         }
         validate_workers(&mut req.workers, &binding, &settings).map_err(OrchError::Invalid)?;
         let count = req.workers.len() as u32 + u32::from(req.independent_review);
@@ -953,13 +1128,41 @@ impl Manager {
             }
         }
         let suffix = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-        let workers = req
-            .workers
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(index, w)| assign(p, &binding, w, &models, format!("vc-{suffix}-{index}")))
-            .collect::<Vec<_>>();
+        let mut provider_counts: HashMap<String, usize> = HashMap::new();
+        let distinct_eligible_providers: Vec<String> = {
+            let mut seen = Vec::new();
+            for m in &models {
+                if m.eligible && !seen.contains(&m.target.provider) {
+                    seen.push(m.target.provider.clone());
+                }
+            }
+            seen
+        };
+        let mut workers = Vec::with_capacity(req.workers.len());
+        for (index, w) in req.workers.iter().cloned().enumerate() {
+            let preferred_order = if hints.balance_providers
+                && w.pin.is_none()
+                && distinct_eligible_providers.len() > 1
+            {
+                let mut order = distinct_eligible_providers.clone();
+                order.sort_by_key(|prov| provider_counts.get(prov).copied().unwrap_or(0));
+                Some(order)
+            } else {
+                None
+            };
+            let assigned = assign(
+                p,
+                &binding,
+                w,
+                &models,
+                format!("vc-{suffix}-{index}"),
+                preferred_order.as_deref(),
+            );
+            if let Some(sel) = &assigned.selected {
+                *provider_counts.entry(sel.provider.clone()).or_insert(0) += 1;
+            }
+            workers.push(assigned);
+        }
         for w in &workers {
             for b in &w.blockers {
                 blockers.push(format!("{} — {b}", w.worker.name));
@@ -1008,6 +1211,26 @@ impl Manager {
                 goal_checks = checks;
                 goal_lead = Some(lead);
             }
+        } else if let Some(lead) = req.goal_lead.clone() {
+            if !valid_target(&lead) {
+                return Err(invalid("Choose a supported Coordinator model."));
+            }
+            let lead_check = if let Some(choice) = models.iter().find(|m| m.target == lead) {
+                if choice.eligible {
+                    Ok(())
+                } else {
+                    Err(choice.reason.clone())
+                }
+            } else {
+                resolve_target(&catalog, &lead, req.local_only).and_then(|_| {
+                    p.db.with(|c| Ok(routing::fleet_capacity(c, &lead, None)))
+                        .map_err(|_| CHANGED.to_string())?
+                })
+            };
+            if let Err(reason) = lead_check {
+                blockers.push(format!("Coordinator ({}) — {reason}", lead.model));
+            }
+            goal_lead = Some(lead);
         }
         let ready = blockers.is_empty();
         let review_version = digest(json!([
@@ -1015,6 +1238,8 @@ impl Manager {
             req.goal_id,
             goal_lead,
             goal_proof,
+            clean_guidance,
+            req.team_size,
             binding.policy,
             binding.fingerprint,
             workers
@@ -1029,6 +1254,8 @@ impl Manager {
         let preview = Preview {
             goal_id: req.goal_id,
             goal_lead,
+            team_size: req.team_size,
+            guidance: clean_guidance,
             goal_checks,
             goal_proof,
             review_version,
@@ -1198,6 +1425,8 @@ mod tests {
             url: url.into(),
             reachable: true,
             models: vec!["fixture:3b".into()],
+            model_items: vec![],
+            billing_kind: Some("local".into()),
             ram_recommendation: String::new(),
         }
     }
@@ -1239,6 +1468,8 @@ mod tests {
                 authenticated: true,
                 models: vec![target.model.clone()],
                 model_items: vec![],
+                billing_kind: Some("subscription".into()),
+                upstream_vendor: Some("openai".into()),
             }],
         };
         assert_eq!(resolve_target(&observed, &target, false).unwrap(), None);
@@ -1318,5 +1549,145 @@ mod tests {
                 .iter()
                 .all(|w| w.read_only)
         );
+    }
+
+    #[tokio::test]
+    async fn conversational_fleet_preview_preserves_coordinator_worker_pins_and_refinement() {
+        let _mode = crate::adapters::override_test_adapter_mode(true);
+        let dir = std::env::temp_dir().join(format!("vc-fleet-refine-{}", uuid::Uuid::new_v4()));
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(repo.join("ui")).unwrap();
+        std::fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(repo.join("ui/index.html"), "<h1>Demo</h1>\n").unwrap();
+        run_git(&repo, &["init"]).unwrap();
+        run_git(&repo, &["add", "."]).unwrap();
+        run_git(
+            &repo,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@local",
+                "commit",
+                "-m",
+                "Init",
+            ],
+        )
+        .unwrap();
+
+        let db = Db::open_in_dir(&dir).unwrap();
+        let settings = SettingsStore::new(dir.clone(), json!({}));
+        let vault = crate::vault::SecretVault::new(dir.clone(), true);
+        let limiter = crate::orchestrator::HeavyBuildLimiter::new();
+        let registry = crate::orchestrator::RunRegistry::new();
+        let (events_tx, _) = tokio::sync::broadcast::channel(16);
+        let now = now_ms();
+        db.with(|c| {
+            c.execute(
+                "INSERT INTO projects (id, name, path, created_at, updated_at)
+                 VALUES ('proj_f', 'Fleet Demo', ?1, ?2, ?2)",
+                params![repo.to_string_lossy().to_string(), now],
+            )?;
+            c.execute(
+                "INSERT INTO threads (id, project_id, title, mode, model, effort, shield_mode, worktree_path, branch, status, triage_status, provider, created_at, updated_at)
+                 VALUES ('thr_f', 'proj_f', 'Fleet Chat', 'VectoHive', 'claude-sonnet-4-6', 'medium', 'Balanced', 'main', 'main', 'idle', 'Active', 'claude', ?1, ?1)",
+                params![now],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let p = HiveRunParams {
+            db: db.clone(),
+            settings: settings.clone(),
+            vault,
+            limiter,
+            registry,
+            events_tx,
+            project_id: "proj_f".into(),
+            project_root: Some(repo),
+            thread_id: "thr_f".into(),
+            goal: "Build API and UI updates".into(),
+            workers: vec![],
+        };
+        let manager = Manager::default();
+
+        // 1. Conversational refinement with goalLead override, teamSize=3, and balance guidance
+        let req1: Request = serde_json::from_value(json!({
+            "projectId": "proj_f",
+            "threadId": "thr_f",
+            "goal": "Build API and UI updates",
+            "goalLead": { "provider": "claude", "model": "claude-opus-4-6" },
+            "teamSize": 3,
+            "guidance": "Add QA reviewer and balance across providers"
+        }))
+        .unwrap();
+        let res1 = manager.preview(&p, req1).await.unwrap();
+        assert_eq!(res1["ready"], true, "blockers: {:?}", res1["blockers"]);
+        assert_eq!(res1["goalLead"]["provider"], "claude");
+        assert_eq!(res1["goalLead"]["model"], "claude-opus-4-6");
+        assert_eq!(res1["teamSize"], 3);
+        assert_eq!(
+            res1["guidance"],
+            "Add QA reviewer and balance across providers"
+        );
+        let w1 = res1["workers"].as_array().unwrap();
+        assert_eq!(w1.len(), 3);
+        assert!(w1.iter().any(|w| w["id"] == "qa" && w["readOnly"] == true));
+        // Balancing spreads unpinned workers across both claude and codex
+        let providers_used: HashSet<&str> = w1
+            .iter()
+            .filter_map(|w| w["selected"]["provider"].as_str())
+            .collect();
+        assert!(
+            providers_used.len() >= 2,
+            "expected balanced multi-provider spread, got {providers_used:?}"
+        );
+
+        // 2. Follow-up refinement preserving per-worker pin AND coordinator override
+        let mut refined_workers: Vec<Value> = w1
+            .iter()
+            .map(|w| {
+                json!({
+                    "id": w["id"],
+                    "name": w["name"],
+                    "role": w["role"],
+                    "folder": w["folder"],
+                    "task": w["task"],
+                    "check": w["check"],
+                    "readOnly": w["readOnly"],
+                    "pin": if w["id"] == "qa" {
+                        json!({ "provider": "codex", "model": "gpt-5-codex" })
+                    } else {
+                        Value::Null
+                    }
+                })
+            })
+            .collect();
+        // Also pin first worker to claude-opus-4-6
+        refined_workers[0]["pin"] = json!({ "provider": "claude", "model": "claude-opus-4-6" });
+
+        let req2: Request = serde_json::from_value(json!({
+            "projectId": "proj_f",
+            "threadId": "thr_f",
+            "goal": "Build API and UI updates",
+            "goalLead": { "provider": "claude", "model": "claude-opus-4-6" },
+            "guidance": "Balance across providers",
+            "workers": refined_workers
+        }))
+        .unwrap();
+        let res2 = manager.preview(&p, req2).await.unwrap();
+        assert_eq!(res2["ready"], true, "blockers: {:?}", res2["blockers"]);
+        assert_eq!(res2["goalLead"]["model"], "claude-opus-4-6");
+        let w2 = res2["workers"].as_array().unwrap();
+        assert_eq!(w2[0]["pinned"], true);
+        assert_eq!(w2[0]["selected"]["model"], "claude-opus-4-6");
+        let qa = w2.iter().find(|w| w["id"] == "qa").unwrap();
+        assert_eq!(qa["pinned"], true);
+        assert_eq!(qa["selected"]["provider"], "codex");
+        assert_eq!(qa["selected"]["model"], "gpt-5-codex");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

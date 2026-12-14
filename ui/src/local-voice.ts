@@ -9,8 +9,15 @@ import { isDictating } from "./mic";
 import type { VoiceConfig } from "./voice";
 
 export type Name = "whisper" | "kokoro" | "kitten" | "piper";
+export type KokoroTier = "hd_onnx" | "standard_int8" | "none";
 type Pack = { installed: boolean; ready: boolean; detail: string; license?: string; downloadBytes?: number; requires?: string };
-export type Packs = Record<Name,Pack> & { needsSetup?: boolean; voices?: { id:string; label:string; language:string }[] };
+export type Packs = Record<Name,Pack> & {
+  needsSetup?: boolean;
+  voices?: { id:string; label:string; language:string }[];
+  kokoroHq?: Pack;
+  kokoroHqReady?: boolean;
+  kokoroTier?: KokoroTier;
+};
 let packs: Packs | null = null;
 let message = "";
 let reporting: Name | undefined;
@@ -43,9 +50,16 @@ function packHtml(name: Name, locked: boolean): string {
   const description = `sv-pack-${name}-state${reporting === name ? " sv-pack-status" : ""}`;
   const action = (action: string, text: string) =>
     `<button type="button" class="btn-sec btn-sm" data-act="voice-pack" data-pack="${name}" data-action="${action}" aria-label="${text} ${title}" aria-describedby="${description}" ${locked ? "disabled" : ""}>${text}</button>`;
+  const tierSuffix = name === "kokoro" && pack?.ready
+    ? packs?.kokoroTier === "hd_onnx"
+      ? " · Kokoro HD"
+      : packs?.kokoroTier === "standard_int8"
+        ? " · Standard (8-bit)"
+        : ""
+    : "";
   return `<div class="sv-package" data-testid="voice-pack-${name}">
     <div><strong>${title} · ${name === "whisper" ? "Speech to text" : "Text to speech"}</strong>
-      <p id="sv-pack-${name}-state">${!pack ? "Pack status unavailable" : pack.ready ? "Ready on this computer" : pack.installed ? "Installed · needs attention" : "Not installed"}${size && !pack?.installed ? " · up to " + size : ""}</p>
+      <p id="sv-pack-${name}-state">${!pack ? "Pack status unavailable" : pack.ready ? `Ready on this computer${tierSuffix}` : pack.installed ? "Installed · needs attention" : "Not installed"}${size && !pack?.installed ? " · up to " + size : ""}</p>
       ${pack && !pack.ready && pack.detail ? `<p>${esc(pack.detail)}</p>` : ""}
     </div>
     <div>${pack ? pack.installed ? action("verify","Verify") + action("remove","Remove") : action("install","Install") : ""}</div>

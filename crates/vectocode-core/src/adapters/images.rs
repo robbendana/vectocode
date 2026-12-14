@@ -4,7 +4,7 @@ use super::{is_safe_local_endpoint_url, is_test_adapter_mode, strip_provider_pre
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 pub const MAX_FRAMES: usize = 4;
@@ -59,17 +59,23 @@ fn has_vision(entry: &Value) -> bool {
         || entry["capabilities"]["vision"] == true
 }
 
-fn codex_vision(cache: &Path, model: &str) -> bool {
-    std::fs::read(cache)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|data| {
-            data["models"].as_array().map(|rows| {
-                rows.iter()
-                    .any(|row| row["slug"] == model && has_vision(row))
+fn codex_vision(cache_dir: &Path, model: &str) -> bool {
+    for raw in super::catalog::read_codex_models_caches_sorted(cache_dir) {
+        let clean = raw.trim_start_matches('\u{FEFF}');
+        let Ok(data) = serde_json::from_str::<Value>(clean) else {
+            continue;
+        };
+        if let Some(row) = data["models"].as_array().and_then(|rows| {
+            rows.iter().find(|row| {
+                row["slug"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(model))
             })
-        })
-        .unwrap_or(false)
+        }) {
+            return has_vision(row);
+        }
+    }
+    false
 }
 
 fn safe_endpoint(endpoint: &str) -> bool {
@@ -165,11 +171,8 @@ pub async fn capability(
         && match provider {
             "codex" if simulated => matches!(bare, "gpt-5-codex" | "o4-mini"),
             "codex" => {
-                let home = std::env::var_os("CODEX_HOME")
-                    .filter(|p| !p.is_empty())
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| crate::db::home_dir().join(".codex"));
-                which_bin("codex") && codex_vision(&home.join("models_cache.json"), bare)
+                let home = super::catalog::codex_home_dir();
+                which_bin("codex") && codex_vision(&home, bare)
             }
             // Explicit Claude 4 family only. No default alias or guessed custom endpoint.
             "claude" => {
@@ -432,6 +435,7 @@ mod tests {
     use super::super::{self as adapter, AdapterRunRequest, StreamRunRequest};
     use super::*;
     use crate::vault::SecretMasker;
+    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
     const TINY: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAACAAIBASIA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
@@ -469,6 +473,8 @@ mod tests {
             state_dir: path.join("adapter-state"),
             session_id: None,
             local_endpoint_url: cap.destination.clone(),
+            system_prompt: None,
+            thread_id: None,
         }
     }
 
@@ -629,5 +635,40 @@ mod tests {
         assert!(content[0]["text"].as_str().unwrap().contains("12.500s"));
         assert_eq!(content[2]["image_url"]["url"], format!("{JPEG}{TINY}"));
         server.abort();
+    }
+
+    #[test]
+    fn codex_vision_reads_newest_sibling_cache_and_bom() {
+        let dir = std::env::temp_dir().join(format!("vc-codex-vision-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let older = json!({
+            "client_version": "0.172.0",
+            "fetched_at": "2026-12-14T06:00:00Z",
+            "models": [
+                {"slug": "gpt-6.2-sol", "input_modalities": ["text"]}
+            ]
+        })
+        .to_string();
+        let newer = json!({
+            "client_version": "0.177.1",
+            "fetched_at": "2026-12-12T06:04:28Z",
+            "models": [
+                {"slug": "gpt-6.3-astra", "input_modalities": ["text", "image"]},
+                {"slug": "gpt-6.2-sol", "input_modalities": ["text", "image"]}
+            ]
+        })
+        .to_string();
+        std::fs::write(dir.join("models_cache.json"), older).unwrap();
+        std::fs::write(
+            dir.join("models_cache.codex_work_desktop.json"),
+            format!("\u{FEFF}{newer}"),
+        )
+        .unwrap();
+
+        assert!(codex_vision(&dir, "gpt-6.3-astra"));
+        assert!(codex_vision(&dir, "gpt-6.2-sol"));
+        assert!(!codex_vision(&dir, "nonexistent-model"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

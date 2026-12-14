@@ -298,8 +298,8 @@ The stored `gear` accepts `Quick`, `VectoFlow`, `Orchestrator` and `VectoHive`. 
 | Desktop choice | Stored ID | Command names |
 |---|---|---|
 | VectoSpark | `Quick` | `/quick`, `/spark`, `/vectospark` |
-| VectoDirector · Follow my plan | `VectoFlow` | `/flow`, `/vectoflow`, `/path` |
-| VectoDirector · Adapt as needed | `Orchestrator` | `/director`, `/vectodirector`, `/orchestrator`, `/orch` |
+| VectoLead · Follow my plan | `VectoFlow` | `/flow`, `/vectoflow`, `/path` |
+| VectoLead · Adapt as needed | `Orchestrator` | `/lead`, `/vectolead`, `/director`, `/vectodirector`, `/orchestrator`, `/orch` |
 | VectoFleet | `VectoHive` | `/hive`, `/swarm`, `/fleet`, `/vectofleet` |
 
 `/path` asks the composer to hold for approval when execution is allowed. Use `requirePlanApproval:true` for the equivalent API behavior. Plan only is a separate permission. `/fleet` prepares an unsent goal. `/hive` and `/swarm` retain their team brief behavior when given text in an existing conversation. No mode command starts workers.

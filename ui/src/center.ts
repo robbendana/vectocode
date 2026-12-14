@@ -1,27 +1,39 @@
 import { renderProjectChecks } from "./project-checks";
 import { atLatest, mountThreadTravel } from "./thread-travel";
-import { initThreadContent, organizeAnswer } from "./thread-content";
+import { initThreadContent, organizeAnswer, toolStatusMarkHtml, workerStatusMarkHtml, userBubbleHtml, handleUserBubbleClick } from "./thread-content";
 import { initMessageActions, messageRow, deletedRow } from "./message-actions";
 import { initSummary, summaryButton } from "./summary";
 import { showDetailedSteps } from "./appearance";
 import { esc, icon, markSvg } from "./dom";
-import { state, emit, on, activeThread, activeProject, toast, needsAttention } from "./state";
+import { state, emit, on, activeThread, activeProject, toast, needsAttention, isThreadRunning, syncBusyState } from "./state";
 import { buildComposer, composerEl, renderComposer, setDraft, focusPrompt } from "./composer";
 import { acts } from "./actions";
-import { openThread, patchThread, deleteThread, refreshThread, loadWork, loadThreads, runSummaryText, runOpen, latestWorkers } from "./data";
+import { openThread, patchThread, deleteThread, refreshThread, loadWork, loadThreads, runOpen, latestWorkers } from "./data";
 import { post } from "./api";
 import { askText, confirmBox, openAddProject, openRegisteredFolder, openRunHandoff, handoffModels } from "./overlays";
 import { canBrowse, pickFolder } from "./native";
 import { renderSettings } from "./settings-view";
 import { renderExtensions } from "./extensions-view";
 import { renderSchedules } from "./schedules-view";
-import type { Message, ThreadRun, VoiceTranscriptCard } from "./types";
+import type { Message, Thread, ThreadRun, VoiceTranscriptCard } from "./types";
 import { ox, selected, bigHtml, fitAll, openReviewWorkspace } from "./outputs";
 import { showPanel } from "./panels";
 import { renderMarkdownHtml, plainWithLinks } from "./markdown";
 import { fmtMinSec, liveVoiceMessages } from "./voice";
 import { translated, getLang } from "./i18n";
-import { modeFor, modeLabel } from "./modes";
+import { renderGuidedSetup } from "./fleet";
+
+function syncGuidedSetup(): void {
+  const host = document.getElementById("guided-setup-host");
+  if (!host) return;
+  const prevPhase = host.dataset.phase ?? "none";
+  renderGuidedSetup(host);
+  const nextPhase = host.dataset.phase ?? "none";
+  if (nextPhase !== "none" && nextPhase !== prevPhase) {
+    const sc = document.getElementById("thread-scroll");
+    if (sc) sc.scrollTop = sc.scrollHeight;
+  }
+}
 
 const root = () => document.getElementById("center")!;
 let windowFocusedAt = 0;
@@ -97,7 +109,7 @@ function msgHtml(m: Message): string {
       return md ? `<div class="lead-text plan-block" style="white-space:normal">${md}</div>` : `<div class="lead-text plan-block">${c}</div>`;
     }
     default:
-      if (m.role === "user") return `<div class="user-turn"><div class="user-bubble">${plainWithLinks(m.content??"")}</div></div>`;
+      if (m.role === "user") return userBubbleHtml(m, plainWithLinks(m.content ?? ""));
       if (m.role === "system") return `<div class="sys-line">${c}</div>`;
       if (m.role === "worker") return `<div class="worker-line"><button data-act="toggle-worker" aria-expanded="false">${icon("chevr", 13, "arrow")}<span class="ell">${esc((m.content ?? "").split("\n")[0])}</span></button><div class="detail">${c}</div></div>`;
       {
@@ -130,36 +142,325 @@ function reviewCard(m: Message): string {
     <div class="rev-head"><span class="ell">${esc(m.content || "Review this work")}</span><span class="badge ${pending ? "vecto" : ""}">${status}</span></div>
     ${files.length ? `<div class="rev-files">${files.map((f) => `<div class="rf-row"><span class="rf-path">${icon("file", 13)}<span class="mono ell">${esc(f.path)}</span></span><span class="rf-stat"><span class="rf-plus">+${f.added}</span><span class="rf-minus">-${f.removed}</span></span></div>`).join("")}</div>` : ""}
     ${m.meta?.proof ? `<div class="rev-note">${esc(m.meta.proof)}</div>` : ""}
-    <div class="btn-row">${pending ? `<button class="btn-cta btn-ok" data-act="review-act" data-action="approve" data-tri="${esc(tri)}" ${item?.reviewToken === "unavailable" ? 'disabled title="Refresh and inspect this working copy before approving."' : ""}>Approve</button><button class="btn-sec" data-act="review-act" data-action="request_changes" data-tri="${esc(tri)}">Request changes</button><button class="btn-ghost btn-danger" data-act="review-act" data-action="reject" data-tri="${esc(tri)}">Reject</button>` : ""}<button class="btn-ghost" data-act="show-changes">See changes</button></div></div>`;
+    <div class="btn-row">${pending ? `<button class="btn-cta review-approve-btn" data-act="review-act" data-action="approve" data-tri="${esc(tri)}" ${item?.reviewToken === "unavailable" ? 'disabled title="Refresh and inspect this working copy before approving."' : ""}>Approve</button><button class="btn-sec review-changes-btn" data-act="review-act" data-action="request_changes" data-tri="${esc(tri)}">Request changes</button><button class="btn-ghost btn-danger review-reject-btn" data-act="review-act" data-action="reject" data-tri="${esc(tri)}">Reject</button>` : ""}<button class="btn-ghost" data-act="show-changes">See changes</button></div></div>`;
+}
+
+type RunWithMeta = ThreadRun & {
+  requestMessageId?: string | null;
+  gitEvidence?: { status?: string | null } | null;
+};
+
+const runStartClock = new Map<string, number>();
+let liveElapsedTimer: number | undefined;
+
+function elapsedMsFor(r: ThreadRun): number {
+  if (r.status !== "running") {
+    if (typeof r.elapsedMs === "number" && r.elapsedMs > 0) return r.elapsedMs;
+    const s = r.startedAt ? Date.parse(r.startedAt) : NaN;
+    const f = r.finishedAt ? Date.parse(r.finishedAt) : NaN;
+    if (Number.isFinite(s) && Number.isFinite(f) && f >= s) return f - s;
+    return 0;
+  }
+  let start = runStartClock.get(r.id);
+  if (start === undefined) {
+    const parsed = r.startedAt ? Date.parse(r.startedAt) : NaN;
+    start = Number.isFinite(parsed) ? parsed : Date.now();
+    runStartClock.set(r.id, start);
+  }
+  return Math.max(0, Date.now() - start);
+}
+
+function formatElapsed(ms: number): string {
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const totalSec = Math.floor(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m ${secs}s`;
+}
+
+function shortBasename(detail?: string): string {
+  const s = (detail ?? "").trim();
+  if (!s || s.includes("\n") || s.length > 180) return "";
+  const token = s.split(/\s+/)[0]?.replace(/^["'`]|["'`,;:]$/g, "") ?? "";
+  if (!/[\\/.]/.test(token)) return "";
+  const base = token.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  return base && base.length <= 36 ? base : "";
+}
+
+function humanizeToolAction(name: string, detail?: string): string {
+  const es = getLang() === "es";
+  const combined = `${name} ${detail ?? ""}`.toLowerCase();
+  const services: [RegExp, string][] = [
+    [/\bnotion\b/, "Notion"],
+    [/\bgithub\b/, "GitHub"],
+    [/\b(google[_ -]?drive|gdrive)\b/, "Google Drive"],
+    [/\bgmail\b/, "Gmail"],
+    [/\b(google[_ -]?calendar|gcal)\b/, "Google Calendar"],
+    [/\bgoogle\b/, "Google Workspace"],
+    [/\bfigma\b/, "Figma"],
+    [/\bcanva\b/, "Canva"],
+    [/\blinear\b/, "Linear"],
+    [/\bslack\b/, "Slack"],
+    [/\bsupabase\b/, "Supabase"],
+    [/\bvercel\b/, "Vercel"],
+    [/\bstripe\b/, "Stripe"],
+    [/\bcloudflare\b/, "Cloudflare"],
+    [/\b(jira|atlassian)\b/, "Jira"],
+  ];
+  for (const [re, label] of services) {
+    if (re.test(combined)) return es ? `Consultando ${label}…` : `Checking ${label}…`;
+  }
+  const low = name.toLowerCase();
+  const mcpMatch = /^mcp__([a-z0-9_-]+)__/i.exec(name);
+  if (mcpMatch) {
+    const srv = mcpMatch[1].replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    return es ? `Consultando ${srv}…` : `Checking ${srv}…`;
+  }
+  if (/browser|playwright|puppeteer|chrome/.test(low)) return es ? "Revisando el navegador…" : "Checking browser…";
+  if (/web[_-]?search|fetch|browse|tavily|brave|exa/.test(low)) return es ? "Buscando en la web…" : "Searching the web…";
+  if (/read|view|cat|open_file/.test(low)) {
+    const file = shortBasename(detail);
+    return file ? (es ? `Leyendo ${file}…` : `Reading ${file}…`) : (es ? "Leyendo archivos…" : "Reading files…");
+  }
+  if (/edit|write|replace|patch|create_file|apply/.test(low)) {
+    const file = shortBasename(detail);
+    return file ? (es ? `Actualizando ${file}…` : `Updating ${file}…`) : (es ? "Actualizando archivos…" : "Updating files…");
+  }
+  if (/command|shell|bash|terminal|exec|run/.test(low)) return es ? "Ejecutando comando…" : "Running command…";
+  if (/grep|search|find|glob|list/.test(low)) return es ? "Buscando en el proyecto…" : "Searching workspace…";
+  const cleaned = name.replace(/[_.-]+/g, " ").trim();
+  return cleaned ? `${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1)}…` : (es ? "Trabajando…" : "Working…");
+}
+
+function compactOneLine(raw: string, maxLen = 120): string {
+  const cleaned = raw
+    .replace(/\r?\n+/g, " ")
+    .replace(/^[#>*\-\s]+/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1).trimEnd()}…` : cleaned;
+}
+
+function liveActivityHeadline(r: ThreadRun): string {
+  const es = getLang() === "es";
+  const workers = latestWorkers(r);
+  const helperSuffix = workers.length
+    ? ` · ${workers.length} ${workers.length === 1 ? (es ? "ayudante" : "helper") : (es ? "ayudantes" : "helpers")}`
+    : "";
+  const activeWorker = [...workers].reverse().find((w) => w.status === "running");
+  if (activeWorker?.worker === "planner") return `${es ? "Planeando" : "Planning"}${helperSuffix}`;
+  if (activeWorker?.worker === "executor") return `${es ? "Construyendo" : "Building"}${helperSuffix}`;
+  const activeTool = [...(r.toolEvents ?? [])].reverse().find((t) => t.status === "running");
+  if (activeTool || activeWorker || r.outputText?.trim()) {
+    return `${es ? "Trabajando" : "Working"}${helperSuffix}`;
+  }
+  return `${es ? "Pensando" : "Thinking"}${helperSuffix}`;
+}
+
+function liveDetailSubtitle(r: ThreadRun): string {
+  const es = getLang() === "es";
+  const activeTool = [...(r.toolEvents ?? [])].reverse().find((t) => t.status === "running");
+  if (activeTool) return humanizeToolAction(activeTool.name, activeTool.detail);
+  const activeWorker = [...latestWorkers(r)].reverse().find((w) => w.status === "running");
+  if (activeWorker) {
+    const line = compactOneLine(activeWorker.summary ?? "", 76);
+    if (line) return line.endsWith("…") || line.endsWith("...") ? line : `${line}…`;
+  }
+  if (r.thinkingText?.trim() && !r.outputText?.trim()) {
+    const lines = r.thinkingText.trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const tail = compactOneLine(lines[lines.length - 1] ?? "", 76);
+    return tail || (es ? "Pensando…" : "Thinking…");
+  }
+  if (r.outputText?.trim()) return es ? "Escribiendo respuesta…" : "Writing reply…";
+  return es ? "Pensando…" : "Thinking…";
+}
+
+function completedRunSummary(r: ThreadRun): string {
+  const es = getLang() === "es";
+  const tools = r.toolEvents?.length ?? 0;
+  const status = r.status === "canceled"
+    ? (es ? "Detenido" : "Stopped")
+    : r.status === "error"
+      ? "Error"
+      : (es ? "Listo" : "Finished");
+  const steps = r.status !== "error" && tools > 0
+    ? `${tools} ${tools === 1 ? (es ? "paso" : "step") : (es ? "pasos" : "steps")}`
+    : "";
+  const ms = elapsedMsFor(r);
+  const duration = ms > 0 ? formatElapsed(ms) : "";
+  return [status, steps, duration].filter(Boolean).join(" · ");
+}
+
+function runCardOpen(r: ThreadRun): boolean {
+  const choice = state.runExpanded[r.id];
+  if (choice !== undefined) return choice;
+  if (showDetailedSteps()) return true;
+  if (r.status === "error") return false;
+  return runOpen(r);
+}
+
+function requestMessageForRun(r: ThreadRun): Message | undefined {
+  const reqId = (r as RunWithMeta).requestMessageId;
+  if (reqId) {
+    const exact = state.messages.find((m) => m.id === reqId);
+    if (exact) return exact;
+  }
+  if (r.finalMessageId) {
+    const idx = state.messages.findIndex((m) => m.id === r.finalMessageId);
+    for (let i = idx - 1; i >= 0; i--) {
+      if (state.messages[i].role === "user") return state.messages[i];
+    }
+  }
+  const runTs = Date.parse(r.startedAt ?? "");
+  if (Number.isFinite(runTs)) {
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const m = state.messages[i];
+      if (m.role !== "user") continue;
+      const mTs = Date.parse(m.createdAt ?? "");
+      if (Number.isFinite(mTs) && mTs <= runTs) return m;
+    }
+  }
+  return undefined;
+}
+
+function isGuidedRun(r: ThreadRun): boolean {
+  const req = requestMessageForRun(r);
+  return !!req?.content?.trimStart().startsWith("[guided:");
+}
+
+function shouldShowRunChecks(r: ThreadRun): boolean {
+  if (r.status === "running") return false;
+  const pid = activeThread()?.projectId ?? state.projectId;
+  if (!pid || pid === "default") return false;
+  if (isGuidedRun(r)) return false;
+  const hasReview = state.messages.some((m) => m.kind === "review_checkpoint" && m.meta?.runId === r.id);
+  const gitStatus = (r as RunWithMeta).gitEvidence?.status;
+  if (r.status === "completed" && gitStatus === "unavailable" && !hasReview && r.gear !== "VectoFlow") {
+    return false;
+  }
+  if (r.gear === "Orchestrator" || r.gear === "VectoFlow" || r.gear === "VectoHive") return true;
+  if (r.id.startsWith("run_fleet_") || r.id.startsWith("run_goal_")) return true;
+  if ((r.toolEvents?.length ?? 0) > 0 || latestWorkers(r).length > 0) return true;
+  return hasReview;
+}
+
+function syncLiveTimers(): void {
+  const running = state.runs.filter((r) => r.status === "running");
+  const hasMountedRunning = running.length > 0 && !!document.querySelector('#thread-col .live-run-card[data-status="running"]');
+  if (!hasMountedRunning) {
+    if (liveElapsedTimer !== undefined) {
+      clearInterval(liveElapsedTimer);
+      liveElapsedTimer = undefined;
+    }
+    return;
+  }
+  if (liveElapsedTimer !== undefined) return;
+  liveElapsedTimer = window.setInterval(() => {
+    const activeCards = document.querySelectorAll<HTMLElement>('#thread-col .live-run-card[data-status="running"]');
+    if (!activeCards.length) {
+      clearInterval(liveElapsedTimer);
+      liveElapsedTimer = undefined;
+      return;
+    }
+    for (const card of activeCards) {
+      const id = card.dataset.runId;
+      const run = id ? state.runs.find((x) => x.id === id) : undefined;
+      if (!run || !id) continue;
+      const el = card.querySelector<HTMLElement>(`[data-run-elapsed="${CSS.escape(id)}"]`);
+      if (el) el.textContent = formatElapsed(elapsedMsFor(run));
+      const act = card.querySelector<HTMLElement>(`[data-run-activity="${CSS.escape(id)}"]`);
+      if (act) {
+        const next = liveActivityHeadline(run);
+        if (act.textContent !== next) act.textContent = next;
+      }
+      const sub = card.querySelector<HTMLElement>(`[data-run-sub="${CSS.escape(id)}"]`);
+      if (sub) {
+        const nextSub = liveDetailSubtitle(run);
+        if (sub.textContent !== nextSub) sub.textContent = nextSub;
+      }
+    }
+  }, 100);
+}
+
+function syncLiveThinking(): void {
+  const col = document.getElementById("thread-col");
+  if (!col) return;
+  let needsFullRender = false;
+  for (const r of state.runs) {
+    if (r.status !== "running") continue;
+    const card = col.querySelector<HTMLElement>(`.live-run-card[data-run-id="${CSS.escape(r.id)}"]`);
+    if (!card) { needsFullRender = true; break; }
+    const act = card.querySelector<HTMLElement>(`[data-run-activity="${CSS.escape(r.id)}"]`);
+    if (act) act.textContent = liveActivityHeadline(r);
+    const elap = card.querySelector<HTMLElement>(`[data-run-elapsed="${CSS.escape(r.id)}"]`);
+    if (elap) elap.textContent = formatElapsed(elapsedMsFor(r));
+    const sub = card.querySelector<HTMLElement>(`[data-run-sub="${CSS.escape(r.id)}"]`);
+    if (sub) sub.textContent = liveDetailSubtitle(r);
+    if (r.thinkingText?.trim()) {
+      const box = card.querySelector<HTMLElement>(`[data-run-thinking="${CSS.escape(r.id)}"]`);
+      if (box) box.textContent = r.thinkingText.trim();
+      else needsFullRender = true;
+    }
+  }
+  if (needsFullRender) renderThread();
+  else syncLiveTimers();
 }
 
 function runMetaHtml(r: ThreadRun): string {
-  const prov = cleanTag(r.provider);
-  const label = [modeLabel(r.gear), prov].filter(Boolean).join(" · ");
-  const tooltip = esc([label, r.model].filter(Boolean).join(" · "));
-  return `<span class="run-route" title="${tooltip}" aria-label="${tooltip}" tabindex="0">${icon(modeFor(r.gear)?.glyph ?? "quick", 16, "compact-glyph")}${r.handoffSourceId ? '<span class="run-meta-txt" title="Uses the result of an earlier run in this conversation">Follow-up</span>' : ""}<span class="run-meta-txt mono">${esc(label)}</span></span>` +
-    (r.id.startsWith("run_fleet_") ? `<button class="compact-action btn-sec btn-sm" data-act="fleet-run" data-id="${esc(r.id)}" title="Map" aria-label="Map">${icon("orchestrate",16,"compact-glyph")}<span>${translated("Map")}</span></button>` : "") +
-    (r.gear === "VectoFlow" && r.status === "running" ? `<button class="compact-action btn-sec btn-sm" data-act="run-plan" data-id="${esc(r.id)}" title="Plan" aria-label="Plan">${icon("plan",16,"compact-glyph")}<span>${translated("Plan")}</span></button>` : "") +
-    (r.status !== "running" ? `<button class="compact-action btn-sec btn-sm" data-act="run-checks" data-id="${esc(r.id)}" title="Checks" aria-label="Checks">${icon("checkc",16,"compact-glyph")}<span>${translated("Checks")}</span></button>` : "") +
-    (r.status === "running" ? `<button class="compact-action btn-sec btn-sm run-cancel" data-testid="run-cancel" data-act="run-cancel" data-id="${esc(r.id)}" title="Stop" aria-label="Stop">${icon("stop",16,"compact-glyph")}<span>Stop</span></button>` : "");
+  return (r.id.startsWith("run_fleet_") ? `<button class="compact-action btn-ghost btn-sm" data-act="fleet-run" data-id="${esc(r.id)}" title="Map" aria-label="Map">${icon("orchestrate",15,"compact-glyph")}<span>${translated("Map")}</span></button>` : "") +
+    (r.gear === "VectoFlow" && r.status === "running" ? `<button class="compact-action btn-ghost btn-sm" data-act="run-plan" data-id="${esc(r.id)}" title="Plan" aria-label="Plan">${icon("plan",15,"compact-glyph")}<span>${translated("Plan")}</span></button>` : "") +
+    (shouldShowRunChecks(r) ? `<button class="compact-action btn-ghost btn-sm run-checks-btn" data-act="run-checks" data-id="${esc(r.id)}" title="Checks" aria-label="Checks">${icon("checkc",15,"compact-glyph")}<span>${translated("Checks")}</span></button>` : "") +
+    (r.status === "running" ? `<button class="compact-action btn-ghost btn-sm run-cancel" data-testid="run-cancel" data-act="run-cancel" data-id="${esc(r.id)}" title="Stop" aria-label="Stop">${icon("stop",15,"compact-glyph")}<span>Stop</span></button>` : "");
 }
 
-function runBodyHtml(r: ThreadRun): string {
+function workerLabelFor(w: ReturnType<typeof latestWorkers>[number]): string {
+  const es = getLang() === "es";
+  if (w.worker === "planner") return w.status === "running" ? (es ? "Planeando" : "Planning") : (es ? "Planeado" : "Planned");
+  if (w.worker === "executor") return w.status === "running" ? (es ? "Construyendo" : "Building") : (es ? "Construido" : "Built");
+  return w.worker;
+}
+
+function runBodyHtml(r: ThreadRun, settledTools?: Set<string>, settledWorkers?: Set<string>): string {
   const tools = r.toolEvents ?? [];
   const workers = latestWorkers(r);
+  const thinking = r.thinkingText?.trim() ?? "";
+  const rawOutput = r.outputText?.trim() ?? "";
+  const deltaText = r.status === "running" || !r.finalMessageId ? rawOutput : "";
   return `${workers.length ? `<div class="live-workers">${workers.map((w) => {
-      const meta = [cleanTag(w.provider), cleanTag(w.worktree)].filter(Boolean).join(" · ");
-      return `<div class="live-wk" tabindex="0" title="${esc([w.worker,meta,w.summary || w.status].filter(Boolean).join(' · '))}" data-status="${esc(w.status)}"><span class="live-wk-name">${esc(w.worker)}</span>${meta ? `<span class="live-wk-meta">${esc(meta)}</span>` : ""}<span class="ell wk-sum">${esc(w.summary || w.status)}</span></div>`;
+      const isPairRole = w.worker === "planner" || w.worker === "executor";
+      const label = workerLabelFor(w);
+      const wt = cleanTag(w.worktree);
+      const meta = isPairRole
+        ? (cleanTag(w.model) || cleanTag(w.provider))
+        : [cleanTag(w.provider), cleanTag(w.model), cleanTag(w.effort), wt && wt !== "main" ? wt : ""].filter(Boolean).join(" · ");
+      const sum = compactOneLine(w.summary || (isPairRole ? "" : w.status), 120);
+      const wkSettled = w.status === "completed" && !!settledWorkers?.has(w.worker);
+      return `<div class="live-wk" tabindex="0" title="${esc([label, meta, sum || w.status].filter(Boolean).join(" · "))}" data-status="${esc(w.status)}">${workerStatusMarkHtml(w.status, wkSettled)}<span class="live-wk-name">${esc(label)}</span>${meta ? `<span class="live-wk-meta">${esc(meta)}</span>` : ""}${sum ? `<span class="ell wk-sum">${esc(isPairRole ? `— ${sum}` : sum)}</span>` : ""}</div>`;
     }).join("")}</div>` : ""}` +
-    `${tools.length ? `<div class="live-tools">${tools.map((t) => `<div class="live-tool-row" tabindex="0" title="${esc([t.name,t.detail,t.status].filter(Boolean).join(' · '))}" data-testid="live-tool-row" data-status="${esc(t.status)}"><span class="lt-dot" aria-hidden="true"></span><span class="mono lt-name">${esc(t.name)}</span><span class="lt-detail ell">${esc(t.detail)}</span><span class="lt-st">${esc(t.status)}</span></div>`).join("")}</div>` : ""}` +
-    `<div class="live-run-delta" data-run-delta="${esc(r.id)}">${esc(r.outputText || (r.status === "running" ? "Working on your reply..." : r.error || "No details recorded yet."))}</div>` +
-    `${r.error ? `<div class="live-run-err">${esc(r.error)}</div>` : ""}` +
-    `${r.status === "completed" && r.outputText?.trim() && handoffModels(r).length ? `<button class="compact-action btn-sec btn-sm run-handoff" type="button" data-act="run-handoff" data-id="${esc(r.id)}" title="Continue with another model" aria-label="Continue with another model">${icon("arrowr",16,"compact-glyph")}<span>Continue with another model</span></button>` : ""}`;
+    `${tools.length ? `<div class="live-tools">${tools.map((t, idx) => {
+      const toolKey = `${idx}:${t.name}:${t.detail}`;
+      const toolSettled = t.status === "done" && !!settledTools?.has(toolKey);
+      return `<div class="live-tool-row" tabindex="0" title="${esc([t.name,t.detail,t.status].filter(Boolean).join(' · '))}" data-testid="live-tool-row" data-status="${esc(t.status)}">${toolStatusMarkHtml(t.status, toolSettled)}<span class="mono lt-name">${esc(t.name)}</span><span class="lt-detail ell">${esc(compactOneLine(t.detail ?? "", 96))}</span><span class="lt-st">${esc(t.status)}</span></div>`;
+    }).join("")}</div>` : ""}` +
+    `${thinking ? `<div class="vc-live-thinking"><div class="vc-live-thinking-head">${esc(getLang() === "es" ? "Razonamiento" : "Thinking")}</div><div class="vc-live-thinking-body" data-run-thinking="${esc(r.id)}">${esc(thinking)}</div></div>` : ""}` +
+    `<div class="live-run-delta" data-run-delta="${esc(r.id)}">${esc(deltaText)}</div>` +
+    `${r.status === "completed" && rawOutput && handoffModels(r).length ? `<button class="compact-action btn-ghost btn-sm run-handoff" type="button" data-act="run-handoff" data-id="${esc(r.id)}" title="Continue with another model" aria-label="Continue with another model">${icon("arrowr",15,"compact-glyph")}<span>Continue with another model</span></button>` : ""}`;
 }
 
-const bodyMarkup=new WeakMap<HTMLElement,string>();
+function runToggleInnerHtml(r: ThreadRun): string {
+  if (r.status === "running") {
+    return `${icon("chevr", 12, "arrow")}<span class="vc-live-dot" aria-hidden="true"></span><span class="ell vc-live-activity" data-run-activity="${esc(r.id)}">${esc(liveActivityHeadline(r))}</span><span class="vc-live-sep" aria-hidden="true">·</span><span class="vc-live-elapsed mono" data-run-elapsed="${esc(r.id)}">${esc(formatElapsed(elapsedMsFor(r)))}</span>`;
+  }
+  return `${icon("chevr", 12, "arrow")}<span class="ell" data-run-summary="${esc(r.id)}">${esc(completedRunSummary(r))}</span>`;
+}
+
+const bodyMarkup = new WeakMap<HTMLElement, string>();
+const cardSettledTools = new WeakMap<HTMLElement, Set<string>>();
+const cardSettledWorkers = new WeakMap<HTMLElement, Set<string>>();
+
 function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: boolean): HTMLElement {
-  const open = runOpen(r);
+  const open = runCardOpen(r);
   const card = existing ?? document.createElement("div");
   card.className = `live-run-card ${open ? "open" : ""}`;
   card.dataset.runId = r.id;
@@ -167,32 +468,74 @@ function runCardEl(existing: HTMLElement | undefined, r: ThreadRun, isPrimary: b
   if (isPrimary) card.setAttribute("data-testid", "live-stream-card");
   else card.removeAttribute("data-testid");
 
-  const markup=runBodyHtml(r);
+  const workers = latestWorkers(r);
+  const settledTools = cardSettledTools.get(card) ?? new Set<string>();
+  const settledWorkers = cardSettledWorkers.get(card) ?? new Set<string>();
+  const markup = runBodyHtml(r, settledTools, settledWorkers);
+  const liveSub = r.status === "running" ? liveDetailSubtitle(r) : "";
+  const blockerText = r.status === "error" ? (r.error?.trim() || r.outputText?.trim() || "") : "";
+
   if (!existing) {
     card.innerHTML = `<div class="live-run-head">
         <button class="live-run-toggle" data-act="toggle-run" data-id="${esc(r.id)}" aria-expanded="${open}">
-          ${icon("chevr", 13, "arrow")}
-          <span class="ell" data-run-summary="${esc(r.id)}">${esc(runSummaryText(r))}</span>
+          ${runToggleInnerHtml(r)}
         </button>
         <div class="live-run-meta">${runMetaHtml(r)}</div>
       </div>
+      <div class="vc-live-sub ell" data-run-sub="${esc(r.id)}"${liveSub ? "" : " hidden"}>${esc(liveSub)}</div>
+      <div class="vc-run-blocker" role="alert" data-run-blocker="${esc(r.id)}"${blockerText ? "" : " hidden"}>${esc(blockerText)}</div>
       <div class="live-run-body">${markup}</div>`;
   } else {
-    const sum = card.querySelector<HTMLElement>(`[data-run-summary="${CSS.escape(r.id)}"]`);
-    if (sum) sum.textContent = runSummaryText(r);
+    const tog = card.querySelector<HTMLElement>('[data-act="toggle-run"]');
+    if (tog) {
+      if (r.status === "running") {
+        const act = tog.querySelector<HTMLElement>(`[data-run-activity="${CSS.escape(r.id)}"]`);
+        const elap = tog.querySelector<HTMLElement>(`[data-run-elapsed="${CSS.escape(r.id)}"]`);
+        if (act && elap) {
+          act.textContent = liveActivityHeadline(r);
+          elap.textContent = formatElapsed(elapsedMsFor(r));
+        } else {
+          tog.innerHTML = runToggleInnerHtml(r);
+        }
+      } else {
+        const sum = tog.querySelector<HTMLElement>(`[data-run-summary="${CSS.escape(r.id)}"]`);
+        if (sum) sum.textContent = completedRunSummary(r);
+        else tog.innerHTML = runToggleInnerHtml(r);
+      }
+    }
     const meta = card.querySelector<HTMLElement>(".live-run-meta");
     if (meta) meta.innerHTML = runMetaHtml(r);
+    const sub = card.querySelector<HTMLElement>(`[data-run-sub="${CSS.escape(r.id)}"]`);
+    if (sub) {
+      sub.textContent = liveSub;
+      sub.hidden = !liveSub;
+    }
+    const blocker = card.querySelector<HTMLElement>(`[data-run-blocker="${CSS.escape(r.id)}"]`);
+    if (blocker) {
+      blocker.textContent = blockerText;
+      blocker.hidden = !blockerText;
+    }
     const body = card.querySelector<HTMLElement>(".live-run-body");
-    if (body && bodyMarkup.get(card)!==markup) {
+    if (body && bodyMarkup.get(card) !== markup) {
       const scroll = body.scrollTop;
       body.innerHTML = markup;
       body.scrollTop = scroll;
     }
   }
-  bodyMarkup.set(card,markup);
+  const nextSettledTools = new Set<string>();
+  (r.toolEvents ?? []).forEach((t, idx) => {
+    if (t.status === "done") nextSettledTools.add(`${idx}:${t.name}:${t.detail}`);
+  });
+  const nextSettledWorkers = new Set<string>();
+  for (const w of workers) {
+    if (w.status === "completed") nextSettledWorkers.add(w.worker);
+  }
+  cardSettledTools.set(card, nextSettledTools);
+  cardSettledWorkers.set(card, nextSettledWorkers);
+  bodyMarkup.set(card, markup);
   const tog = card.querySelector<HTMLElement>('[data-act="toggle-run"]');
   if (tog) {
-    tog.title = runSummaryText(r);
+    tog.title = r.status === "running" ? `${liveActivityHeadline(r)} · ${formatElapsed(elapsedMsFor(r))}` : completedRunSummary(r);
     tog.setAttribute("aria-expanded", String(open));
     if (isPrimary) tog.setAttribute("data-testid", "live-stream-toggle");
     else tog.removeAttribute("data-testid");
@@ -261,6 +604,11 @@ export function renderThread(): void {
   const nearBottom = atLatest(sc);
   const groups = new Map(Array.from(col.querySelectorAll<HTMLDetailsElement>("details.thread-activity"),el=>[el.dataset.log,el.open]));
   const openLogs = new Set(Array.from(col.querySelectorAll<HTMLElement>("details[data-log][open], .worker-line.open[data-log]"),el=>el.dataset.log));
+  const bubbleScrolls = new Map<string, number>();
+  for (const b of col.querySelectorAll<HTMLElement>(".user-bubble.is-expanded[data-fold-body]")) {
+    const c = b.querySelector<HTMLElement>(".user-bubble-content");
+    if (c && c.scrollTop > 0 && b.dataset.foldBody) bubbleScrolls.set(b.dataset.foldBody, c.scrollTop);
+  }
   const previousAnswers = new Map<string,HTMLElement>();
   for (const row of col.querySelectorAll<HTMLElement>(":scope > .answer[data-message]")) {
     previousAnswers.set(row.dataset.message!,row);
@@ -289,7 +637,15 @@ export function renderThread(): void {
     : m.kind === "voice_transcript" ? 3 : 0;
   const all = conversationWithVoice(raw).sort((a, b) =>
     (Date.parse(a.createdAt ?? "") || 0) - (Date.parse(b.createdAt ?? "") || 0) || rank(a) - rank(b));
-  const runs = state.runs;
+  const runs: RunWithMeta[] = [...state.runs].sort((a, b) => {
+    const ta = Date.parse(a.startedAt ?? "");
+    const tb = Date.parse(b.startedAt ?? "");
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+    return 0;
+  });
+  const messageIds = new Set(all.map((m) => m.id).filter(Boolean));
+  const hasFinalAnchor = (r: RunWithMeta) => !!r.finalMessageId && messageIds.has(r.finalMessageId);
+  const hasRequestAnchor = (r: RunWithMeta) => !!r.requestMessageId && messageIds.has(r.requestMessageId);
   const primaryId = [...runs].reverse().find((r) => r.status === "running")?.id ?? runs[runs.length - 1]?.id ?? "";
   const placed = new Set<string>();
   const nodes: Node[] = [];
@@ -303,57 +659,70 @@ export function renderThread(): void {
     }
   }
   for (const m of all) {
-    const before = runs.filter((r) => !placed.has(r.id) && (r.finalMessageId === m.id ||
-      (m.kind === "voice_turn" && Date.parse(r.startedAt ?? "") <= Date.parse(m.createdAt ?? ""))));
+    const msgTs = Date.parse(m.createdAt ?? "");
+    const before = runs.filter((r) => {
+      if (placed.has(r.id)) return false;
+      if (r.finalMessageId === m.id) return true;
+      const runTs = Date.parse(r.startedAt ?? "");
+      if (m.kind === "voice_turn" && Number.isFinite(runTs) && Number.isFinite(msgTs) && runTs <= msgTs) {
+        return true;
+      }
+      if (!hasFinalAnchor(r) && !hasRequestAnchor(r) && Number.isFinite(runTs) && Number.isFinite(msgTs) && msgTs > runTs) {
+        return true;
+      }
+      return false;
+    });
     for (const r of before) { placed.add(r.id); nodes.push(runCardEl(existingCards.get(r.id), r, r.id === primaryId)); }
-    if (m.kind === "deleted" && authored.has(m)) {
-      nodes.push(deletedRow(m));
-      continue;
-    }
     const key = authored.has(m) && m.role==="assistant" && m.id
       ? JSON.stringify([owner,m.id,m.role,m.kind,m.content,m.createdAt,m.threadId,m.meta?.pinned,m.meta?.reaction,replies.get(m.id)?.length]) : "";
     const previous=previousAnswers.get(m.id);
-    if (key && previous && answerKeys.get(previous)===key) {
+    if (m.kind === "deleted" && authored.has(m)) {
+      nodes.push(deletedRow(m));
+    } else if (key && previous && answerKeys.get(previous)===key) {
       nodes.push(previous);
       previousAnswers.delete(m.id);
-      continue;
-    }
-    const parts = htmlNodes(msgHtml(m));
-    if ((m.kind==="shell" || m.kind==="worker_trace") && parts[0] instanceof HTMLElement) {
-      const log=parts[0];
-      log.dataset.log=JSON.stringify([state.threadId,m.id]);
-      if (!needsNotice(m)) log.dataset.quiet="true";
-      if (log instanceof HTMLDetailsElement && openLogs.has(log.dataset.log)) log.open=true;
-      if (log.matches(".worker-line") && (showDetailedSteps() || needsNotice(m) || openLogs.has(log.dataset.log))) {
-        log.classList.add("open");
-        log.querySelector("button")?.setAttribute("aria-expanded","true");
+    } else {
+      const parts = htmlNodes(msgHtml(m));
+      if ((m.kind==="shell" || m.kind==="worker_trace") && parts[0] instanceof HTMLElement) {
+        const log=parts[0];
+        log.dataset.log=JSON.stringify([state.threadId,m.id]);
+        if (!needsNotice(m)) log.dataset.quiet="true";
+        if (log instanceof HTMLDetailsElement && openLogs.has(log.dataset.log)) log.open=true;
+        if (log.matches(".worker-line") && (showDetailedSteps() || needsNotice(m) || openLogs.has(log.dataset.log))) {
+          log.classList.add("open");
+          log.querySelector("button")?.setAttribute("aria-expanded","true");
+        }
       }
-    }
-    if ((m.role === "assistant" || m.role === "user") && (m.kind === "chat" || m.kind === "plan")) {
-      for (const part of parts) if (part instanceof HTMLElement) organizeAnswer(part);
-    }
-    // Bind only saved author messages, never a live delta, tool trace, voice
-    // transcript or locally optimistic post that lacks a stable message ID.
-    if (authored.has(m) && m.id && !m.id.startsWith("local-") && (!m.threadId || m.threadId === state.threadId)
-        && (m.role === "assistant" || m.role === "user") && (m.kind === "chat" || m.kind === "plan")) {
-      const row = parts.find(n => n instanceof HTMLElement) as HTMLElement | undefined;
-      const text = row?.matches(".lead-text") ? row : row?.querySelector<HTMLElement>(".user-bubble");
-      if (row && text) {
-        const wrapper = messageRow(m, row, replies.get(m.id) ?? []);
-        parts[parts.indexOf(row)] = wrapper;
-        if (key) answerKeys.set(wrapper,key);
-        text.dataset.replySource = m.id;
-        text.tabIndex = 0;
-        text.translate = false;
-        text.setAttribute("aria-keyshortcuts", "Enter");
-        text.setAttribute("aria-description", translated("Select a passage or press Enter to reply to this message."));
+      if ((m.role === "assistant" || m.role === "user") && (m.kind === "chat" || m.kind === "plan")) {
+        for (const part of parts) if (part instanceof HTMLElement) organizeAnswer(part);
       }
+      // Bind only saved author messages, never a live delta, tool trace, voice
+      // transcript or locally optimistic post that lacks a stable message ID.
+      if (authored.has(m) && m.id && !m.id.startsWith("local-") && (!m.threadId || m.threadId === state.threadId)
+          && (m.role === "assistant" || m.role === "user") && (m.kind === "chat" || m.kind === "plan")) {
+        const row = parts.find(n => n instanceof HTMLElement) as HTMLElement | undefined;
+        const text = row?.matches(".lead-text") ? row : row?.querySelector<HTMLElement>(".user-bubble");
+        if (row && text) {
+          const wrapper = messageRow(m, row, replies.get(m.id) ?? []);
+          parts[parts.indexOf(row)] = wrapper;
+          if (key) answerKeys.set(wrapper,key);
+          text.dataset.replySource = m.id;
+          text.tabIndex = 0;
+          text.translate = false;
+          text.setAttribute("aria-keyshortcuts", "Enter");
+          text.setAttribute("aria-description", translated("Select a passage or press Enter to reply to this message."));
+        }
+      }
+      nodes.push(...parts);
     }
-    nodes.push(...parts);
+    if (m.id) {
+      const after = runs.filter((r) => !placed.has(r.id) && !hasFinalAnchor(r) && r.requestMessageId === m.id);
+      for (const r of after) { placed.add(r.id); nodes.push(runCardEl(existingCards.get(r.id), r, r.id === primaryId)); }
+    }
   }
   const trailing = runs.filter((r) => !placed.has(r.id));
   for (const r of trailing) nodes.push(runCardEl(existingCards.get(r.id), r, r.id === primaryId));
-  if (state.busy && !runs.some((r) => r.status === "running")) nodes.push(...htmlNodes('<div class="sys-line" aria-live="polite">Working...</div>'));
+  if (isThreadRunning() && !runs.some((r) => r.status === "running")) nodes.push(...htmlNodes('<div class="sys-line" aria-live="polite">Working...</div>'));
   // Group only consecutive routine records. A reply, approval, error or run
   // boundary always ends a group. Keep a reader’s disclosure open on polls.
   if (!showDetailedSteps()) {
@@ -362,15 +731,18 @@ export function renderThread(): void {
       if (!quiet(nodes[i])) { i++; continue; }
       let end=i+1;
       while (end<nodes.length && quiet(nodes[end])) end++;
-      if (end-i<3) { i=end; continue; }
+      if (end-i<1) { i=end; continue; }
       const group=document.createElement("details");
       group.className="thread-activity";
       group.dataset.log="group:"+ (nodes[i] as HTMLElement).dataset.log;
       group.open=groups.get(group.dataset.log) ?? nodes.slice(i,end).some(n=>
         n instanceof HTMLElement && openLogs.has(n.dataset.log));
       const summary=document.createElement("summary");
-      summary.textContent=getLang()==="es" ? `${end-i} pasos de trabajo` : `${end-i} work steps`;
-      group.append(summary,...nodes.splice(i,end-i,group));
+      const count = end - i;
+      summary.textContent=getLang()==="es"
+        ? (count === 1 ? "1 paso de trabajo" : `${count} pasos de trabajo`)
+        : (count === 1 ? "1 work step" : `${count} work steps`);
+      group.append(summary,...nodes.splice(i,count,group));
       i++;
     }
   }
@@ -381,7 +753,15 @@ export function renderThread(): void {
     if (node === cursor) cursor = cursor.nextSibling;
     else col.insertBefore(node,cursor);
   }
+  if (bubbleScrolls.size) {
+    for (const b of col.querySelectorAll<HTMLElement>(".user-bubble.is-expanded[data-fold-body]")) {
+      const top = b.dataset.foldBody ? bubbleScrolls.get(b.dataset.foldBody) : undefined;
+      const c = top ? b.querySelector<HTMLElement>(".user-bubble-content") : null;
+      if (c && top) c.scrollTop = top;
+    }
+  }
   if (nearBottom) sc.scrollTop = sc.scrollHeight;
+  syncLiveTimers();
   const t = activeThread();
   if (t) {
     const head = document.getElementById("th-title");
@@ -444,20 +824,68 @@ function headTitle(): string {
     <span class="ell" title="${esc(headLabel())}">${esc(t?.title || "New Chat")}</span>`;
 }
 
+type ForkThreadLike = Thread & { parentThreadId?: string; forkedFromMessageId?: string; forkLabel?: string };
+const parentThreadIdOf = (t: Thread): string => ((t as ForkThreadLike).parentThreadId ?? "").trim();
+
+function forkBarHtml(t: Thread): string {
+  const es = getLang() === "es";
+  const parentId = parentThreadIdOf(t);
+  const parent = parentId ? state.threads.find((x) => x.id === parentId) : undefined;
+  const children = state.threads.filter((x) => !x.archived && parentThreadIdOf(x) === t.id);
+  if (!parentId && !children.length) return "";
+
+  const parentHtml = parentId
+    ? (parent
+      ? `<button type="button" class="vc-fork-parent" data-testid="fork-breadcrumb" data-act="open-thread" data-id="${esc(parent.id)}" title="${esc((es ? "Abrir conversación original · " : "Open parent conversation · ") + parent.title)}">${icon("branch", 13)}<span class="vc-fork-prefix">${esc(es ? "Bifurcado de" : "Forked from")}</span><span class="vc-fork-title ell">${esc(parent.title)}</span></button>`
+      : `<span class="vc-fork-parent is-missing" data-testid="fork-breadcrumb">${icon("branch", 13)}<span class="vc-fork-prefix">${esc(es ? "Conversación bifurcada" : "Forked conversation")}</span></span>`)
+    : "";
+
+  const forkNoun = children.length === 1 ? (es ? "bifurcación" : "fork") : (es ? "bifurcaciones" : "forks");
+  const switcherHtml = children.length
+    ? `<details class="vc-fork-switcher" data-testid="fork-switcher">
+        <summary class="vc-fork-pill" aria-label="${esc(`${children.length} ${forkNoun}`)}">${icon("branch", 13)}<span>${children.length} ${esc(forkNoun)}</span>${icon("chev", 12, "vc-fork-chev")}</summary>
+        <div class="vc-fork-menu" role="menu">
+          ${children.map((child) => `<button type="button" class="vc-fork-opt" role="menuitem" data-act="open-thread" data-id="${esc(child.id)}" title="${esc(child.title)}">${icon("branch", 13)}<span class="ell">${esc(child.title)}</span>${child.worktree && child.worktree !== "main" ? `<span class="vc-fork-wt mono">${esc(child.worktree)}</span>` : ""}</button>`).join("")}
+        </div>
+      </details>`
+    : "";
+
+  return `${parentHtml}${switcherHtml}`;
+}
+
+function syncForkBar(): void {
+  const bar = document.getElementById("fork-bar");
+  if (!bar) return;
+  const t = activeThread();
+  if (!t || state.view !== "chat") {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  const html = forkBarHtml(t);
+  if (!html) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.innerHTML = html;
+}
+
 function quickPillsHtml(): string {
   if (!activeProject()) {
     return `<div class="quick-pills" data-testid="quick-pills" role="group" aria-label="Quick start">
-      <button type="button" class="quick-pill" data-act="quick-pick-folder" title="Pick a folder on my PC" aria-label="Pick a folder on my PC">${icon("folder", 13)}<span>Pick a folder on my PC</span></button>
-      <button type="button" class="quick-pill" data-act="open-set-sec" data-sec="github" title="Connect GitHub" aria-label="Connect GitHub">${icon("github", 13)}<span>Connect GitHub</span></button>
-      <button type="button" class="quick-pill" data-act="voice-toggle" title="Start a voice check-in" aria-label="Start a voice check-in">${icon("wave", 13)}<span>Start a voice check-in</span></button>
-      <button type="button" class="quick-pill" data-act="open-set-sec" data-sec="connectors" title="Explore connectors" aria-label="Explore connectors">${icon("plug", 13)}<span>Explore connectors</span></button>
+      <button type="button" class="quick-pill" data-act="quick-pick-folder" title="Pick a folder on my PC" aria-label="Pick a folder on my PC">${icon("folder", 14)}<span>Add folder</span></button>
+      <button type="button" class="quick-pill" data-act="open-set-sec" data-sec="github" title="Connect GitHub" aria-label="Connect GitHub">${icon("github", 14)}<span>GitHub</span></button>
+      <button type="button" class="quick-pill" data-act="voice-toggle" title="Start a voice check-in" aria-label="Start a voice check-in">${icon("wave", 14)}<span>Voice</span></button>
+      <button type="button" class="quick-pill" data-act="open-set-sec" data-sec="connectors" title="Explore connectors" aria-label="Explore connectors">${icon("plug", 14)}<span>Connectors</span></button>
     </div>`;
   }
   return `<div class="quick-pills" data-testid="quick-pills" role="group" aria-label="Quick start">
-    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Review my recent changes and explain what was updated in plain English." title="Review my recent changes" aria-label="Review my recent changes">${icon("checkc", 13)}<span>Review my recent changes</span></button>
-    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Explain what this project does and how it is organized in plain everyday English." title="Explain this project plainly" aria-label="Explain this project plainly">${icon("help", 13)}<span>Explain this project plainly</span></button>
-    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Help me plan a new feature step by step. Start by asking me what I want to build." title="Plan a new feature" aria-label="Plan a new feature">${icon("layers", 13)}<span>Plan a new feature</span></button>
-    <button type="button" class="quick-pill" data-act="voice-toggle" title="Start a voice check-in" aria-label="Start a voice check-in">${icon("wave", 13)}<span>Start a voice check-in</span></button>
+    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Review my recent changes and explain what was updated in plain English." title="Review my recent changes" aria-label="Review my recent changes">${icon("checkc", 14)}<span>Review changes</span></button>
+    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Explain what this project does and how it is organized in plain everyday English." title="Explain this project plainly" aria-label="Explain this project plainly">${icon("help", 14)}<span>Explain project</span></button>
+    <button type="button" class="quick-pill" data-act="quick-prompt" data-prompt="Help me plan a new feature step by step. Start by asking me what I want to build." title="Plan a new feature" aria-label="Plan a new feature">${icon("layers", 14)}<span>Plan feature</span></button>
+    <button type="button" class="quick-pill" data-act="voice-toggle" title="Start a voice check-in" aria-label="Start a voice check-in">${icon("wave", 14)}<span>Voice</span></button>
   </div>`;
 }
 
@@ -512,6 +940,7 @@ export function renderCenter(): void {
     r.innerHTML = `<div class="thread-head">${arrows()}<div class="th-title" id="th-title" title="${esc(headLabel())}">${headTitle()}</div>${summaryButton()}</div><div class="center-void"><div class="hero-lockup">${markSvg(32, "hero-glyph")}
       <h1 class="hero-title">What should we build today?</h1>
       <div class="hero-hint">${icon("monitor", 14)}<span>Choose a project or start a chat without one.</span></div></div>
+      <div id="guided-setup-host" class="vc-guided-host"></div>
       <div id="comp-host" class="comp-host" style="width:100%;display:flex;justify-content:center"></div>
       <div id="quick-pills-host" style="width:100%;display:flex;justify-content:center">${quickPillsHtml()}</div>
       <div class="hero-keys" aria-hidden="true"><span><kbd>/</kbd> quick actions</span><span><kbd>@</kbd> files</span><span><kbd>!</kbd> terminal command</span><span><kbd>Ctrl+K</kbd> search</span></div></div>`;
@@ -528,17 +957,21 @@ export function renderCenter(): void {
           <button class="wb-btn danger" data-act="delete-thread" aria-label="Delete conversation">${icon("trash", 16)}<span>Delete</span></button>
         </div>
       </details>
-      ${t.projectId && t.projectId !== "default" ? `<span class="thread-branch" title="${esc(t.worktree && t.worktree !== "main" ? "Safe copy · " + t.worktree : "Main folder · main")}">${icon("branch", 16)}<span class="ell">${esc(t.worktree || "main")}</span></span>` : ""}
+      ${t.projectId && t.projectId !== "default" ? `<span class="thread-branch" title="${esc(t.worktree && t.worktree !== "main" ? "Worktree · " + t.worktree : "Main worktree · main")}">${icon("branch", 16)}<span class="ell">${esc(t.worktree || "main")}</span></span>` : ""}
+      ${!t.archived ? `<button type="button" class="wb-btn thread-fork-btn" data-testid="thread-fork-btn" data-act="fork-thread" data-id="${esc(t.id)}" title="${esc(getLang() === "es" ? "Bifurcar conversación" : "Fork conversation")}" aria-label="${esc(getLang() === "es" ? "Bifurcar conversación" : "Fork conversation")}">${icon("branch", 15)}<span>${esc(getLang() === "es" ? "Bifurcar" : "Fork")}</span></button>` : ""}
       ${summaryButton()}
     </div>
-      <div class="thread-stage"><div class="thread-scroll" id="thread-scroll"><div class="thread-col" id="thread-col"></div></div></div>
+      <div class="vc-fork-bar" id="fork-bar" hidden></div>
+      <div class="thread-stage"><div class="thread-scroll" id="thread-scroll"><div class="thread-col" id="thread-col"></div><div id="guided-setup-host" class="vc-guided-host" style="margin-top:18px"></div></div></div>
       <div class="thread-dock" id="comp-host"></div>`;
     document.getElementById("comp-host")!.appendChild(comp);
+    syncForkBar();
     renderThread();
     const sc = document.getElementById("thread-scroll")!; sc.scrollTop = restoreScroll ?? (reviewScroll?.thread === t.id ? reviewScroll.top : sc.scrollHeight);
     reviewScroll = undefined;
     disposeTravel = mountThreadTravel(sc);
   }
+  syncGuidedSetup();
   renderComposer();
 }
 
@@ -560,19 +993,37 @@ export function initCenter(): void {
     await navigation;
   };
   const openOptions = () => root().querySelector<HTMLDetailsElement>(".chat-options[open]");
+  const openForkSwitcher = () => root().querySelector<HTMLDetailsElement>(".vc-fork-switcher[open]");
   document.addEventListener("click", (event) => {
     const options = openOptions();
-    if (!options || (event.target as Element).closest(".chat-options summary")) return;
-    options.open = false;
+    if (options && !(event.target as Element).closest(".chat-options summary")) {
+      options.open = false;
+    }
+    const switcher = openForkSwitcher();
+    if (switcher && !(event.target as Element).closest(".vc-fork-switcher")) {
+      switcher.open = false;
+    }
+    handleUserBubbleClick(event);
   });
   document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const switcher = openForkSwitcher();
+    if (switcher) {
+      event.preventDefault();
+      switcher.open = false;
+      switcher.querySelector("summary")?.focus();
+      return;
+    }
     const options = openOptions();
-    if (event.key !== "Escape" || !options) return;
+    if (!options) return;
     event.preventDefault();
     options.open = false;
     options.querySelector("summary")?.focus();
   });
-  on("thread", renderThread);
+  on("thread", () => { renderThread(); syncGuidedSetup(); syncForkBar(); });
+  on("run-thinking", syncLiveThinking);
+  on("threads", syncForkBar);
+  on("mode-setup", syncGuidedSetup);
   on("voice-lines", updateVoiceLines);
   on("projects", () => {
     const host = document.getElementById("quick-pills-host");
@@ -581,6 +1032,7 @@ export function initCenter(): void {
       const title = document.getElementById("th-title");
       if (title) { title.title = headLabel(); title.innerHTML = headTitle(); }
     }
+    syncGuidedSetup();
   });
   on("outputs", () => { if (ox.big) renderCenter(); });
   acts["quick-pick-folder"] = async () => {
@@ -614,7 +1066,7 @@ export function initCenter(): void {
     b.setAttribute("aria-expanded", String(open));
     const r = state.runs.find((x) => x.id === id);
     const sum = card?.querySelector<HTMLElement>(`[data-run-summary="${CSS.escape(id)}"]`);
-    if (r && sum) sum.textContent = runSummaryText(r);
+    if (r && sum) sum.textContent = completedRunSummary(r);
   };
   acts["run-cancel"] = async (b) => {
     const id = b.dataset.id!; const tid = state.threadId;
@@ -624,7 +1076,7 @@ export function initCenter(): void {
       await post(`/api/threads/${tid}/runs/${id}/cancel`, {});
       const r = state.runs.find((x) => x.id === id);
       if (r) r.status = "canceled";
-      state.busy = state.runs.some((x) => x.status === "running");
+      syncBusyState();
       toast("Stopped.");
       await refreshThread(tid);
     } catch (e) {

@@ -7,9 +7,11 @@ import array
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import re
 import shutil
 import sys
 import wave
@@ -18,6 +20,146 @@ import zipfile
 # Only these exit codes are rendered. Native diagnostics can contain input text.
 UNSUPPORTED, FETCH, CORRUPT, INPUT, ENGINE, DISK = range(65, 71)
 CHUNK = 1024 * 1024
+MAX_SPEECH_CHUNK_CHARS = 360
+
+
+def cpu_threads():
+    return max(2, min(4, os.cpu_count() or 2))
+
+
+def sanitize_speech_text(text):
+    """Normalize punctuation so sherpa-onnx never drops words on dashes or quotes."""
+    if not text:
+        return ""
+    s = str(text)
+    s = s.replace("\u2014", ", ").replace("\u2013", ", ").replace("\u2012", ", ")
+    s = re.sub(r"\s+--\s+", ", ", s)
+    s = s.replace("\u2026", "...")
+    s = s.replace("\u2019", "'").replace("\u2018", "'")
+    s = s.replace("\u201c", " ").replace("\u201d", " ").replace('"', " ")
+    s = s.replace("\u00ab", " ").replace("\u00bb", " ")
+    s = re.sub(r"[`*_~]+", " ", s)
+    s = re.sub(r"(^|[\s(\[{,;:!?])'+", r"\1", s)
+    s = re.sub(r"'+($|[\s)\]},;:.!?])", r"\1", s)
+    s = re.sub(r"\s+([,.;:!?])", r"\1", s)
+    s = re.sub(r",\s*,+", ", ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def split_speech_chunks(text, max_chars=MAX_SPEECH_CHUNK_CHARS):
+    clean = sanitize_speech_text(text)
+    if not clean:
+        return []
+    if len(clean) <= max_chars:
+        return [clean]
+
+    def pack(units, limit):
+        packed = []
+        current = ""
+        for unit in units:
+            piece = unit.strip()
+            if not piece:
+                continue
+            if not current:
+                current = piece
+            elif len(current) + 1 + len(piece) <= limit:
+                current = current + " " + piece
+            else:
+                packed.append(current)
+                current = piece
+        if current:
+            packed.append(current)
+        return packed
+
+    def split_long_sentence(sentence, limit):
+        if len(sentence) <= limit:
+            return [sentence]
+        clauses = re.split(r"(?<=[,;:\u2014])\s+", sentence)
+        if len(clauses) > 1:
+            out = []
+            for group in pack(clauses, limit):
+                if len(group) <= limit:
+                    out.append(group)
+                else:
+                    out.extend(split_by_words(group, limit))
+            return out
+        return split_by_words(sentence, limit)
+
+    def split_by_words(segment, limit):
+        words = segment.split()
+        out = []
+        cur = ""
+        for w in words:
+            if not cur:
+                cur = w
+            elif len(cur) + 1 + len(w) <= limit:
+                cur = cur + " " + w
+            else:
+                out.append(cur)
+                cur = w
+        if cur:
+            out.append(cur)
+        return out
+
+    sentences = re.split(r"(?<=[.!?])\s+", clean)
+    normalized = []
+    for sent in sentences:
+        normalized.extend(split_long_sentence(sent.strip(), max_chars))
+    return pack(normalized, max_chars)
+
+
+def resample_to_24k(samples, src_rate):
+    if src_rate == 24000 or not samples:
+        return list(samples)
+    n = len(samples)
+    count = max(1, (n * 24000) // src_rate)
+    scale = src_rate / 24000.0
+    out = [0.0] * count
+    last = n - 1
+    for i in range(count):
+        x = i * scale
+        idx = int(x)
+        t = x - idx
+        p0 = samples[idx - 1 if idx > 0 else 0]
+        p1 = samples[idx if idx < n else last]
+        p2 = samples[idx + 1 if idx + 1 < n else last]
+        p3 = samples[idx + 2 if idx + 2 < n else last]
+        t2 = t * t
+        t3 = t2 * t
+        out[i] = 0.5 * (
+            (2.0 * p1)
+            + (-p0 + p2) * t
+            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+            + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+        )
+    return out
+
+
+def polish_pcm_samples(samples, sample_rate=24000):
+    buf = list(samples)
+    n = len(buf)
+    if n == 0:
+        return array.array("h")
+    # Constant studio loudness: limit hot peaks > 0.95 with zero upward gain pumping.
+    peak = max(abs(x) for x in buf)
+    if peak > 0.95:
+        gain = 0.95 / peak
+        buf = [x * gain for x in buf]
+
+    fade = min(int(sample_rate * 0.006), n // 4)
+    if fade > 1:
+        pi_over_fade = math.pi / fade
+        for i in range(fade):
+            w = 0.5 * (1.0 - math.cos(pi_over_fade * i))
+            buf[i] *= w
+            buf[n - 1 - i] *= w
+
+    pcm = array.array("h")
+    pcm.extend(
+        max(-32768, min(32767, int(round(max(-1.0, min(1.0, s)) * 32767.0))))
+        for s in buf
+    )
+    return pcm
 
 
 def require(condition, code=CORRUPT):
@@ -169,7 +311,7 @@ def transcribe(engine, model, wav):
         encoder=str(model / "tiny-encoder.int8.onnx"),
         decoder=str(model / "tiny-decoder.int8.onnx"),
         tokens=str(model / "tiny-tokens.txt"), language="", task="transcribe",
-        provider="cpu", num_threads=2)
+        provider="cpu", num_threads=cpu_threads())
     if wav is None:
         # Exercise the decoder during offline verification without recording.
         rate, pcm = 16000, array.array("h", [0]) * 16000
@@ -197,7 +339,7 @@ def make_speaker(engine, model, pack):
             opts = dict(kokoro=engine.OfflineTtsKokoroModelConfig(
                 lexicon=str(model / "lexicon-us-en.txt"), lang="en-us", **shared))
     speaker = engine.OfflineTts(engine.OfflineTtsConfig(
-        model=engine.OfflineTtsModelConfig(**opts, num_threads=2, provider="cpu"),
+        model=engine.OfflineTtsModelConfig(**opts, num_threads=cpu_threads(), provider="cpu"),
         max_num_sentences=1))
     return speaker
 
@@ -207,22 +349,19 @@ def speak(engine, model, text, sid, pack, speaker=None):
         speaker = make_speaker(engine, model, pack)
     require(0 <= sid < speaker.num_speakers, INPUT)
     require(text and len(text) <= 1200, INPUT)
-    import textwrap
-    out = array.array("h")
-    for chunk in textwrap.wrap(text, width=280):
+    combined = []
+    for chunk in split_speech_chunks(text, max_chars=MAX_SPEECH_CHUNK_CHARS):
         sound = speaker.generate(chunk, sid=sid, speed=1.0)
         samples = sound.samples
         require(sound.sample_rate in (22050, 24000) and samples, ENGINE)
-        # The desktop plays 24 kHz PCM. Convert the Piper/Kitten clock before playback.
+        # The desktop plays 24 kHz PCM. Use cubic resampling for 22.05 kHz voices.
         if sound.sample_rate != 24000:
-            count = len(samples) * 24000 // sound.sample_rate
-            require(len(out) + count <= 8 * CHUNK, ENGINE)
-            def interpolate(index):
-                pos, frac = divmod(index * sound.sample_rate, 24000)
-                return samples[pos] + (samples[min(pos + 1, len(samples)-1)] - samples[pos]) * frac / 24000
-            samples = [interpolate(i) for i in range(count)]
-        require(len(out) + len(samples) <= 8 * CHUNK, ENGINE)
-        out.extend(max(-32768, min(32767, int(sample * 32767))) for sample in samples)
+            est_count = max(1, (len(samples) * 24000) // sound.sample_rate)
+            require(len(combined) + est_count <= 8 * CHUNK, ENGINE)
+            samples = resample_to_24k(samples, sound.sample_rate)
+        require(len(combined) + len(samples) <= 8 * CHUNK, ENGINE)
+        combined.extend(samples)
+    out = polish_pcm_samples(combined, 24000)
     require(out and any(out), ENGINE)
     return out.tobytes()
 

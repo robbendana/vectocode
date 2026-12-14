@@ -4,7 +4,7 @@ VectoCode is a local-first coding workbench. It should let a person start with a
 
 ## Current implementation scope
 
-For a continuation, start with [the desktop handoff](WORKBENCH-HANDOFF.md#start-in-antigravity). In this preview [VectoSpark, VectoDirector and VectoFleet](WORK-MODES.md) are the three work modes. `/goal` works with all three. The Auto and Long Horizon labels below describe earlier proposals.
+For a continuation, start with [the desktop handoff](WORKBENCH-HANDOFF.md#start-in-antigravity). In this preview [VectoSpark, VectoLead and VectoFleet](WORK-MODES.md) are the three work modes. `/goal` works with all three. The Auto and Long Horizon labels below describe earlier proposals.
 
 For the current desktop milestone use [the pre-100 roadmap](ROADMAP-CHECKLIST.md#desktop-before-the-100-improvement-pass) and [desktop field guide](DESKTOP-FIELD-GUIDE.md). Preserve the approved Platinum interface while extending the engine. The earlier visual proposals are archived for reference. The [background coordination contract](API-CONTRACT.md#background-coordination) describes the working commands, recovery, and limits. The broader goals and milestone table below describe the roadmap.
 

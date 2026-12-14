@@ -34,6 +34,12 @@
   outline:1px solid var(--vc-accent-ink); outline-offset:2px;
 }
 
+.thread-travel button:focus:not(:focus-visible),
+.thread-travel [role=slider]:focus:not(:focus-visible) { outline:none; }
+.thread-travel.is-gliding [role=slider]::after {
+  width:7px; height:7px;
+}
+
 /* Leave the timeline and the scrollbar clear. The first and last lines are
    fully opaque whenever the reader has reached that edge. */
 @media (forced-colors:none) and (prefers-contrast:no-preference) {
@@ -44,4 +50,398 @@
   }
   .thread-stage::before { top:0; }
   .thread-stage::after { bottom:0; transform:rotate(180deg); }
+}
+
+/* ---------- Wave 5 + 5.2: Ultra-Quiet Borderless Chat Feed, Live Thinking & Monolith Ink Review Buttons ---------- */
+#thread-col .live-run-toggle:focus:not(:focus-visible),
+#thread-col .run-checks-btn:focus:not(:focus-visible),
+#thread-col .live-run-meta button:focus:not(:focus-visible),
+#thread-col .run-handoff:focus:not(:focus-visible),
+#thread-col .review-box .btn-row button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* 100% borderless, transparent run disclosure across Dark & Light themes */
+#thread-col .live-run-card,
+#thread-col .live-run-card[data-status="running"],
+#thread-col .live-run-card[data-status="error"],
+#thread-col .live-run-card.open {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0;
+  padding: 0;
+  margin: 4px 0 6px;
+  overflow: visible;
+}
+
+#thread-col .live-run-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+}
+
+#thread-col .live-run-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  min-height: 24px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 460;
+  color: var(--text-3);
+  transition: color 120ms ease;
+}
+#thread-col .live-run-toggle:hover {
+  color: var(--text);
+  background: transparent;
+}
+#thread-col .live-run-toggle .arrow {
+  width: 12px;
+  height: 12px;
+  color: var(--text-3);
+  opacity: 0.78;
+}
+#thread-col .live-run-toggle:hover .arrow {
+  color: var(--text);
+  opacity: 1;
+}
+
+#thread-col .live-run-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+#thread-col .live-run-meta button,
+#thread-col .run-checks-btn,
+#thread-col .run-handoff {
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 7px;
+  min-height: 24px;
+  border-radius: 6px;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+#thread-col .live-run-meta button:hover:not(:disabled),
+#thread-col .run-checks-btn:hover:not(:disabled),
+#thread-col .run-handoff:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Whisper-quiet live breathing dot, status, and single muted live subtitle when folded */
+#thread-col .vc-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-2) 84%, var(--vc-accent-ink));
+  flex-shrink: 0;
+}
+html:not([data-vc-motion="reduced"]) #thread-col .vc-live-dot {
+  animation: vc-travel-dot-pulse 1.6s ease-in-out infinite;
+}
+@keyframes vc-travel-dot-pulse {
+  0%, 100% { transform: scale(0.84); opacity: 0.5; }
+  50% { transform: scale(1.1); opacity: 1; }
+}
+#thread-col .vc-live-activity {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+#thread-col .vc-live-sep {
+  font-size: 12px;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+#thread-col .vc-live-elapsed {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+#thread-col .vc-live-sub {
+  margin: 1px 0 2px 6px;
+  padding: 1px 0 1px 12px;
+  border-left: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-3);
+  max-width: 100%;
+  min-width: 0;
+}
+#thread-col .live-run-card.open .vc-live-sub,
+#thread-col .live-run-card:not([data-status="running"]) .vc-live-sub {
+  display: none;
+}
+
+/* Calm red left-hairline blocker notice on error runs (zero dark card box) */
+#thread-col .vc-run-blocker {
+  margin: 4px 0 4px 6px;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid var(--red);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  background: transparent;
+}
+#thread-col .vc-run-blocker[hidden] {
+  display: none;
+}
+
+/* Clean indented borderless left-hairline tree ONLY when expanded */
+#thread-col .live-run-card .live-run-body,
+#thread-col .live-run-card.open .live-run-body {
+  margin: 3px 0 4px 6px;
+  padding: 2px 0 4px 12px;
+  border: none;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  gap: 5px;
+  max-height: min(44vh, 420px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+#thread-col .live-run-card:not(.open) .live-run-body {
+  display: none;
+}
+
+#thread-col .live-run-body .live-workers,
+#thread-col .live-run-body .live-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+#thread-col .live-run-body .live-wk,
+#thread-col .live-run-body .live-tool-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.45;
+}
+#thread-col .live-run-body .live-tool-row:hover {
+  background: transparent;
+}
+#thread-col .live-run-card .live-run-body .live-wk .live-wk-name,
+#thread-col .live-run-card.open .live-run-body .live-wk .live-wk-name {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 112px;
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--text-2);
+}
+#thread-col .live-run-card .live-run-body .live-wk .live-wk-meta,
+#thread-col .live-run-card.open .live-run-body .live-wk .live-wk-meta {
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+#thread-col .live-run-card .live-run-body .live-wk .wk-sum,
+#thread-col .live-run-card.open .live-run-body .live-wk .wk-sum {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1 1 0;
+  color: var(--text-3);
+}
+#thread-col .live-run-card.open .live-run-body .live-tool-row .lt-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 38%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+#thread-col .live-run-card.open .live-run-body .live-tool-row .lt-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+}
+#thread-col .live-run-card.open .live-run-body .live-tool-row .lt-st {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+#thread-col .live-run-body .live-run-delta:empty {
+  display: none;
+}
+#thread-col .live-run-body .live-run-delta {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 2px 0;
+}
+#thread-col .live-run-body .run-handoff {
+  align-self: flex-start;
+  padding-inline: 0 8px;
+}
+
+#thread-col .vc-live-thinking {
+  padding: 2px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+#thread-col .vc-live-thinking-head {
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--text-3);
+}
+#thread-col .vc-live-thinking-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 140px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* Borderless routine trace group (.thread-activity) */
+#thread-col .thread-activity {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 4px 0;
+}
+#thread-col .thread-activity > summary {
+  padding: 2px 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+#thread-col .thread-activity > summary:hover {
+  color: var(--text);
+}
+#thread-col .thread-activity[open] {
+  border-left: 1px solid var(--line);
+  margin-left: 6px;
+  padding-left: 12px;
+}
+
+/* Style 1: Monolith Ink Review Box Action Buttons */
+#thread-col .review-box .btn-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#thread-col .review-box .btn-row button {
+  font-size: 12.5px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: 6px;
+}
+#thread-col .review-box .review-approve-btn {
+  background: #F2F4F7;
+  color: #0B0C0E;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  font-weight: 560;
+  transition: background-color 120ms ease, transform 110ms ease;
+}
+#thread-col .review-box .review-approve-btn:hover:not(:disabled) {
+  background: #FFFFFF;
+  color: #0B0C0E;
+  outline: none;
+}
+#thread-col .review-box .review-approve-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+html[data-vc-appearance="light"] #thread-col .review-box .review-approve-btn {
+  background: #14171D;
+  color: #F7F9FB;
+  border: 1px solid #14171D;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+html[data-vc-appearance="light"] #thread-col .review-box .review-approve-btn:hover:not(:disabled) {
+  background: #232833;
+  border-color: #232833;
+  color: #F7F9FB;
+}
+#thread-col .review-box .review-approve-btn:disabled,
+html[data-vc-appearance="light"] #thread-col .review-box .review-approve-btn:disabled {
+  background: var(--hover);
+  color: var(--text-3);
+  border-color: var(--line);
+  box-shadow: none;
+}
+#thread-col .review-box .review-changes-btn {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  font-weight: 500;
+}
+#thread-col .review-box .review-changes-btn:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--line-3);
+}
+#thread-col .review-box .review-reject-btn {
+  background: transparent;
+  color: var(--red);
+  border: 1px solid color-mix(in srgb, var(--red) 38%, transparent);
+  font-weight: 500;
+}
+#thread-col .review-box .review-reject-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+  border-color: color-mix(in srgb, var(--red) 56%, transparent);
+}
+
+html[data-vc-motion="reduced"] #thread-col .vc-live-dot {
+  animation: none !important;
+  opacity: 0.9;
+}
+@media (prefers-reduced-motion: reduce) {
+  #thread-col .vc-live-dot {
+    animation: none !important;
+    opacity: 0.9;
+  }
 }

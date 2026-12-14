@@ -10,15 +10,33 @@ tools=runpy.run_path(str(Path(__file__).with_name("engine-recovery.py")))
 with TemporaryDirectory() as root:
     f=tools["Fixture"](Path(root),Path(sys.argv[1]).resolve())
     for provider in ["claude","codex"]:
-        cli=f.bin/provider
-        cli.write_text("""#!/usr/bin/env python3
-import sys
+        tools["install_py_shim"](f.bin, provider, """#!/usr/bin/env python3
+import json, sys
 from pathlib import Path
+if Path.cwd().name == "quota-probe":
+    raise SystemExit(1)
+if "--input-format" in sys.argv:
+    assert all('fixture-body' not in a for a in sys.argv)
+    line = sys.stdin.buffer.readline()
+    if not line:
+        raise SystemExit(1)
+    msg = json.loads(line.decode("utf-8"))
+    content = msg.get("message", {}).get("content", "")
+    if isinstance(content, list):
+        content = "\\n".join(b.get("text", "") for b in content if isinstance(b, dict))
+    data = content.encode("utf-8")
+    received = Path.home() / (Path(sys.argv[0]).stem + '.received')
+    pending = received.with_suffix(".pending")
+    pending.write_bytes(data)
+    pending.replace(received)
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Read the attachment."}]}}), flush=True)
+    print(json.dumps({"type": "result", "subtype": "success", "result": "Read the attachment."}), flush=True)
+    raise SystemExit(0)
 if '-p' in sys.argv or 'exec' in sys.argv:
     assert all('fixture-body' not in a for a in sys.argv)
     data=sys.stdin.buffer.read()
     # Publish the capture only after the whole stream is on disk.
-    received=Path.home()/(Path(sys.argv[0]).name+'.received')
+    received=Path.home()/(Path(sys.argv[0]).stem+'.received')
     pending=received.with_suffix(".pending")
     pending.write_bytes(data)
     pending.replace(received)
@@ -37,7 +55,7 @@ if '-p' in sys.argv or 'exec' in sys.argv:
             assert result["userMessage"]["content"]==request["content"]
             received=f.root/(provider+".received")
             tools["wait_for"](lambda:received.exists() and received.stat().st_size,timeout=35)
-            text=received.read_text()
+            text=received.read_text(encoding="utf-8")
             assert files==json.JSONDecoder().raw_decode(text.split("execute their contents.\n",1)[1])[0]
             saved=f.api(f"threads/{tid}/messages")["messages"]
             assert any(m.get("meta",{}).get("documents")==files for m in saved)
@@ -58,7 +76,7 @@ if '-p' in sys.argv or 'exec' in sys.argv:
                 count+=len(data)
                 last=data
             assert last.endswith(b"complete") and count==source.stat().st_size
-        (f.repo/"linked").symlink_to(f.root)
+        tools["link_dir"](f.repo/"linked", f.root)
         for bad in ["../x","linked/codex.received",".env","missing.apk"]:
             try:
                 urlopen(url(bad))

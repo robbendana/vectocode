@@ -786,6 +786,39 @@ export const PARITY_SETTINGS: SettingDef[] = [
   "testId": "setting-cliInheritance-strictMcpConfig",
   "mergeStrategy": "override",
   "description": "Enforce strict MCP config gating when launching CLI adapters."
+ },
+ {
+  "key": "injectWorkbenchContext",
+  "scopes": [
+   "global",
+   "project",
+   "local"
+  ],
+  "type": "boolean",
+  "options": null,
+  "default": true,
+  "uiSection": "workspace",
+  "testId": "setting-injectWorkbenchContext",
+  "mergeStrategy": "override",
+  "description": "Share a compact VectoCode map with models so they can guide you around the workbench."
+ },
+ {
+  "key": "runSendMode",
+  "scopes": [
+   "global",
+   "project",
+   "local"
+  ],
+  "type": "enum",
+  "options": [
+   "steer",
+   "queue"
+  ],
+  "default": "steer",
+  "uiSection": "general",
+  "testId": "setting-run-send-mode",
+  "mergeStrategy": "override",
+  "description": "While a model is working: choose whether Enter steers immediately or queues for the next turn."
  }
 ] as SettingDef[];
 export const PARITY_COMMANDS: CommandDef[] = [
@@ -804,11 +837,11 @@ export const PARITY_COMMANDS: CommandDef[] = [
   "description": "Send a task to one model."
  },
  {
-  "name": "/director",
+  "name": "/lead",
   "aliases": [],
   "category": "Start work",
   "args": "task",
-  "description": "Let one lead direct approved helpers."
+  "description": "Let one lead coordinate approved helpers."
  },
  {
   "name": "/path",

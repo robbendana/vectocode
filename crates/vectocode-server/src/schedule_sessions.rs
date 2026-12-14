@@ -208,6 +208,8 @@ async fn run(
             gear: Some("Quick".into()),
             model: Some(model.clone()),
             effort: None,
+            executor_model: None,
+            executor_effort: None,
             shield_mode: Some(shield),
         }),
     )
@@ -233,6 +235,9 @@ async fn run(
             gear: Some("Quick".into()),
             provider: Some(infer_provider_for_model(&model, None)),
             model: Some(model),
+            effort: None,
+            executor_model: None,
+            executor_effort: None,
             simulate_tokens: 0,
             handoff: None,
             routing: None,

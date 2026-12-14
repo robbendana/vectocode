@@ -2,6 +2,9 @@ import { inTauri } from "./native";
 import { narration } from "./narration";
 import { acts } from "./actions";
 import { post } from "./api";
+import { audioArbiter, type AudioLease } from "./audio-arbiter";
+import { isPcmCapturing, stopPcmCapture } from "./audio-pcm";
+import { stopMic } from "./mic";
 import { emit, on, state, toast } from "./state";
 import type { Message } from "./types";
 import type { VoiceConfig } from "./voice";
@@ -17,6 +20,7 @@ let pending: { thread: string; run: string; route: string } | undefined;
 let manual: Message | undefined;
 let sound: HTMLAudioElement | undefined;
 let endClip: (() => void) | undefined;
+let activeLease: AudioLease | null = null;
 const route = () => JSON.stringify([state.projectId, state.threadId, state.worktree]);
 const enabled = () => (manual ? state.messages.some(m => m.id === manual?.id &&
   m.kind === manual.kind && m.content === manual.content) : config()?.readRepliesAfterDictation === true) && !busy()
@@ -44,10 +48,16 @@ export function checkDictatedDraft(text: string): void {
 export function stopReading(): void {
   ++epoch;
   pending = undefined;
+  const lease = activeLease;
+  activeLease = null;
+  lease?.release();
   if (manual) { manual = undefined; emit("reading"); }
   cancelScheduled?.();
   cancelScheduled=undefined;
-  sound?.pause();
+  if (sound) {
+    audioArbiter.untrackMedia(sound);
+    sound.pause();
+  }
   endClip?.();
   const button = document.getElementById("duet-stop");
   if (button) button.hidden = true;
@@ -108,12 +118,32 @@ function readFinal(answer: Message, thread: string): void {
 
 let queue = Promise.resolve();
 let cancelScheduled:(()=>void)|undefined;
+const PREFETCH_AHEAD = 1;
+const EDGE_FADE_SEC = 0.006;
+
+function applyEdgeFade(buffer: AudioBuffer, fadeSec = EDGE_FADE_SEC): void {
+  if (!buffer || typeof buffer.getChannelData !== "function" || !buffer.numberOfChannels || !buffer.sampleRate) return;
+  const len = buffer.length;
+  const fade = Math.min(Math.floor(buffer.sampleRate * fadeSec), Math.floor(len / 4));
+  if (fade <= 1) return;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < fade; i++) {
+      const gain = 0.5 * (1 - Math.cos((Math.PI * i) / fade));
+      data[i] *= gain;
+      data[len - 1 - i] *= gain;
+    }
+  }
+}
+
 function clip(wav: string, speed: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const audio = sound = new Audio("data:audio/wav;base64," + wav);
     audio.playbackRate = speed;
+    audioArbiter.trackMedia(audio);
     const finish = (error?: unknown) => {
       audio.onended = audio.onerror = null;
+      audioArbiter.untrackMedia(audio);
       if (sound === audio) { sound = undefined; endClip = undefined; }
       if (error) reject(error); else resolve();
     };
@@ -135,47 +165,98 @@ async function read(text: string, ticket: number): Promise<void> {
   const speed=c?.speed ?? 1;
   const valid=()=>current() && selected()===voice;
   if (!chunks.length) { toast("No readable prose in this message."); stopReading(); return; }
+  const lease = audioArbiter.acquire("duet_read_aloud", () => {
+    if (ticket === epoch) stopReading();
+  });
+  if (!lease) {
+    stopReading();
+    return;
+  }
+  activeLease = lease;
+  // Guarantee Read Aloud never holds an open microphone stream so Windows
+  // keeps Bluetooth audio in 48 kHz Hi-Fi A2DP stereo (never 8 kHz HFP mono).
+  stopMic(true);
+  if (isPcmCapturing()) stopPcmCapture();
   try {
-    // Schedule at most two decoded clips on the same clock. Requests are
-    // serialized even across Stop → Play because one pack holds a CPU lease.
-    const ctx=chunks.length>1 && typeof AudioContext!=="undefined" && typeof AudioContext.prototype.decodeAudioData==="function" ? new AudioContext() : null;
+    // 2-chunk lookahead prefetch pipeline scheduled gaplessly on the singleton
+    // AudioArbitrator playback clock (0ms pauses + 6ms cosine edge fades + 120ms
+    // Bluetooth wake lead-in). Requests stay serialized through `queue`.
+    const ctx = audioArbiter.getPlaybackContext({ requireDecode: true });
     const clips:Promise<void>[]=[];
     const sources=new Map<AudioBufferSourceNode,()=>void>();
-    let next=0;
+    const prefetched=new Map<number,Promise<{wavBase64:string}|undefined>>();
+    let nextStartTime=0;
+    let stopWakeLead:(() => void) | null = null;
+    const enqueueChunk=(idx:number)=>{
+      if (idx>=chunks.length || prefetched.has(idx) || !valid()) return;
+      const chunkText=chunks[idx];
+      const job=queue.then(()=>valid()?post<{wavBase64:string}>("/api/voice/synthesize",{text:chunkText,engine,builtIn:engine==="built_in"}):undefined);
+      queue=job.then(()=>{},()=>{});
+      prefetched.set(idx,job);
+    };
+    const primeLookahead=(fromIdx:number)=>{
+      const end=Math.min(chunks.length-1, fromIdx+PREFETCH_AHEAD);
+      for (let k=fromIdx; k<=end; k++) enqueueChunk(k);
+    };
     if(ctx) {
       cancelScheduled=()=>{
-        for(const [node,done] of sources) {node.stop(); done();}
-        void ctx.close().catch(()=>{});
+        prefetched.clear();
+        stopWakeLead?.();
+        stopWakeLead=null;
+        for(const [node,done] of sources) {
+          audioArbiter.untrackSource(node);
+          try { node.stop(); } catch (err) { console.warn("[duet] stop source:", err); }
+          done();
+        }
       };
       await ctx.resume();
-    }
-    for (const chunk of chunks) {
       if (!valid()) return;
-      const job=queue.then(()=>valid()?post<{wavBase64:string}>("/api/voice/synthesize",{text:chunk,engine,builtIn:engine==="built_in"}):undefined);
-      queue=job.then(()=>{},()=>{});
+      const wake = audioArbiter.playWakeLeadIn(ctx);
+      stopWakeLead = wake.stop;
+      nextStartTime = wake.endTime;
+    }
+    primeLookahead(0);
+    for (let i=0; i<chunks.length; i++) {
+      if (!valid()) return;
+      enqueueChunk(i);
+      const job=prefetched.get(i);
+      prefetched.delete(i);
       const response=await job;
       if (!valid()) return;
       if (!response?.wavBase64) throw new Error("No local audio");
-      if (!ctx) {await clip(response.wavBase64,speed); continue;}
+      if (!ctx) {
+        await clip(response.wavBase64,speed);
+        continue;
+      }
       const bytes=Uint8Array.from(atob(response.wavBase64),v=>v.charCodeAt(0));
       const buffer=await ctx.decodeAudioData(bytes.buffer);
       if (!valid()) return;
+      applyEdgeFade(buffer);
       const source=ctx.createBufferSource();
       source.buffer=buffer;
       source.playbackRate.value=speed;
       source.connect(ctx.destination);
+      audioArbiter.trackSource(source);
       clips.push(new Promise<void>(resolve=>{
-        const done=()=>{sources.delete(source); source.disconnect(); resolve();};
+        const done=()=>{
+          sources.delete(source);
+          audioArbiter.untrackSource(source);
+          try { source.disconnect(); } catch (err) { console.warn("[duet] disconnect source:", err); }
+          resolve();
+        };
         sources.set(source,done);
         source.onended=done;
       }));
-      next=Math.max(ctx.currentTime+0.025,next);
-      source.start(next);
-      next+=buffer.duration/speed;
-      if (clips.length===2) await clips.shift();
+      nextStartTime=Math.max(ctx.currentTime+0.025,nextStartTime);
+      source.start(nextStartTime);
+      nextStartTime+=buffer.duration/speed;
+      if (clips.length>PREFETCH_AHEAD) await clips.shift();
+      // Keep the next chunk prefetched and scheduled while the current chunk plays.
+      if (valid()) enqueueChunk(i+1);
     }
     await Promise.all(clips);
-  } catch {
+  } catch (err) {
+    console.warn("[duet] read aloud failed:", err);
     if (current()) toast("Couldn’t read this reply. Check local speech and your audio output in Settings → Voice.", true);
   } finally {
     if (ticket === epoch) stopReading();

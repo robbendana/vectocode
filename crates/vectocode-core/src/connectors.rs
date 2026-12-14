@@ -7,7 +7,7 @@
 
 use crate::adapters::{is_test_adapter_mode, vectocode_api_url};
 use crate::browser::is_blocked_web_fetch;
-use crate::db::{Db, home_dir};
+use crate::db::Db;
 use crate::extensions::{get_mcp_config, global_mcp_path, save_mcp_config, scan_skills};
 use crate::github;
 use crate::settings::ResolvedSettings;
@@ -41,6 +41,8 @@ pub struct ConnectorInfo {
     pub status: String,
     pub account: Option<String>,
     pub detail: String,
+    pub inherited_from: Option<String>,
+    pub auth_status: String,
     pub fields: Vec<ConnectorField>,
     pub actions: Vec<String>,
 }
@@ -257,7 +259,7 @@ fn detect_google_workspace_tools(
         }
     }
 
-    let home = home_dir();
+    let home = crate::connector_grants::profile_home(data_dir);
     for dir in [
         home.join(".gemini").join("config").join("plugins"),
         home.join(".gemini").join("antigravity").join("plugins"),
@@ -331,6 +333,69 @@ pub fn register_builtin_mcp(data_dir: &Path, api_base_url: &str) -> Result<Value
     }))
 }
 
+fn detect_inherited_cli_sources(
+    data_dir: &Path,
+    project_root: Option<&Path>,
+    resolved: &ResolvedSettings,
+) -> HashMap<&'static str, String> {
+    let mut found: HashMap<&'static str, String> = HashMap::new();
+    let home = crate::connector_grants::profile_home(data_dir);
+    let patterns: [(&str, &[&str]); 5] = [
+        ("notion", &["notion"]),
+        ("slack", &["slack"]),
+        ("linear", &["linear"]),
+        (
+            "google_workspace",
+            &[
+                "gdocs",
+                "gdrive",
+                "gmail",
+                "gsheets",
+                "gslides",
+                "gcalendar",
+                "google-workspace",
+                "google_workspace",
+            ],
+        ),
+        ("github", &["github"]),
+    ];
+    let mut record = |provider: &str, name: &str| {
+        let low = name.to_ascii_lowercase();
+        for (connector_id, needles) in patterns {
+            if needles.iter().any(|n| low.contains(n)) {
+                found
+                    .entry(connector_id)
+                    .or_insert_with(|| provider.to_string());
+            }
+        }
+    };
+
+    let mcp = get_mcp_config(data_dir, project_root, resolved);
+    for name in &mcp.inherited.agy {
+        record("agy", name);
+    }
+    for name in &mcp.inherited.claude {
+        record("claude", name);
+    }
+    for name in &mcp.inherited.codex {
+        record("codex", name);
+    }
+    for (provider, rel) in [
+        ("agy", ".gemini/config/plugins"),
+        ("agy", ".gemini/antigravity/plugins"),
+        ("claude", ".claude/plugins"),
+    ] {
+        if let Ok(rd) = std::fs::read_dir(home.join(rel)) {
+            for entry in rd.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    record(provider, name);
+                }
+            }
+        }
+    }
+    found
+}
+
 /// Lists all 8 connectors in the Connectors Hub without ever returning plaintext secrets.
 pub fn list_connectors(
     db: &Db,
@@ -339,6 +404,7 @@ pub fn list_connectors(
     project_root: Option<&Path>,
     resolved: &ResolvedSettings,
 ) -> Vec<ConnectorInfo> {
+    let inherited_map = detect_inherited_cli_sources(data_dir, project_root, resolved);
     let gh = github::status(db, vault);
     let gh_state = gh["state"].as_str().unwrap_or("not_set_up");
     let gh_connected = gh_state == "connected";
@@ -450,6 +516,35 @@ pub fn list_connectors(
         )
     };
 
+    let auth_state = |connected: bool, inherited: &Option<String>, status: &str| -> String {
+        if connected {
+            if inherited.is_some() {
+                "inherited_cli".into()
+            } else {
+                "signed_in".into()
+            }
+        } else if inherited.is_some() {
+            "inherited_cli".into()
+        } else if status == "needs_sign_in" {
+            "needs_sign_in".into()
+        } else {
+            "disconnected".into()
+        }
+    };
+    let gh_inh = (!gh_connected)
+        .then(|| inherited_map.get("github").cloned())
+        .flatten();
+    let notion_inh = (!notion_ok)
+        .then(|| inherited_map.get("notion").cloned())
+        .flatten();
+    let slack_inh = (!slack_ok)
+        .then(|| inherited_map.get("slack").cloned())
+        .flatten();
+    let linear_inh = (!linear_ok)
+        .then(|| inherited_map.get("linear").cloned())
+        .flatten();
+    let gws_inh = inherited_map.get("google_workspace").cloned();
+
     vec![
         ConnectorInfo {
             id: "github".into(),
@@ -462,6 +557,8 @@ pub fn list_connectors(
             status: gh_state.into(),
             account: gh_login,
             detail: gh_detail,
+            auth_status: auth_state(gh_connected, &gh_inh, gh_state),
+            inherited_from: gh_inh,
             fields: Vec::new(),
             actions: vec!["status".into(), "list_repos".into()],
         },
@@ -471,9 +568,11 @@ pub fn list_connectors(
             category: "Workspace".into(),
             description: "Search pages and databases in your Notion workspace.".into(),
             connected: notion_ok,
-            status: notion_status,
+            status: notion_status.clone(),
             account: notion_acc,
             detail: notion_detail,
+            auth_status: auth_state(notion_ok, &notion_inh, &notion_status),
+            inherited_from: notion_inh,
             fields: vec![ConnectorField {
                 key: "token".into(),
                 label: "Integration token".into(),
@@ -488,9 +587,11 @@ pub fn list_connectors(
             category: "Workspace".into(),
             description: "List channels and post updates to your Slack workspace.".into(),
             connected: slack_ok,
-            status: slack_status,
+            status: slack_status.clone(),
             account: slack_acc,
             detail: slack_detail,
+            auth_status: auth_state(slack_ok, &slack_inh, &slack_status),
+            inherited_from: slack_inh,
             fields: vec![ConnectorField {
                 key: "token".into(),
                 label: "Bot token".into(),
@@ -506,9 +607,11 @@ pub fn list_connectors(
             description:
                 "Inspect your Linear workspace, list issues, and create issues via GraphQL.".into(),
             connected: linear_ok,
-            status: linear_status,
+            status: linear_status.clone(),
             account: linear_acc,
             detail: linear_detail,
+            auth_status: auth_state(linear_ok, &linear_inh, &linear_status),
+            inherited_from: linear_inh,
             fields: vec![ConnectorField {
                 key: "apiKey".into(),
                 label: "API key".into(),
@@ -523,9 +626,11 @@ pub fn list_connectors(
             category: "Automation".into(),
             description: "Live web search powered by Brave, Tavily, Exa, or Perplexity.".into(),
             connected: search_ok,
-            status: search_status,
+            status: search_status.clone(),
             account: search_acc,
             detail: search_detail,
+            auth_status: auth_state(search_ok, &None, &search_status),
+            inherited_from: None,
             fields: vec![
                 ConnectorField {
                     key: "provider".into(),
@@ -548,9 +653,11 @@ pub fn list_connectors(
             category: "Automation".into(),
             description: "Trigger n8n, Zapier, Make, or custom HTTPS webhook automations.".into(),
             connected: hook_ok,
-            status: hook_status,
+            status: hook_status.clone(),
             account: hook_acc,
             detail: hook_detail,
+            auth_status: auth_state(hook_ok, &None, &hook_status),
+            inherited_from: None,
             fields: vec![
                 ConnectorField {
                     key: "label".into(),
@@ -581,9 +688,11 @@ pub fn list_connectors(
                 "Docs, Drive, Gmail, and Calendar integration via local skills or OAuth token."
                     .into(),
             connected: gws_ok,
-            status: gws_status,
+            status: gws_status.clone(),
             account: gws_acc,
             detail: gws_detail,
+            auth_status: auth_state(gws_ok, &gws_inh, &gws_status),
+            inherited_from: gws_inh,
             fields: vec![ConnectorField {
                 key: "accessToken".into(),
                 label: "OAuth access token (optional)".into(),
@@ -612,6 +721,13 @@ pub fn list_connectors(
                 "One-click registration writes 'vectocode-tools' into global mcp_config.json."
                     .into()
             },
+            auth_status: if mcp_connected {
+                "configured"
+            } else {
+                "disconnected"
+            }
+            .into(),
+            inherited_from: None,
             fields: vec![ConnectorField {
                 key: "apiUrl".into(),
                 label: "VectoCode API URL (optional)".into(),

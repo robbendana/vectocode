@@ -10,6 +10,8 @@ import { artifactAvailability, loadArtifacts } from "./data";
 import { revealReviewCopy } from "./review-board";
 import { revealStarter } from "./schedules-view";
 import { activeThread, inProject, missingWorktree, state, toast } from "./state";
+import { brandIcon } from "./brand-icons";
+import type { Message, RunWorkerEvent, ThreadRun } from "./types";
 import "./thread-content.css";
 
 const say = (en:string, es:string) => getLang()==="es" ? es : en;
@@ -264,8 +266,8 @@ export function organizeAnswer(row:HTMLElement) {
     if(plain) frame.classList.add("thread-plain");
     const chars=body.textContent?.length ?? 0;
     const dense=!table && (chars>1200 || (!plain && chars>140 && /\S{100}/.test(body.textContent ?? "")));
-    const folded=(length>14 || dense) && !showDetailedSteps();
-    const size=dense && length<=10 ? " · "+chars+" "+say("characters","caracteres") : length>10 ? " · "+length+" "+(table?say("rows","filas"):say("lines","líneas")) : "";
+    const folded=((table ? length>14 : length>6) || dense) && !showDetailedSteps();
+    const size=dense && length<=6 ? " · "+chars+" "+say("characters","caracteres") : ((table ? length>10 : length>6) ? " · "+length+" "+(table?say("rows","filas"):say("lines","líneas")) : "");
     frame.innerHTML=`<details ${folded?"":"open"}>
       <summary>${esc(title+size)}</summary><div class="thread-payload" tabindex="0"></div></details>
       <div class="thread-block-tools">${html?`<button type="button" data-act="thread-preview" aria-pressed="false">${say("Preview","Vista previa")}</button>`:""}
@@ -298,6 +300,10 @@ function safePreview(source:string) {
 }
 
 export function initThreadContent() {
+  acts["toggle-user-bubble"] = (b) => {
+    const turn = b.closest<HTMLElement>(".user-turn.is-foldable");
+    if (turn) toggleUserBubble(turn);
+  };
   acts["thread-navigate"]=navigate;
   acts["copy-review-link"]=async b=>{
     const item=scopedReview(b.dataset.id ?? "");
@@ -378,4 +384,406 @@ export function initThreadContent() {
     media.src="/api/media/stream"+q({project_id:state.projectId,worktree:state.worktree,path});
     wrap.append(media);
   };
+}
+
+export type StepStageStatus = "pending" | "running" | "completed" | "failed";
+
+export interface PairStepperRender {
+  signature: string;
+  planStatus: StepStageStatus;
+  buildStatus: StepStageStatus;
+  html: string;
+}
+
+const stripModelPrefix = (id: string): string =>
+  id.replace(/^(agy|antigravity|codex|claude|local|ollama|lmstudio):/i, "");
+
+function inferProviderHint(provider?: string | null, model?: string | null): string {
+  const rawProv = (provider ?? "").trim().toLowerCase();
+  if (rawProv && !["default", "local-plan", "local-check"].includes(rawProv)) {
+    return rawProv === "agy" ? "antigravity" : rawProv;
+  }
+  const rawModel = (model ?? "").trim();
+  if (!rawModel) return "";
+  if (/^(agy|antigravity):|\bgemini\b/i.test(rawModel)) return "antigravity";
+  if (/^claude:|\bclaude\b|^(opus|sonnet|haiku)\b/i.test(rawModel)) return "claude";
+  if (/^codex:|\bgpt-|\bo[134]-/i.test(rawModel)) return "codex";
+  if (/^ollama:/i.test(rawModel)) return "ollama";
+  if (/^lmstudio:/i.test(rawModel)) return "lmstudio";
+  if (/^local:/i.test(rawModel)) return "local";
+  return "";
+}
+
+function providerDisplayName(hint: string): string {
+  const key = hint.toLowerCase();
+  if (key === "antigravity" || key === "agy") return "Antigravity";
+  if (key === "claude") return "Claude";
+  if (key === "codex") return "Codex";
+  if (key === "ollama") return "Ollama";
+  if (key === "lmstudio") return "LM Studio";
+  if (key === "local") return "Local";
+  const found = state.providers.find((p) => p.id.toLowerCase() === key);
+  if (found) return found.name.replace(/\s+CLI$/i, "").trim() || found.name;
+  return hint ? hint.charAt(0).toUpperCase() + hint.slice(1) : "";
+}
+
+function formatEffortLabel(effort?: string | null): string {
+  const low = (effort ?? "").trim().toLowerCase();
+  if (!low || low === "default") return "";
+  if (low === "low" || low === "minimal" || low === "none") return say("Low", "Bajo");
+  if (low === "medium" || low === "med") return say("Medium", "Medio");
+  if (low === "high") return say("High", "Alto");
+  if (low === "max" || low === "xhigh" || low === "ultra" || low === "persistent") return say("Extra High", "Extra alto");
+  return low.charAt(0).toUpperCase() + low.slice(1);
+}
+
+function formatModelLabel(model?: string | null, providerHint?: string | null): string {
+  const raw = (model ?? "").trim();
+  if (!raw) return providerDisplayName(providerHint ?? "") || say("Waiting", "En espera");
+  const bare = stripModelPrefix(raw);
+  for (const p of state.providers) {
+    const item = p.modelItems?.find((m) => m.id === raw || stripModelPrefix(m.id) === bare);
+    if (item?.label) {
+      const cleaned = item.label
+        .replace(/\s*\((None|Minimal|Low|Medium|Med|High|XHigh|Max)\)\s*$/i, "")
+        .replace(/\s*\(Claude\s+[^)]*alias\)\s*$/i, "")
+        .trim();
+      if (cleaned) return cleaned;
+    }
+  }
+  const base = bare.replace(/-(none|minimal|low|medium|med|high|xhigh|max)$/i, "");
+  const low = base.toLowerCase();
+  if (low === "opus") return "Claude Opus";
+  if (low === "sonnet") return "Claude Sonnet";
+  if (low === "haiku") return "Claude Haiku";
+  const claudeVer = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?(?:\[(.+)\])?$/i.exec(base);
+  if (claudeVer) {
+    const fam = claudeVer[1].charAt(0).toUpperCase() + claudeVer[1].slice(1).toLowerCase();
+    const ver = claudeVer[3] ? `${claudeVer[2]}.${claudeVer[3]}` : claudeVer[2];
+    return `Claude ${fam} ${ver}${claudeVer[4] ? ` (${claudeVer[4].toUpperCase()})` : ""}`;
+  }
+  const parts = base.split(/[-_]+/).filter(Boolean).map((seg) => {
+    if (/^gpt$/i.test(seg)) return "GPT";
+    if (/^o\d+$/i.test(seg)) return seg.toLowerCase();
+    if (/^\d+(?:\.\d+)*$/.test(seg)) return seg;
+    return seg.charAt(0).toUpperCase() + seg.slice(1);
+  });
+  return parts.join(" ").replace(/\bGPT (\d)/g, "GPT-$1") || base;
+}
+
+function statusGlyphSvg(status: StepStageStatus, settled = false): string {
+  if (status === "completed") {
+    return `<svg class="vc-chk-svg${settled ? " is-settled" : ""}" viewBox="0 0 16 16" aria-hidden="true"><path class="vc-chk-path" d="M3.25 8.5l3.1 3.1L12.75 5"/></svg>`;
+  }
+  if (status === "failed") {
+    return `<svg class="vc-chk-svg is-fail" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>`;
+  }
+  if (status === "running") {
+    return `<span class="vc-live-ring" aria-hidden="true"><span class="vc-live-core"></span></span>`;
+  }
+  return `<span class="vc-wait-ring" aria-hidden="true"></span>`;
+}
+
+export function toolStatusMarkHtml(status: string, settled = false): string {
+  if (status === "done") {
+    return `<span class="lt-dot is-done" aria-hidden="true">${statusGlyphSvg("completed", settled)}</span>`;
+  }
+  if (status === "error") {
+    return `<span class="lt-dot is-error" aria-hidden="true">${statusGlyphSvg("failed", true)}</span>`;
+  }
+  if (status === "running") {
+    return `<span class="lt-dot is-running" aria-hidden="true"><span class="vc-live-core"></span></span>`;
+  }
+  return `<span class="lt-dot" aria-hidden="true"></span>`;
+}
+
+export function workerStatusMarkHtml(status: string, settled = false): string {
+  const mapped: StepStageStatus = status === "completed" ? "completed"
+    : status === "failed" ? "failed"
+    : status === "running" ? "running"
+    : "pending";
+  return `<span class="vc-wk-ind is-${mapped}" aria-hidden="true">${statusGlyphSvg(mapped, settled)}</span>`;
+}
+
+function normalizeStageStatus(raw?: string, runStatus?: string): StepStageStatus {
+  if (raw === "completed") return "completed";
+  if (raw === "failed") return "failed";
+  if (raw === "running") return runStatus === "canceled" || runStatus === "error" ? "failed" : "running";
+  return "pending";
+}
+
+export function buildPairStepper(
+  run: ThreadRun,
+  workers: RunWorkerEvent[],
+  prev?: { plan?: StepStageStatus; build?: StepStageStatus },
+): PairStepperRender | null {
+  const planner = workers.find((w) => w.worker === "planner");
+  const executor = workers.find((w) => w.worker === "executor");
+  if (!planner && !executor) return null;
+
+  const thread = run.threadId === state.threadId
+    ? activeThread()
+    : state.threads.find((t) => t.id === run.threadId);
+  const configuredExecModel = (thread?.executorModel ?? (run.threadId === state.threadId ? state.executorModel : "") ?? "").trim();
+  const configuredExecEffort = (thread?.executorEffort ?? (run.threadId === state.threadId ? state.executorEffort : "") ?? "").trim();
+
+  const planStatus: StepStageStatus = planner
+    ? normalizeStageStatus(planner.status, run.status)
+    : "completed";
+  const buildStatus: StepStageStatus = executor
+    ? normalizeStageStatus(executor.status, run.status)
+    : "pending";
+
+  const planModelRaw = planner?.model || run.model || thread?.model || "";
+  const planProv = inferProviderHint(planner?.provider || run.provider || thread?.provider, planModelRaw);
+  const planEffortRaw = planner?.effort || thread?.effort || (run.threadId === state.threadId ? state.effort : "") || "";
+
+  const buildModelRaw = executor?.model || configuredExecModel || (run.gear === "VectoFlow" ? run.model : "") || "";
+  const buildProv = inferProviderHint(executor?.provider, buildModelRaw);
+  const buildEffortRaw = executor?.effort || configuredExecEffort || (run.gear === "VectoFlow" ? planEffortRaw : "");
+
+  const planLabel = formatModelLabel(planModelRaw, planProv);
+  const buildLabel = buildModelRaw ? formatModelLabel(buildModelRaw, buildProv) : say("Executor", "Ejecutor");
+  const planEffort = formatEffortLabel(planEffortRaw);
+  const buildEffort = formatEffortLabel(buildEffortRaw);
+
+  const handoff: "priming" | "active" | "done" | "failed" =
+    planStatus === "completed" && buildStatus === "completed" ? "done"
+    : planStatus === "failed" || buildStatus === "failed" || (run.status === "canceled" && buildStatus !== "completed") ? "failed"
+    : planStatus === "completed" && (buildStatus === "running" || (buildStatus === "pending" && run.status === "running")) ? "active"
+    : "priming";
+
+  const isActive = run.status === "running" || planStatus === "running" || buildStatus === "running" || handoff === "active";
+  const planStateText = planStatus === "completed" ? say("Done", "Listo")
+    : planStatus === "running" ? say("Planning", "Planeando")
+    : planStatus === "failed" ? (run.status === "canceled" ? say("Stopped", "Detenido") : say("Failed", "Error"))
+    : say("Queued", "En cola");
+  const buildStateText = buildStatus === "completed" ? say("Done", "Listo")
+    : buildStatus === "running" ? say("Building", "Construyendo")
+    : buildStatus === "failed" ? (run.status === "canceled" ? say("Stopped", "Detenido") : say("Failed", "Error"))
+    : handoff === "failed" ? say("Skipped", "Omitido")
+    : say("Queued", "En cola");
+
+  const planSettled = planStatus === "completed" && prev?.plan === "completed";
+  const buildSettled = buildStatus === "completed" && prev?.build === "completed";
+
+  const planTip = [providerDisplayName(planProv), planLabel, planEffort].filter(Boolean).join(" · ");
+  const buildTip = [providerDisplayName(buildProv), buildLabel, buildEffort].filter(Boolean).join(" · ");
+  const handoffLabel = handoff === "active"
+    ? say("Hand-off", "Traspaso")
+    : handoff === "done"
+      ? say("Hand-off", "Traspaso")
+      : handoff === "failed"
+        ? say("Stopped", "Detenido")
+        : say("Hand-off", "Traspaso");
+
+  const signature = [
+    planStatus, buildStatus, handoff, isActive ? "1" : "0",
+    planProv, planLabel, planEffort,
+    buildProv, buildLabel, buildEffort,
+    run.status, getLang(),
+  ].join("|");
+
+  const html = `<div class="vc-pair-stepper" role="region" aria-label="${esc(say("Plan to build hand-off", "Traspaso de plan a construcción"))}" data-testid="pair-stepper" data-handoff="${handoff}" data-active="${isActive}" data-plan-status="${planStatus}" data-build-status="${buildStatus}">
+    ${isActive ? '<span class="vc-run-sheen" aria-hidden="true"></span>' : ""}
+    <div class="vc-step-stage" data-stage="plan" data-status="${planStatus}">
+      <div class="vc-step-head">
+        <span class="vc-step-ind is-${planStatus}" aria-hidden="true">${statusGlyphSvg(planStatus, planSettled)}</span>
+        <span class="vc-step-role">${esc(say("Plan", "Plan"))}</span>
+        <span class="vc-step-state">${esc(planStateText)}</span>
+      </div>
+      <div class="vc-step-model" title="${esc(planTip)}">
+        <span class="vc-step-brand">${brandIcon(planProv || "model", 16, "model")}</span>
+        <span class="vc-step-name ell">${esc(planLabel)}</span>
+        ${planEffort ? `<span class="vc-step-effort">${esc(planEffort)}</span>` : ""}
+      </div>
+    </div>
+    <div class="vc-step-handoff is-${handoff}" aria-hidden="true">
+      <span class="vc-handoff-label">${esc(handoffLabel)}</span>
+      <div class="vc-handoff-track">
+        <span class="vc-handoff-rail"></span>
+        ${handoff === "active" ? `<span class="vc-handoff-pulse"></span>` : ""}
+        <span class="vc-handoff-arrow">${icon("chevr", 12)}</span>
+      </div>
+    </div>
+    <div class="vc-step-stage" data-stage="build" data-status="${buildStatus}">
+      <div class="vc-step-head">
+        <span class="vc-step-ind is-${buildStatus}" aria-hidden="true">${statusGlyphSvg(buildStatus, buildSettled)}</span>
+        <span class="vc-step-role">${esc(say("Build", "Construir"))}</span>
+        <span class="vc-step-state">${esc(buildStateText)}</span>
+      </div>
+      <div class="vc-step-model" title="${esc(buildTip)}">
+        <span class="vc-step-brand">${brandIcon(buildProv || "model", 16, "model")}</span>
+        <span class="vc-step-name ell">${esc(buildLabel)}</span>
+        ${buildEffort ? `<span class="vc-step-effort">${esc(buildEffort)}</span>` : ""}
+      </div>
+    </div>
+  </div>`;
+
+  return { signature, planStatus, buildStatus, html };
+}
+
+/* ---------- Tidy Guided Slash-Command Pill & Auto-Folding Long User Bubbles ---------- */
+const expandedUserBubbles = new Set<string>();
+const LONG_USER_CHAR_LIMIT = 420;
+const LONG_USER_NEWLINE_LIMIT = 6;
+
+export interface GuidedCommandPill {
+  command: string;
+  label: string;
+  instructions: string;
+}
+
+export function parseGuidedCommandMessage(content?: string | null): GuidedCommandPill | null {
+  const raw = (content ?? "").trimStart();
+  const match = /^\[guided:(\/[a-z0-9-]+)\|([^\]]+)\](?:\r?\n([\s\S]*))?$/i.exec(raw);
+  if (!match) return null;
+  const command = match[1].trim();
+  const label = match[2].trim();
+  if (!command || !label) return null;
+  return {
+    command,
+    label,
+    instructions: (match[3] ?? "").trim(),
+  };
+}
+
+function guidedCommandIcon(command: string): string {
+  const low = command.toLowerCase();
+  if (low.includes("mcp") || low.includes("connect")) return "plug";
+  if (low.includes("plugin")) return "grid";
+  if (low.includes("skill") || low.includes("learn")) return "book";
+  if (low.includes("agent")) return "hive";
+  if (low.includes("sched") || low.includes("auto")) return "clock";
+  if (low.includes("fork") || low.includes("review") || low.includes("handoff")) return "branch";
+  if (low.includes("brief") || low.includes("grill")) return "layers";
+  return "term";
+}
+
+export function isLongUserMessage(content?: string | null): boolean {
+  const text = (content ?? "").trim();
+  if (!text) return false;
+  if (text.length > LONG_USER_CHAR_LIMIT) return true;
+  const newlines = text.match(/\r\n|\r|\n/g);
+  return (newlines?.length ?? 0) >= LONG_USER_NEWLINE_LIMIT;
+}
+
+function userBubbleKeys(m: Message): { key: string; alt: string } {
+  const tid = m.threadId ?? state.threadId ?? "";
+  const content = m.content ?? "";
+  const idPart = m.id || m.createdAt || content.slice(0, 48);
+  const key = `${tid}:${idPart}`;
+  const alt = `${tid}:txt:${content.length}:${content.slice(0, 64)}`;
+  return { key, alt };
+}
+
+export function userBubbleHtml(m: Message, bodyHtml: string): string {
+  const guided = parseGuidedCommandMessage(m.content);
+  if (guided) {
+    const { key, alt } = userBubbleKeys(m);
+    const hasDetails = guided.instructions.length > 0;
+    const expanded = hasDetails && (expandedUserBubbles.has(key) || expandedUserBubbles.has(alt));
+    const toggleLabel = expanded ? say("Hide details", "Ocultar detalles") : say("Details", "Detalles");
+    const detailsHtml = hasDetails
+      ? `<div class="user-bubble-content vc-guided-details"${expanded ? "" : " hidden"}>${esc(guided.instructions)}</div>`
+      : "";
+    const toggleBtn = hasDetails
+      ? `<button type="button" class="user-fold-btn vc-guided-toggle" data-testid="guided-pill-toggle" data-act="toggle-user-bubble" data-fold-key="${esc(key)}" data-fold-alt="${esc(alt)}" aria-expanded="${expanded ? "true" : "false"}"><span>${esc(toggleLabel)}</span>${icon("chev", 13, "user-fold-chev")}</button>`
+      : "";
+    return `<div class="user-turn is-guided${hasDetails ? " is-foldable" : ""}" data-testid="guided-command-turn" data-fold-mode="guided" data-fold-key="${esc(key)}" data-fold-alt="${esc(alt)}" data-expanded="${expanded ? "true" : "false"}"><div class="user-bubble is-guided${hasDetails ? ` is-foldable ${expanded ? "is-expanded" : "is-collapsed"}` : ""}" data-testid="guided-command-pill" data-fold-body="${esc(key)}" data-expanded="${expanded ? "true" : "false"}"><div class="vc-guided-pill-row">${icon(guidedCommandIcon(guided.command), 14, "vc-guided-ic")}<code class="vc-guided-cmd">${esc(guided.command)}</code><span class="vc-guided-sep" aria-hidden="true">·</span><span class="vc-guided-lbl">${esc(guided.label)}</span></div>${detailsHtml}</div>${toggleBtn}</div>`;
+  }
+  if (!isLongUserMessage(m.content)) {
+    return `<div class="user-turn"><div class="user-bubble">${bodyHtml}</div></div>`;
+  }
+  const { key, alt } = userBubbleKeys(m);
+  const expanded = expandedUserBubbles.has(key) || expandedUserBubbles.has(alt);
+  const label = expanded ? say("Collapse", "Contraer") : say("Show full message", "Ver mensaje completo");
+  return `<div class="user-turn is-foldable" data-testid="foldable-user-turn" data-fold-key="${esc(key)}" data-fold-alt="${esc(alt)}" data-expanded="${expanded ? "true" : "false"}"><div class="user-bubble is-foldable ${expanded ? "is-expanded" : "is-collapsed"}" data-fold-body="${esc(key)}" data-expanded="${expanded ? "true" : "false"}"><div class="user-bubble-content">${bodyHtml}</div></div><button type="button" class="user-fold-btn" data-testid="user-fold-toggle" data-act="toggle-user-bubble" data-fold-key="${esc(key)}" data-fold-alt="${esc(alt)}" aria-expanded="${expanded ? "true" : "false"}"><span>${esc(label)}</span>${icon("chev", 13, "user-fold-chev")}</button></div>`;
+}
+
+function isMotionReduced(): boolean {
+  return document.documentElement.dataset.vcMotion === "reduced"
+    || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
+export function toggleUserBubble(turn: HTMLElement): void {
+  const key = turn.dataset.foldKey ?? "";
+  const alt = turn.dataset.foldAlt ?? "";
+  const guided = turn.dataset.foldMode === "guided";
+  const bubble = turn.querySelector<HTMLElement>(".user-bubble.is-foldable");
+  const content = bubble?.querySelector<HTMLElement>(".user-bubble-content") ?? null;
+  const btn = turn.querySelector<HTMLButtonElement>(".user-fold-btn");
+  if (!bubble || !btn) return;
+
+  const next = turn.dataset.expanded !== "true";
+  if (next) {
+    if (key) expandedUserBubbles.add(key);
+    if (alt) expandedUserBubbles.add(alt);
+  } else {
+    if (key) expandedUserBubbles.delete(key);
+    if (alt) expandedUserBubbles.delete(alt);
+  }
+
+  const fromH = content && !content.hidden ? content.getBoundingClientRect().height : 0;
+  if (!next && content) content.scrollTop = 0;
+
+  turn.dataset.expanded = String(next);
+  bubble.dataset.expanded = String(next);
+  bubble.classList.toggle("is-expanded", next);
+  bubble.classList.toggle("is-collapsed", !next);
+  btn.setAttribute("aria-expanded", String(next));
+  const labelEl = btn.querySelector("span");
+  if (labelEl) {
+    labelEl.textContent = guided
+      ? (next ? say("Hide details", "Ocultar detalles") : say("Details", "Detalles"))
+      : (next ? say("Collapse", "Contraer") : say("Show full message", "Ver mensaje completo"));
+  }
+
+  if (guided && content) {
+    content.hidden = !next;
+    if (next && !isMotionReduced() && typeof content.animate === "function") {
+      const toH = content.getBoundingClientRect().height;
+      if (toH > 2) {
+        for (const anim of content.getAnimations()) anim.cancel();
+        content.animate(
+          [
+            { height: "0px", opacity: 0, overflow: "hidden" },
+            { height: `${toH}px`, opacity: 1, overflow: "hidden" },
+          ],
+          { duration: 190, easing: "cubic-bezier(0.22, 1.18, 0.36, 1)" },
+        );
+      }
+    }
+    return;
+  }
+
+  if (content && !isMotionReduced() && typeof content.animate === "function") {
+    const toH = content.getBoundingClientRect().height;
+    if (Math.abs(toH - fromH) > 2) {
+      for (const anim of content.getAnimations()) anim.cancel();
+      content.animate(
+        [
+          { height: `${fromH}px`, overflow: "hidden" },
+          { height: `${toH}px`, overflow: "hidden" },
+        ],
+        { duration: 210, easing: "cubic-bezier(0.22, 1.18, 0.36, 1)" },
+      );
+    }
+  }
+}
+
+export function handleUserBubbleClick(event: MouseEvent): void {
+  if (event.defaultPrevented || event.button !== 0) return;
+  const target = event.target as Element | null;
+  const bubble = target?.closest<HTMLElement>("#thread-col .user-bubble.is-foldable");
+  if (!bubble) return;
+  if (target?.closest("a, button, input, textarea, select, summary, details, .thread-media, .thread-result")) return;
+  if (window.getSelection()?.toString()) return;
+  const content = bubble.querySelector<HTMLElement>(".user-bubble-content");
+  if (content && content.scrollHeight > content.clientHeight) {
+    const rect = content.getBoundingClientRect();
+    if (event.clientX > rect.left + content.clientWidth) return;
+  }
+  const turn = bubble.closest<HTMLElement>(".user-turn.is-foldable");
+  if (turn) toggleUserBubble(turn);
 }

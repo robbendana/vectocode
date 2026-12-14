@@ -47,7 +47,7 @@ export function frame(s:CheckState){
     <div class="ck-scroll">
     ${tabs(security?["Scans","Findings","Repositories"]:["Pull requests","History","Rules"],s.tab,"check-tab")}
     <div class="ck-tools">
-     <label>${icon("search",16)}<input type="search" id="review-filter" placeholder="${s.tab==="Pull requests"?"Search or paste link":"Search "+s.tab.toLowerCase()}" aria-label="Search ${s.tab}" value="${esc(s.query)}"></label>
+     <label class="ck-search">${icon("search",16)}<input type="search" id="review-filter" placeholder="${s.tab==="Pull requests"?"Search or paste link":"Search "+s.tab.toLowerCase()}" aria-label="Search ${s.tab}" autocomplete="off" spellcheck="false" value="${esc(s.query)}"></label>
      <button data-act="check-reload" title="Refresh" aria-label="Refresh">${icon("refresh",15)}</button>
      ${s.tab==="Pull requests"?`<button data-act="check-options" title="View options" aria-label="View options">${icon("filter",17)}</button>`:""}
     </div>
@@ -128,7 +128,7 @@ function setup(s:CheckState){
       line("Project",field("project",projects().map(p=>option(p.id,p.name,s.pid)).join("")))+
       line("Working copy",field("copy",Array.from(copies,([v,t])=>option(v,t,s.wt)).join("")))+
       line("What to check",field("area",areas.map(([v,t])=>option(v,t,s.area)).join("")))}
-      ${s.area==="folder"||s.area==="commit"?line(s.area==="folder"?"Folder from project root":"Commit ID",`<input class="field" name="scope" maxlength="512" required placeholder="${s.area==="folder"?"src":"7 or more characters"}">`):""}
+      ${s.area==="folder"||s.area==="commit"?line(s.area==="folder"?"Folder from project root":"Commit ID",`<input class="field" name="scope" maxlength="512" required autocomplete="off" spellcheck="false" placeholder="${s.area==="folder"?"src":"7 or more characters"}">`):""}
       ${["tree","folder"].includes(s.area)?line("Scan depth",field("depth",option("standard","Standard")+option("deep","Extended"))):""}
      </div>
      <h3>Second opinion</h3>
